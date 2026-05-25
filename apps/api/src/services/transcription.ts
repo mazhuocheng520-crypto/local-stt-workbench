@@ -36,6 +36,7 @@ const maxHotwordLength = 10;
 const hotwordPunctuationPattern = /[\p{P}\p{S}]/u;
 
 type Logger = {
+  info: (value: unknown, message?: string) => void;
   error: (value: unknown, message?: string) => void;
   warn: (value: unknown, message?: string) => void;
 };
@@ -43,7 +44,7 @@ type Logger = {
 export async function createTranscriptJob(
   mediaId: string,
   transport: TranscriptTransport = "standard",
-  options: { dictionaryIds?: string[]; includeProjectTerms?: boolean } = {}
+  options: { dictionaryIds?: string[]; includeProjectTerms?: boolean; logger?: Logger } = {}
 ) {
   const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
   if (!media) {
@@ -80,6 +81,10 @@ export async function createTranscriptJob(
 
   const timestamp = nowIso();
   const jobId = randomUUID();
+  options.logger?.info(
+    { jobId, mediaId: media.id, provider: provider.name, transport, hotwordCount: hotwords.length },
+    "transcription job started"
+  );
   db.insert(transcriptJobs)
     .values({
       id: jobId,
@@ -98,6 +103,7 @@ export async function createTranscriptJob(
     .run();
 
   try {
+    options.logger?.info({ jobId, transport, provider: provider.name }, "transcription submit started");
     const submitResult = await provider.submit(creds, {
       audioFilePath: media.audioPath,
       durationSec: media.durationSec,
@@ -118,6 +124,7 @@ export async function createTranscriptJob(
         })
         .where(eq(transcriptJobs.id, jobId))
         .run();
+      options.logger?.info({ jobId, providerTaskId: submitResult.providerTaskId }, "flash transcription completed");
     } else {
       db.update(transcriptJobs)
         .set({
@@ -128,6 +135,7 @@ export async function createTranscriptJob(
         })
         .where(eq(transcriptJobs.id, jobId))
         .run();
+      options.logger?.info({ jobId, providerTaskId: submitResult.providerTaskId }, "standard transcription submitted");
     }
   } catch (error) {
     db.update(transcriptJobs)
@@ -139,6 +147,7 @@ export async function createTranscriptJob(
       })
       .where(eq(transcriptJobs.id, jobId))
       .run();
+    options.logger?.error({ jobId, message: normalizeTranscriptionError(error), error }, "transcription submit failed");
   }
 
   return getJob(jobId);
@@ -565,6 +574,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
     const settings = readEffectiveSettings();
     const provider = getActiveTranscriptProvider(job.provider);
     const creds = buildTranscriptCredentials(settings);
+    logger.info({ jobId: job.id, providerTaskId: job.providerTaskId }, "standard transcription poll started");
     const result = await provider.query(creds, job.providerTaskId, "standard");
 
     if (result.status === "running") {
@@ -573,6 +583,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
         .set({ rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount), updatedAt: nowIso() })
         .where(eq(transcriptJobs.id, job.id))
         .run();
+      logger.info({ jobId: job.id, providerTaskId: job.providerTaskId }, "standard transcription still running");
       return;
     }
 
@@ -591,6 +602,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
       })
       .where(eq(transcriptJobs.id, job.id))
       .run();
+    logger.info({ jobId: job.id, status: result.status }, "standard transcription poll finished");
   } catch (error) {
     logger.warn({ jobId: job.id, message: normalizeTranscriptionError(error) }, "standard transcription poll failed");
   }

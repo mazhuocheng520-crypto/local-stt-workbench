@@ -3,8 +3,10 @@ import multipart from "@fastify/multipart";
 import { healthResponseSchema } from "@local-stt/shared";
 import { config } from "dotenv";
 import Fastify, { type FastifyInstance } from "fastify";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { join } from "node:path";
 import { ZodError } from "zod";
-import { dataDir } from "./config/paths.js";
+import { logsDir } from "./config/paths.js";
 import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
@@ -38,8 +40,18 @@ export type CreateAppOptions = {
 };
 
 export async function createApp(options: CreateAppOptions = {}) {
+  const logStream = options.logger === false ? null : createDailyLogStream();
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger:
+      options.logger === false
+        ? false
+        : {
+            level: process.env.LOG_LEVEL ?? "info",
+            stream: logStream ?? undefined,
+          },
+    childLoggerFactory(logger, bindings, opts) {
+      return logger.child({ ...bindings, requestId: bindings.reqId }, opts);
+    },
     bodyLimit: maxFileBytes,
   });
 
@@ -127,24 +139,52 @@ export async function createApp(options: CreateAppOptions = {}) {
       clearTimeout(timer);
     }
     closeDatabase();
+    logStream?.close();
   });
 
   return app;
 }
 
+function createDailyLogStream() {
+  mkdirSync(logsDir, { recursive: true });
+  let currentDate = "";
+  let currentStream: WriteStream | null = null;
+
+  const openStreamForToday = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today === currentDate && currentStream) {
+      return currentStream;
+    }
+    currentStream?.end();
+    currentDate = today;
+    currentStream = createWriteStream(join(logsDir, `api-${today}.log`), { flags: "a" });
+    return currentStream;
+  };
+
+  return {
+    write(message: string) {
+      process.stdout.write(message);
+      openStreamForToday().write(message);
+    },
+    close() {
+      currentStream?.end();
+      currentStream = null;
+    },
+  };
+}
+
 function startLogCleanup(app: FastifyInstance) {
   const cleanOldLogs = async () => {
     const { readdir, stat, unlink } = await import("node:fs/promises");
-    const { join } = await import("node:path");
 
     try {
-      const files = await readdir(dataDir);
+      const files = await readdir(logsDir);
       const now = Date.now();
       const maxAge = 7 * 24 * 60 * 60 * 1000;
       for (const file of files) {
-        if (!file.endsWith(".log")) continue;
+        if (!/^api-\d{4}-\d{2}-\d{2}\.log$/.test(file)) continue;
 
-        const filePath = join(dataDir, file);
+        const filePath = join(logsDir, file);
         const stats = await stat(filePath);
         const age = now - stats.mtimeMs;
 

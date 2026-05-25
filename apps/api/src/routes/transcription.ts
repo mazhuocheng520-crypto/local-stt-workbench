@@ -52,6 +52,7 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
     const job = await createTranscriptJob(params.id, body?.transport ?? "standard", {
       dictionaryIds: body?.dictionaryIds,
       includeProjectTerms: body?.includeProjectTerms,
+      logger: request.log,
     });
     createAuditLog({
       action: "transcribe",
