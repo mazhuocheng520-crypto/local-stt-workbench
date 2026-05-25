@@ -47,7 +47,7 @@ const settingGroups: SettingGroup[] = [
     test: "llm",
     fields: [
       { key: "llm.active", label: "大模型服务商（LLM Provider）", placeholder: "volcengine" },
-      { key: "volcengine.llm.apiKey", label: "API 密钥（API Key）", secret: true },
+      { key: "volcengine.llm.apiKey", label: "API 密钥（API Key）", secret: true, help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。" },
       {
         key: "volcengine.llm.model",
         label: "模型代码（Model）",
@@ -74,11 +74,11 @@ const settingGroups: SettingGroup[] = [
     description: "标准转写需要这些凭证；长录音建议优先使用标准转写。",
     test: "asr",
     fields: [
-      { key: "volcengine.asr.appId", label: "应用 ID（App ID）", secret: true },
-      { key: "volcengine.asr.appKey", label: "应用密钥（App Key）", secret: true },
-      { key: "volcengine.asr.accessKey", label: "访问密钥（Access Key）", secret: true },
-      { key: "volcengine.asr.resourceId", label: "资源 ID（Resource ID）" },
-      { key: "volcengine.asr.engineType", label: "引擎类型（Engine Type）" },
+      { key: "volcengine.asr.appId", label: "应用 ID（App ID）", secret: true, help: "豆包 ASR 控制台里的应用 ID，用于标准转写鉴权。" },
+      { key: "volcengine.asr.appKey", label: "应用密钥（App Key）", secret: true, help: "与 App ID 配套，填错会导致 ASR 测试失败。" },
+      { key: "volcengine.asr.accessKey", label: "访问密钥（Access Key）", secret: true, help: "火山引擎访问密钥，不要粘贴到聊天或截图里。" },
+      { key: "volcengine.asr.resourceId", label: "资源 ID（Resource ID）", help: "控制台分配的 ASR 资源 ID。没有它，标准转写无法创建任务。" },
+      { key: "volcengine.asr.engineType", label: "引擎类型（Engine Type）", help: "通常使用控制台给出的默认引擎类型；不确定时先留空测试。" },
     ],
   },
   {
@@ -102,11 +102,11 @@ const settingGroups: SettingGroup[] = [
     description: "标准转写会把音频临时上传到你配置的 TOS bucket。",
     test: "tos",
     fields: [
-      { key: "volcengine.tos.accessKey", label: "访问密钥（Access Key）", secret: true },
-      { key: "volcengine.tos.secretKey", label: "访问密钥 Secret（Secret Key）", secret: true },
-      { key: "volcengine.tos.region", label: "地域（Region）" },
-      { key: "volcengine.tos.bucket", label: "存储桶名称（Bucket）" },
-      { key: "volcengine.tos.endpoint", label: "访问域名（Endpoint）", placeholder: "留空使用 tos-{region}.volces.com" },
+      { key: "volcengine.tos.accessKey", label: "访问密钥（Access Key）", secret: true, help: "用于把转码后的 MP3 临时上传到你的 TOS bucket。" },
+      { key: "volcengine.tos.secretKey", label: "访问密钥 Secret（Secret Key）", secret: true, help: "与 Access Key 配套，保存后会脱敏显示。" },
+      { key: "volcengine.tos.region", label: "地域（Region）", help: "例如 cn-beijing。要和 bucket 所在地域一致。" },
+      { key: "volcengine.tos.bucket", label: "存储桶名称（Bucket）", help: "标准转写会读取这里的临时音频文件。" },
+      { key: "volcengine.tos.endpoint", label: "访问域名（Endpoint）", placeholder: "留空使用 tos-{region}.volces.com", help: "如果你的 bucket 使用特殊 endpoint，再填写这里。" },
     ],
   },
 ];
@@ -295,9 +295,15 @@ function SettingsGroup({
   testButton: ReactNode;
 }) {
   const icon = group.navKey === "llm" ? <Sparkles className="h-5 w-5" /> : group.navKey === "asr" ? <Mic2 className="h-5 w-5" /> : <ServerCog className="h-5 w-5" />;
+  const missingFields = group.fields.filter((field) => !field.checkbox && !(form[field.key] ?? "").trim());
 
   return (
     <SettingsSection id={group.id} title={group.title} description={group.description} icon={icon} action={testButton}>
+      {missingFields.length > 0 && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+          待补充：{missingFields.map((field) => field.label).join("、")}
+        </div>
+      )}
       <div className="grid gap-4 md:grid-cols-2">
         {group.fields.map((field) => (
           <SettingFieldControl
