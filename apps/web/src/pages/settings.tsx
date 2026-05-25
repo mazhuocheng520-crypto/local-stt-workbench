@@ -1,15 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { Eye, EyeOff } from "lucide-react";
+import { Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  getSettings,
-  saveSettings,
-  testAsrSettings,
-  testLlmSettings,
-  testTosSettings,
-} from "@/lib/api";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { PageHeader } from "@/components/page-header";
+import { ThemeSwitcher } from "@/components/theme-switcher";
+import { useToast } from "@/components/toast";
+import { getSettings, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, useDocumentTitle } from "./_shared";
 
@@ -23,15 +21,30 @@ type SettingField = {
 };
 
 type SettingGroup = {
+  id: string;
+  navKey: "llm" | "asr" | "tos";
   title: string;
+  description: string;
   test?: "asr" | "tos" | "llm";
   fields: SettingField[];
 };
 
+const navItems = [
+  { key: "general", label: "通用", icon: Settings2 },
+  { key: "llm", label: "AI 大模型", icon: Sparkles },
+  { key: "asr", label: "语音识别", icon: Mic2 },
+  { key: "tos", label: "对象存储", icon: ServerCog },
+  { key: "data", label: "数据", icon: Database },
+  { key: "about", label: "关于", icon: ShieldCheck },
+] as const;
+
 const settingGroups: SettingGroup[] = [
   {
+    id: "llm",
+    navKey: "llm",
     title: "AI 大模型",
-    test: "llm" as const,
+    description: "用于校对、摘要、复习笔记和导出稿整理。",
+    test: "llm",
     fields: [
       { key: "llm.active", label: "大模型服务商（LLM Provider）", placeholder: "volcengine" },
       { key: "volcengine.llm.apiKey", label: "API 密钥（API Key）", secret: true },
@@ -55,8 +68,11 @@ const settingGroups: SettingGroup[] = [
     ],
   },
   {
+    id: "asr-basic",
+    navKey: "asr",
     title: "豆包 ASR · 通用凭证",
-    test: "asr" as const,
+    description: "标准转写需要这些凭证；长录音建议优先使用标准转写。",
+    test: "asr",
     fields: [
       { key: "volcengine.asr.appId", label: "应用 ID（App ID）", secret: true },
       { key: "volcengine.asr.appKey", label: "应用密钥（App Key）", secret: true },
@@ -66,7 +82,10 @@ const settingGroups: SettingGroup[] = [
     ],
   },
   {
+    id: "asr-flash",
+    navKey: "asr",
     title: "豆包 ASR · 新版 API Key",
+    description: "极速转写优先使用新版 API Key，适合较短 MP3。",
     fields: [
       {
         key: "volcengine.asr.flashApiKey",
@@ -77,8 +96,11 @@ const settingGroups: SettingGroup[] = [
     ],
   },
   {
+    id: "tos",
+    navKey: "tos",
     title: "TOS 对象存储",
-    test: "tos" as const,
+    description: "标准转写会把音频临时上传到你配置的 TOS bucket。",
+    test: "tos",
     fields: [
       { key: "volcengine.tos.accessKey", label: "访问密钥（Access Key）", secret: true },
       { key: "volcengine.tos.secretKey", label: "访问密钥 Secret（Secret Key）", secret: true },
@@ -92,6 +114,7 @@ const settingGroups: SettingGroup[] = [
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
@@ -108,126 +131,253 @@ export function SettingsPage() {
       setForm(data.settings);
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
       setTestMessage("设置已保存");
+      toast({ tone: "success", message: "设置已保存" });
     },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "设置保存失败，请稍后重试") }),
   });
 
   const asrTestMutation = useMutation({
     mutationFn: testAsrSettings,
-    onSuccess: (result) => setTestMessage(result.message ?? (result.ok ? "ASR 测试成功" : "ASR 测试失败")),
-    onError: (error) => setTestMessage(toUserErrorMessage(error, "ASR 测试失败")),
+    onSuccess: (result) => {
+      const message = result.message ?? (result.ok ? "ASR 测试成功" : "ASR 测试失败");
+      setTestMessage(message);
+      toast({ tone: result.ok ? "success" : "warning", message });
+    },
+    onError: (error) => {
+      const message = toUserErrorMessage(error, "ASR 测试失败");
+      setTestMessage(message);
+      toast({ tone: "error", message });
+    },
   });
 
   const tosTestMutation = useMutation({
     mutationFn: testTosSettings,
-    onSuccess: (result) => setTestMessage(result.message ?? (result.ok ? "TOS 测试成功" : "TOS 测试失败")),
-    onError: (error) => setTestMessage(toUserErrorMessage(error, "TOS 测试失败")),
+    onSuccess: (result) => {
+      const message = result.message ?? (result.ok ? "TOS 测试成功" : "TOS 测试失败");
+      setTestMessage(message);
+      toast({ tone: result.ok ? "success" : "warning", message });
+    },
+    onError: (error) => {
+      const message = toUserErrorMessage(error, "TOS 测试失败");
+      setTestMessage(message);
+      toast({ tone: "error", message });
+    },
   });
 
   const llmTestMutation = useMutation({
     mutationFn: testLlmSettings,
-    onSuccess: (result) => setTestMessage(result.message ?? (result.ok ? "AI 大模型测试成功" : "AI 大模型测试失败")),
-    onError: (error) => setTestMessage(toUserErrorMessage(error, "AI 大模型测试失败")),
+    onSuccess: (result) => {
+      const message = result.message ?? (result.ok ? "AI 大模型测试成功" : "AI 大模型测试失败");
+      setTestMessage(message);
+      toast({ tone: result.ok ? "success" : "warning", message });
+    },
+    onError: (error) => {
+      const message = toUserErrorMessage(error, "AI 大模型测试失败");
+      setTestMessage(message);
+      toast({ tone: "error", message });
+    },
   });
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-6 px-6 py-8">
-      <header className="flex items-start justify-between gap-4 border-b pb-5">
-        <div>
-          <Link to="/" className="text-sm text-muted-foreground hover:underline">
-            返回项目列表
-          </Link>
-          <h1 className="mt-2 text-3xl font-semibold tracking-normal">设置</h1>
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader
+        eyebrow={[{ label: "工作区", to: "/app" }, { label: "设置" }]}
+        title="设置"
+        description="连接你的 ASR、TOS 和 AI 大模型。敏感字段保存在本机 SQLite，不放在 .env 文件里。"
+        actions={
+          <>
+            <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
+              <History className="h-4 w-4" />
+              操作历史
+            </Button>
+            <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "正在保存..." : "保存设置"}
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="lg:sticky lg:top-8 lg:self-start">
+          <nav className="panel p-2" aria-label="设置分组">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <a
+                  key={item.key}
+                  href={`#${item.key}`}
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </a>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="space-y-5">
+          {settingsQuery.isLoading ? (
+            <LoadingSkeleton variant="detail" />
+          ) : settingsQuery.isError ? (
+            <section className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
+              <h2 className="font-semibold text-destructive">设置加载失败</h2>
+              <p className="mt-2 text-sm text-muted-foreground">请确认后端服务正在运行，然后重试。</p>
+              <Button type="button" variant="outline" className="mt-4" onClick={() => settingsQuery.refetch()}>
+                重试
+              </Button>
+            </section>
+          ) : (
+            <>
+              <SettingsSection id="general" title="通用" description="基础偏好和全局快捷入口。" icon={<Settings2 className="h-5 w-5" />}>
+                <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="text-sm font-medium">主题</p>
+                    <p className="mt-1 text-sm text-muted-foreground">默认跟随系统，也可以手动切换浅色或深色模式。</p>
+                  </div>
+                  <ThemeSwitcher />
+                </div>
+              </SettingsSection>
+
+              {settingGroups.map((group) => (
+                <SettingsGroup
+                  key={group.id}
+                  group={group}
+                  form={form}
+                  onFieldChange={(key, value) => setForm((current) => ({ ...current, [key]: value }))}
+                  testButton={renderTestButton(group.test, asrTestMutation.isPending, tosTestMutation.isPending, llmTestMutation.isPending, {
+                    asr: () => asrTestMutation.mutate(),
+                    tos: () => tosTestMutation.mutate(),
+                    llm: () => llmTestMutation.mutate(),
+                  })}
+                />
+              ))}
+
+              <SettingsSection id="data" title="数据" description="本地数据位置和审计入口。" icon={<Database className="h-5 w-5" />}>
+                <div className="grid gap-3 text-sm md:grid-cols-2">
+                  <InfoCard label="数据库" value="data/app.db" />
+                  <InfoCard label="项目文件" value="data/projects/<project-id>" />
+                </div>
+                <Button type="button" variant="outline" className="mt-4" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
+                  查看操作历史
+                </Button>
+              </SettingsSection>
+
+              <SettingsSection id="about" title="关于" description="当前本地版本信息。" icon={<ShieldCheck className="h-5 w-5" />}>
+                <div className="grid gap-3 text-sm md:grid-cols-2">
+                  <InfoCard label="项目" value="local-stt-workbench" />
+                  <InfoCard label="版本" value="0.1.0" />
+                  <InfoCard label="运行方式" value="本机 Vite + Fastify + SQLite" />
+                  <InfoCard label="开源协议" value="MIT" />
+                </div>
+              </SettingsSection>
+            </>
+          )}
+
+          {testMessage && (
+            <p className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">{testMessage}</p>
+          )}
         </div>
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
-            操作历史
-          </Button>
-          <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? "保存中..." : "保存"}
-          </Button>
+      </div>
+    </div>
+  );
+}
+
+function SettingsGroup({
+  group,
+  form,
+  onFieldChange,
+  testButton,
+}: {
+  group: SettingGroup;
+  form: Record<string, string>;
+  onFieldChange: (key: string, value: string) => void;
+  testButton: ReactNode;
+}) {
+  const icon = group.navKey === "llm" ? <Sparkles className="h-5 w-5" /> : group.navKey === "asr" ? <Mic2 className="h-5 w-5" /> : <ServerCog className="h-5 w-5" />;
+
+  return (
+    <SettingsSection id={group.id} title={group.title} description={group.description} icon={icon} action={testButton}>
+      <div className="grid gap-4 md:grid-cols-2">
+        {group.fields.map((field) => (
+          <SettingFieldControl
+            key={field.key}
+            field={field}
+            value={form[field.key] ?? ""}
+            onChange={(value) => onFieldChange(field.key, value)}
+          />
+        ))}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function SettingsSection({
+  id,
+  title,
+  description,
+  icon,
+  action,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  icon: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="panel scroll-mt-8 overflow-hidden">
+      <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</div>
+          <div>
+            <h2 className="text-base font-semibold">{title}</h2>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">{description}</p>
+          </div>
         </div>
-      </header>
+        {action}
+      </div>
+      <div className="p-5">{children}</div>
+    </section>
+  );
+}
 
-      {settingsQuery.isLoading && <p className="text-sm text-muted-foreground">正在加载设置...</p>}
-      {settingsQuery.isError && <p className="text-sm text-destructive">设置加载失败</p>}
-
-      {settingGroups.map((group) => (
-        <section key={group.title} className="rounded-lg border">
-          <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
-            <h2 className="text-lg font-medium">{group.title}</h2>
-            {group.test === "asr" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={asrTestMutation.isPending}
-                onClick={() => asrTestMutation.mutate()}
-              >
-                {asrTestMutation.isPending ? "测试中..." : "测试连接"}
-              </Button>
-            )}
-            {group.test === "tos" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={tosTestMutation.isPending}
-                onClick={() => tosTestMutation.mutate()}
-              >
-                {tosTestMutation.isPending ? "测试中..." : "测试连接"}
-              </Button>
-            )}
-            {group.test === "llm" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={llmTestMutation.isPending}
-                onClick={() => llmTestMutation.mutate()}
-              >
-                {llmTestMutation.isPending ? "测试中..." : "测试连接"}
-              </Button>
-            )}
-          </div>
-          <div className="grid gap-4 p-5 md:grid-cols-2">
-            {group.fields.map((field) => (
-              <div key={field.key} className="block">
-                <span className="text-sm font-medium">{field.label}</span>
-                {field.secret ? (
-                  <SecretInput
-                    value={form[field.key] ?? ""}
-                    placeholder={field.placeholder}
-                    onChange={(value) => setForm((current) => ({ ...current, [field.key]: value }))}
-                  />
-                ) : field.checkbox ? (
-                  <label className="mt-3 flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={(form[field.key] ?? "false") === "true"}
-                      onChange={(event) =>
-                        setForm((current) => ({ ...current, [field.key]: event.target.checked ? "true" : "false" }))
-                      }
-                    />
-                    开启
-                  </label>
-                ) : (
-                  <input
-                    className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-                    value={form[field.key] ?? ""}
-                    placeholder={field.placeholder}
-                    onChange={(event) => setForm((current) => ({ ...current, [field.key]: event.target.value }))}
-                  />
-                )}
-                {field.help && <p className="mt-1 text-xs text-muted-foreground">{field.help}</p>}
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-
-      {(testMessage || saveMutation.isError) && (
-        <p className={saveMutation.isError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-          {saveMutation.isError ? toUserErrorMessage(saveMutation.error, "设置保存失败，请稍后重试") : testMessage}
-        </p>
+function SettingFieldControl({
+  field,
+  value,
+  onChange,
+}: {
+  field: SettingField;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium">{field.label}</span>
+      {field.secret ? (
+        <SecretInput value={value} placeholder={field.placeholder} onChange={onChange} />
+      ) : field.checkbox ? (
+        <span className="mt-3 flex items-center gap-2 text-sm">
+          <input
+            className="h-4 w-4 rounded border-input text-primary focus:ring-primary/40"
+            type="checkbox"
+            checked={(value || "false") === "true"}
+            onChange={(event) => onChange(event.target.checked ? "true" : "false")}
+          />
+          开启
+        </span>
+      ) : (
+        <input
+          className="mt-2 h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/40"
+          value={value}
+          placeholder={field.placeholder}
+          onChange={(event) => onChange(event.target.value)}
+        />
       )}
-    </main>
+      {field.help && <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{field.help}</p>}
+    </label>
   );
 }
 
@@ -242,9 +392,9 @@ function SecretInput({
 }) {
   const [visible, setVisible] = useState(false);
   return (
-    <div className="mt-2 flex h-10 items-center rounded-md border focus-within:ring-2 focus-within:ring-ring">
+    <div className="mt-2 flex h-10 items-center rounded-md border border-input bg-background transition focus-within:ring-2 focus-within:ring-primary/40">
       <input
-        className="h-full min-w-0 flex-1 rounded-l-md px-3 text-sm outline-none"
+        className="h-full min-w-0 flex-1 rounded-l-md bg-transparent px-3 text-sm outline-none"
         type={visible ? "text" : "password"}
         value={value}
         placeholder={placeholder}
@@ -254,12 +404,40 @@ function SecretInput({
         type="button"
         variant="ghost"
         size="icon"
-        className="h-9 w-9"
+        className="h-9 w-9 shrink-0"
         onClick={() => setVisible((current) => !current)}
         aria-label={visible ? "隐藏" : "显示"}
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </Button>
     </div>
+  );
+}
+
+function InfoCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-border bg-muted/30 p-4">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 break-all font-mono text-sm text-foreground">{value}</p>
+    </div>
+  );
+}
+
+function renderTestButton(
+  test: SettingGroup["test"],
+  asrPending: boolean,
+  tosPending: boolean,
+  llmPending: boolean,
+  actions: Record<NonNullable<SettingGroup["test"]>, () => void>
+) {
+  if (!test) {
+    return null;
+  }
+  const pending = test === "asr" ? asrPending : test === "tos" ? tosPending : llmPending;
+  return (
+    <Button type="button" variant="outline" disabled={pending} onClick={actions[test]}>
+      <KeyRound className={cn("h-4 w-4", pending && "animate-spin")} />
+      {pending ? "正在测试..." : "测试连接"}
+    </Button>
   );
 }
