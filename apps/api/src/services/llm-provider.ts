@@ -33,6 +33,8 @@ type ArkChatResponse = {
   };
 };
 
+const llmRequestTimeoutMs = 120_000;
+
 export class VolcengineLLMProvider implements LLMProvider {
   readonly name = "volcengine";
 
@@ -108,35 +110,47 @@ export class VolcengineLLMProvider implements LLMProvider {
   }
 
   private async postChat(creds: VolcengineLlmCredentials, body: Record<string, unknown>) {
-    const response = await fetch(creds.endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${creds.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    const text = await response.text();
-    if (!response.ok) {
-      throw new LlmHttpError(response.status, `${response.status} ${readArkError(text)}`);
-    }
-
-    let parsed: ArkChatResponse;
+    const abortController = new AbortController();
+    const timeout = setTimeout(() => abortController.abort(), llmRequestTimeoutMs);
     try {
-      parsed = JSON.parse(text) as ArkChatResponse;
-    } catch {
-      throw new Error("AI 返回内容不是合法 JSON");
-    }
+      const response = await fetch(creds.endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${creds.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: abortController.signal,
+      });
 
-    const content = parsed.choices?.[0]?.message?.content;
-    const normalizedContent = typeof content === "string" ? content : JSON.stringify(content ?? "");
-    return {
-      content: normalizedContent,
-      tokensUsed: parsed.usage?.total_tokens,
-      promptTokens: parsed.usage?.prompt_tokens,
-      completionTokens: parsed.usage?.completion_tokens,
-    };
+      const text = await response.text();
+      if (!response.ok) {
+        throw new LlmHttpError(response.status, `${response.status} ${readArkError(text)}`);
+      }
+
+      let parsed: ArkChatResponse;
+      try {
+        parsed = JSON.parse(text) as ArkChatResponse;
+      } catch {
+        throw new Error("AI 返回内容不是合法 JSON");
+      }
+
+      const content = parsed.choices?.[0]?.message?.content;
+      const normalizedContent = typeof content === "string" ? content : JSON.stringify(content ?? "");
+      return {
+        content: normalizedContent,
+        tokensUsed: parsed.usage?.total_tokens,
+        promptTokens: parsed.usage?.prompt_tokens,
+        completionTokens: parsed.usage?.completion_tokens,
+      };
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new Error("AI 大模型请求超时，请稍后重试或检查网络");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 }
 
@@ -189,6 +203,10 @@ function readArkError(text: string) {
   } catch {
     return text || "AI 请求失败";
   }
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof Error && error.name === "AbortError";
 }
 
 export function normalizeLlmError(error: unknown) {
