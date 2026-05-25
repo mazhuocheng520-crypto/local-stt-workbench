@@ -1,0 +1,42 @@
+export const designTokens = {
+  color: {
+    brand: "#4f46e5",
+    brandHover: "#4338ca",
+    accent: "#f59e0b",
+    success: "#059669",
+    warning: "#d97706",
+    danger: "#e11d48",
+    info: "#0284c7",
+    surface: "#ffffff",
+    surfaceDark: "#09090b",
+    surfaceSubtle: "#fafafa",
+    surfaceSubtleDark: "#18181b",
+    border: "#e4e4e7",
+    borderDark: "#27272a",
+    textPrimary: "#18181b",
+    textPrimaryDark: "#fafafa",
+    textMuted: "#71717a",
+    textMutedDark: "#a1a1aa",
+  },
+  font: {
+    sans: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+    sizes: [12, 13, 14, 16, 18, 20, 24, 30, 36, 48, 60],
+    weights: {
+      body: 400,
+      medium: 500,
+      title: 600,
+      hero: 700,
+    },
+  },
+  radius: {
+    control: 6,
+    card: 12,
+    hero: 16,
+    full: 999,
+  },
+  motion: {
+    fast: "150ms ease",
+    normal: "200ms ease-out",
+  },
+} as const;

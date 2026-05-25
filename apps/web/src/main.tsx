@@ -3,16 +3,22 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import AppShell from "./AppShell";
+import { ToastProvider } from "./components/toast";
+import { initializeTheme } from "./lib/use-theme";
 import "./index.css";
 
 const queryClient = new QueryClient();
 
+initializeTheme();
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AppShell />
-      </BrowserRouter>
+      <ToastProvider>
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </ToastProvider>
     </QueryClientProvider>
   </StrictMode>
 );
