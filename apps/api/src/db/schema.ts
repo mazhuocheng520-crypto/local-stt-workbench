@@ -1,0 +1,289 @@
+import { relations } from "drizzle-orm";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const projects = sqliteTable("projects", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  projectType: text("project_type"),
+  speaker: text("speaker"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const mediaFiles = sqliteTable("media_files", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  originalName: text("original_name").notNull(),
+  originalPath: text("original_path").notNull(),
+  audioPath: text("audio_path"),
+  audioSizeBytes: integer("audio_size_bytes"),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  durationSec: real("duration_sec"),
+  status: text("status", { enum: ["uploaded", "converting", "converted", "failed"] }).notNull(),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const projectAssets = sqliteTable(
+  "project_assets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    originalName: text("original_name").notNull(),
+    originalPath: text("original_path").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    extractedText: text("extracted_text"),
+    status: text("status", { enum: ["uploaded", "parsing", "parsed", "failed"] }).notNull(),
+    errorMessage: text("error_message"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    projectIdx: index("project_assets_project_id_idx").on(table.projectId),
+  })
+);
+
+export const projectTerms = sqliteTable(
+  "project_terms",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    assetId: text("asset_id").references(() => projectAssets.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    frequency: integer("frequency").notNull().default(1),
+    source: text("source", { enum: ["extracted", "manual"] }).notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    projectTermUnique: uniqueIndex("project_terms_project_term_unique").on(table.projectId, table.term),
+    projectIdx: index("project_terms_project_id_idx").on(table.projectId),
+    assetIdx: index("project_terms_asset_id_idx").on(table.assetId),
+  })
+);
+
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const personalMemories = sqliteTable("personal_memories", {
+  id: text("id").primaryKey().default("singleton"),
+  content: text("content").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transcriptJobs = sqliteTable("transcript_jobs", {
+  id: text("id").primaryKey(),
+  mediaFileId: text("media_file_id")
+    .notNull()
+    .references(() => mediaFiles.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  providerTaskId: text("provider_task_id"),
+  transport: text("transport", { enum: ["flash", "standard"] }).notNull().default("standard"),
+  status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
+  errorMessage: text("error_message"),
+  startedAt: text("started_at"),
+  finishedAt: text("finished_at"),
+  rawResultJson: text("raw_result_json"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transcriptSegments = sqliteTable("transcript_segments", {
+  id: text("id").primaryKey(),
+  transcriptJobId: text("transcript_job_id")
+    .notNull()
+    .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+  idx: integer("idx").notNull(),
+  startMs: integer("start_ms").notNull(),
+  endMs: integer("end_ms").notNull(),
+  originalText: text("original_text").notNull(),
+  editedText: text("edited_text"),
+  edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const transcriptRevisions = sqliteTable("transcript_revisions", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id")
+    .notNull()
+    .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+  scope: text("scope", { enum: ["full", "segment"] }).notNull(),
+  mode: text("mode", { enum: ["verbatim", "fluent", "summary", "doubts"] }).notNull().default("fluent"),
+  targetSegmentId: text("target_segment_id").references(() => transcriptSegments.id, { onDelete: "set null" }),
+  status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  diff: text("diff"),
+  contentJson: text("content_json"),
+  resultJson: text("result_json"),
+  tokensUsed: integer("tokens_used"),
+  estimatedCost: real("estimated_cost"),
+  finalCost: real("final_cost"),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+  finishedAt: text("finished_at"),
+});
+
+export const dictionaries = sqliteTable(
+  "dictionaries",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    scope: text("scope", { enum: ["global", "project"] }).notNull(),
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    description: text("description"),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    priority: integer("priority").notNull().default(100),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    nameUnique: uniqueIndex("dictionaries_name_unique").on(table.name),
+  })
+);
+
+export const dictEntries = sqliteTable(
+  "dict_entries",
+  {
+    id: text("id").primaryKey(),
+    dictId: text("dict_id")
+      .notNull()
+      .references(() => dictionaries.id, { onDelete: "cascade" }),
+    pattern: text("pattern").notNull(),
+    replacement: text("replacement").notNull(),
+    matchType: text("match_type", { enum: ["exact", "contains"] }).notNull(),
+    caseSensitive: integer("case_sensitive", { mode: "boolean" }).notNull().default(true),
+    priority: integer("priority").notNull().default(100),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dictPatternMatchUnique: uniqueIndex("dict_entries_dict_pattern_match_unique").on(
+      table.dictId,
+      table.pattern,
+      table.matchType
+    ),
+  })
+);
+
+export const projectsRelations = relations(projects, ({ many }) => ({
+  mediaFiles: many(mediaFiles),
+  projectAssets: many(projectAssets),
+  projectTerms: many(projectTerms),
+}));
+
+export const mediaFilesRelations = relations(mediaFiles, ({ one, many }) => ({
+  project: one(projects, {
+    fields: [mediaFiles.projectId],
+    references: [projects.id],
+  }),
+  transcriptJobs: many(transcriptJobs),
+}));
+
+export const projectAssetsRelations = relations(projectAssets, ({ one, many }) => ({
+  project: one(projects, {
+    fields: [projectAssets.projectId],
+    references: [projects.id],
+  }),
+  terms: many(projectTerms),
+}));
+
+export const projectTermsRelations = relations(projectTerms, ({ one }) => ({
+  project: one(projects, {
+    fields: [projectTerms.projectId],
+    references: [projects.id],
+  }),
+  asset: one(projectAssets, {
+    fields: [projectTerms.assetId],
+    references: [projectAssets.id],
+  }),
+}));
+
+export const transcriptJobsRelations = relations(transcriptJobs, ({ one, many }) => ({
+  mediaFile: one(mediaFiles, {
+    fields: [transcriptJobs.mediaFileId],
+    references: [mediaFiles.id],
+  }),
+  segments: many(transcriptSegments),
+}));
+
+export const transcriptSegmentsRelations = relations(transcriptSegments, ({ one }) => ({
+  transcriptJob: one(transcriptJobs, {
+    fields: [transcriptSegments.transcriptJobId],
+    references: [transcriptJobs.id],
+  }),
+}));
+
+export const transcriptRevisionsRelations = relations(transcriptRevisions, ({ one }) => ({
+  transcriptJob: one(transcriptJobs, {
+    fields: [transcriptRevisions.jobId],
+    references: [transcriptJobs.id],
+  }),
+  targetSegment: one(transcriptSegments, {
+    fields: [transcriptRevisions.targetSegmentId],
+    references: [transcriptSegments.id],
+  }),
+}));
+
+export const dictionariesRelations = relations(dictionaries, ({ one, many }) => ({
+  project: one(projects, {
+    fields: [dictionaries.projectId],
+    references: [projects.id],
+  }),
+  entries: many(dictEntries),
+}));
+
+export const dictEntriesRelations = relations(dictEntries, ({ one }) => ({
+  dictionary: one(dictionaries, {
+    fields: [dictEntries.dictId],
+    references: [dictionaries.id],
+  }),
+}));
+
+export const auditLogs = sqliteTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().default("local"),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    entityName: text("entity_name"),
+    changes: text("changes"),
+    ip: text("ip"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    idx: index("audit_logs_created_at_idx").on(table.createdAt),
+    entityIdx: index("audit_logs_entity_idx").on(table.entityType, table.entityId),
+  })
+);
+
+export type AuditLogRow = typeof auditLogs.$inferSelect;
+
+export type ProjectRow = typeof projects.$inferSelect;
+export type MediaFileRow = typeof mediaFiles.$inferSelect;
+export type ProjectAssetRow = typeof projectAssets.$inferSelect;
+export type ProjectTermRow = typeof projectTerms.$inferSelect;
+export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
+export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
+export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
+export type DictionaryRow = typeof dictionaries.$inferSelect;
+export type DictEntryRow = typeof dictEntries.$inferSelect;

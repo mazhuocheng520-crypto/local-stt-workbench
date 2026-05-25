@@ -1,0 +1,20 @@
+{
+  "name": "local-stt-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.12.1",
+  "engines": {
+    "node": ">=20.0.0 <21.0.0"
+  },
+  "scripts": {
+    "dev": "node -e \"const major=parseInt(process.versions.node.split('.')[0]); if (major !== 20) { console.error('\\n❌ 需要 Node 20.x，当前 '+process.versions.node+'\\n用 nvm use 20.18.1 切换后重试\\n'); process.exit(1); }\" && concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web dev\" \"pnpm --filter @local-stt/api dev\"",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "dotenv": "^16.6.1",
+    "tsx": "^4.22.0",
+    "typescript": "^5.9.3"
+  }
+}

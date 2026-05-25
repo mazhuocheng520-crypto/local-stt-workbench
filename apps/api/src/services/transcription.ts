@@ -1,0 +1,788 @@
+import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
+import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { db } from "../db/client.js";
+import {
+  dictEntries,
+  dictionaries,
+  mediaFiles,
+  projects,
+  transcriptJobs,
+  transcriptSegments,
+  type TranscriptJobRow,
+} from "../db/schema.js";
+import { badRequest, notFound } from "../http/errors.js";
+import { nowIso } from "../utils/time.js";
+import { getActiveTranscriptProvider } from "./providers.js";
+import { collectProjectTermHotwords } from "./project-assets.js";
+import {
+  buildTranscriptCredentials,
+  readEffectiveSettings,
+  validateFlashCredentials,
+  validateStandardCredentials,
+} from "./settings.js";
+import { shouldKeepFrequentTerm as shouldKeepFrequentTermShared } from "./term-extraction.js";
+import type { TranscriptSegment, TranscriptTransport } from "./transcript-provider.js";
+
+const flashMaxDurationSec = 90 * 60;
+const flashMaxBytes = 80 * 1024 * 1024;
+const standardMaxDurationSec = 5 * 60 * 60;
+const standardMaxBytes = 512 * 1024 * 1024;
+const pollingJobs = new Set<string>();
+const maxHotwordCount = 5000;
+const maxHotwordLength = 10;
+const hotwordPunctuationPattern = /[\p{P}\p{S}]/u;
+
+type Logger = {
+  error: (value: unknown, message?: string) => void;
+  warn: (value: unknown, message?: string) => void;
+};
+
+export async function createTranscriptJob(
+  mediaId: string,
+  transport: TranscriptTransport = "standard",
+  options: { dictionaryIds?: string[]; includeProjectTerms?: boolean } = {}
+) {
+  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
+  if (!media) {
+    throw notFound("媒体文件不存在");
+  }
+
+  if (media.status !== "converted" || !media.audioPath || media.durationSec === null) {
+    throw badRequest("媒体文件尚未完成 MP3 转换");
+  }
+
+  const audioStat = await stat(media.audioPath);
+  if (transport === "flash") {
+    validateFlashInput(media.durationSec, audioStat.size);
+  } else {
+    validateStandardInput(media.durationSec, audioStat.size);
+  }
+
+  const settings = readEffectiveSettings();
+  const provider = getActiveTranscriptProvider(settings["provider.active"]);
+  const creds = buildTranscriptCredentials(settings);
+  const dictionaryHotwords = collectHotwords(options.dictionaryIds);
+  const projectHotwordRows =
+    options.includeProjectTerms === false ? [] : collectProjectTermHotwords(media.projectId);
+  const hotwords = normalizeHotwordRows([
+    ...dictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...projectHotwordRows,
+  ]);
+  const missing =
+    transport === "flash" ? validateFlashCredentials(creds) : validateStandardCredentials(creds);
+
+  if (missing.length > 0) {
+    throw badRequest(`转写凭证未配置完整：${missing.join(", ")}`);
+  }
+
+  const timestamp = nowIso();
+  const jobId = randomUUID();
+  db.insert(transcriptJobs)
+    .values({
+      id: jobId,
+      mediaFileId: media.id,
+      provider: provider.name,
+      providerTaskId: null,
+      transport,
+      status: "pending",
+      errorMessage: null,
+      startedAt: timestamp,
+      finishedAt: null,
+      rawResultJson: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    .run();
+
+  try {
+    const submitResult = await provider.submit(creds, {
+      audioFilePath: media.audioPath,
+      durationSec: media.durationSec,
+      sizeBytes: audioStat.size,
+      transport,
+      hotwords,
+    });
+
+    if (submitResult.transport === "flash") {
+      writeSegments(jobId, submitResult.syncSegments ?? []);
+      db.update(transcriptJobs)
+        .set({
+          providerTaskId: submitResult.providerTaskId,
+          status: "succeeded",
+          rawResultJson: buildRawResultJson(submitResult.syncRawResult ?? null, hotwords.length),
+          finishedAt: nowIso(),
+          updatedAt: nowIso(),
+        })
+        .where(eq(transcriptJobs.id, jobId))
+        .run();
+    } else {
+      db.update(transcriptJobs)
+        .set({
+          providerTaskId: submitResult.providerTaskId,
+          status: "running",
+          rawResultJson: buildRawResultJson(null, hotwords.length),
+          updatedAt: nowIso(),
+        })
+        .where(eq(transcriptJobs.id, jobId))
+        .run();
+    }
+  } catch (error) {
+    db.update(transcriptJobs)
+      .set({
+        status: "failed",
+        errorMessage: normalizeTranscriptionError(error),
+        finishedAt: nowIso(),
+        updatedAt: nowIso(),
+      })
+      .where(eq(transcriptJobs.id, jobId))
+      .run();
+  }
+
+  return getJob(jobId);
+}
+
+export function getJob(jobId: string) {
+  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  if (!job) {
+    throw notFound("转写任务不存在");
+  }
+
+  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
+  return {
+    ...job,
+    projectId: media?.projectId ?? null,
+    mediaName: media?.originalName ?? "",
+    durationSec: media?.durationSec ?? null,
+    audioSizeBytes: media?.audioSizeBytes ?? null,
+    hotwordCount: readHotwordCount(job.rawResultJson),
+  };
+}
+
+export function getJobSegments(jobId: string, options: { cursor?: number; limit?: number } = {}) {
+  const whereClause =
+    typeof options.cursor === "number"
+      ? and(eq(transcriptSegments.transcriptJobId, jobId), gt(transcriptSegments.idx, options.cursor))
+      : eq(transcriptSegments.transcriptJobId, jobId);
+
+  const query = db
+    .select()
+    .from(transcriptSegments)
+    .where(whereClause)
+    .orderBy(transcriptSegments.idx);
+
+  return typeof options.limit === "number" ? query.limit(options.limit).all() : query.all();
+}
+
+export function updateTranscriptSegment(segmentId: string, editedText: string | null) {
+  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+
+  db.update(transcriptSegments)
+    .set({
+      editedText,
+      edited: editedText !== null,
+      updatedAt: nowIso(),
+    })
+    .where(eq(transcriptSegments.id, segmentId))
+    .run();
+
+  return db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+}
+
+export function getFrequentTerms(jobId: string, threshold = 5) {
+  requireJobExists(jobId);
+  const segments = getJobSegments(jobId);
+  const counts = new Map<
+    string,
+    {
+      count: number;
+      firstSegmentId: string;
+      firstSegmentIdx: number;
+      occurrences: Array<{
+        segmentId: string;
+        segmentIdx: number;
+        startMs: number;
+        termStart: number;
+        termEnd: number;
+        context: string;
+      }>;
+    }
+  >();
+
+  for (const segment of segments) {
+    const text = segmentText(segment);
+    for (const token of extractNgramsWithPositions(text)) {
+      const occurrence = {
+        segmentId: segment.id,
+        segmentIdx: segment.idx,
+        startMs: segment.startMs,
+        termStart: token.start,
+        termEnd: token.end,
+        context: buildTermContext(text, token.start, token.end),
+      };
+      const existing = counts.get(token.term);
+      if (existing) {
+        existing.count += 1;
+        if (existing.occurrences.length < 50) {
+          existing.occurrences.push(occurrence);
+        }
+      } else {
+        counts.set(token.term, {
+          count: 1,
+          firstSegmentId: segment.id,
+          firstSegmentIdx: segment.idx,
+          occurrences: [occurrence],
+        });
+      }
+    }
+  }
+
+  return Array.from(counts.entries())
+    .filter(([, value]) => value.count >= threshold)
+    .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0], "zh-CN"))
+    .slice(0, 200)
+    .map(([term, value]) => ({
+      term,
+      count: value.count,
+      firstSegmentId: value.firstSegmentId,
+      firstSegmentIdx: value.firstSegmentIdx,
+      occurrences: value.occurrences,
+    }));
+}
+
+export function batchReplaceTranscriptTerm(jobId: string, from: string, to: string) {
+  requireJobExists(jobId);
+  const source = from.trim();
+  if (!source) {
+    throw badRequest("要替换的词不能为空");
+  }
+
+  const segments = getJobSegments(jobId);
+  const timestamp = nowIso();
+  const updated: ReturnType<typeof getJobSegments> = [];
+
+  db.transaction((tx) => {
+    for (const segment of segments) {
+      const currentText = segmentText(segment);
+      if (!currentText.includes(source)) {
+        continue;
+      }
+      const nextText = currentText.split(source).join(to);
+      tx.update(transcriptSegments)
+        .set({
+          editedText: nextText,
+          edited: true,
+          updatedAt: timestamp,
+        })
+        .where(eq(transcriptSegments.id, segment.id))
+        .run();
+      updated.push({
+        ...segment,
+        editedText: nextText,
+        edited: true,
+        updatedAt: timestamp,
+      });
+    }
+  });
+
+  return { updatedCount: updated.length, segments: updated };
+}
+
+export function exportTranscriptJob(jobId: string, format: "md" | "txt") {
+  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  if (!job) {
+    throw notFound("转写任务不存在");
+  }
+
+  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
+  if (!media) {
+    throw notFound("媒体文件不存在");
+  }
+
+  const project = db.select().from(projects).where(eq(projects.id, media.projectId)).get();
+  if (!project) {
+    throw notFound("项目不存在");
+  }
+
+  const segments = getJobSegments(jobId);
+  const editedCount = segments.filter((segment) => segment.edited).length;
+  const baseName = stripExtension(media.originalName);
+  const createdDate = formatDatePart(job.createdAt);
+  const filename = `${sanitizeDownloadName(project.name)}-${sanitizeDownloadName(baseName)}-${createdDate}.${format}`;
+
+  const content =
+    format === "md"
+      ? buildMarkdownExport({
+          projectName: project.name,
+          mediaName: media.originalName,
+          createdAt: job.createdAt,
+          provider: job.provider,
+          transport: job.transport,
+          durationSec: media.durationSec,
+          segmentCount: segments.length,
+          editedCount,
+          segments,
+        })
+      : buildTextExport(segments);
+
+  return {
+    content,
+    filename,
+    contentType: format === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
+  };
+}
+
+type ExportSegment = ReturnType<typeof getJobSegments>[number];
+
+function buildMarkdownExport(input: {
+  projectName: string;
+  mediaName: string;
+  createdAt: string;
+  provider: string;
+  transport: string;
+  durationSec: number | null;
+  segmentCount: number;
+  editedCount: number;
+  segments: ExportSegment[];
+}) {
+  const header = [
+    `项目名：${input.projectName}`,
+    `媒体原始文件名：${input.mediaName}`,
+    `转写时间：${formatLocalDateTime(input.createdAt)}`,
+    `provider：${input.provider}`,
+    `transport：${input.transport}`,
+    `总时长：${input.durationSec === null ? "-" : formatDurationSec(input.durationSec)}`,
+    `总段数：${input.segmentCount}`,
+    `已编辑段数：${input.editedCount}`,
+  ];
+
+  const body = input.segments.map((segment) => `**[${formatHhMmSs(segment.startMs)}]** ${segmentText(segment)}`);
+  return `${header.join("\n")}\n\n${body.join("\n\n")}`;
+}
+
+function buildTextExport(segments: ExportSegment[]) {
+  return segments.map(segmentText).join("\n");
+}
+
+function segmentText(segment: ExportSegment) {
+  return segment.editedText ?? segment.originalText;
+}
+
+const frequentTermStopwords = new Set([
+  "我们",
+  "你们",
+  "他们",
+  "这个",
+  "那个",
+  "然后",
+  "就是",
+  "如果",
+  "因为",
+  "所以",
+  "可以",
+  "一个",
+  "一下",
+  "这样",
+  "这种",
+  "没有",
+  "不是",
+  "还有",
+  "进行",
+  "时候",
+  "大家",
+  "今天",
+]);
+
+void frequentTermStopwords;
+
+function extractNgrams(text: string) {
+  const terms: string[] = [];
+  const chunks = text.match(/[\p{Script=Han}A-Za-z0-9]+/gu) ?? [];
+  for (const chunk of chunks) {
+    const chars = Array.from(chunk);
+    for (const size of [2, 3, 4]) {
+      if (chars.length < size) {
+        continue;
+      }
+      for (let index = 0; index <= chars.length - size; index += 1) {
+        const term = chars.slice(index, index + size).join("");
+        if (shouldKeepFrequentTerm(term)) {
+          terms.push(term);
+        }
+      }
+    }
+  }
+  return terms;
+}
+
+function extractNgramsWithPositions(text: string) {
+  const terms: Array<{ term: string; start: number; end: number }> = [];
+  const matches = text.matchAll(/[\p{Script=Han}A-Za-z0-9]+/gu);
+  for (const match of matches) {
+    const chunk = match[0];
+    const chunkStart = match.index ?? 0;
+    const chars = Array.from(chunk);
+    const offsets = buildCodeUnitOffsets(chars);
+    for (const size of [2, 3, 4]) {
+      if (chars.length < size) {
+        continue;
+      }
+      for (let index = 0; index <= chars.length - size; index += 1) {
+        const term = chars.slice(index, index + size).join("");
+        if (!shouldKeepFrequentTerm(term)) {
+          continue;
+        }
+        const start = chunkStart + offsets[index];
+        const end = chunkStart + offsets[index + size];
+        terms.push({ term, start, end });
+      }
+    }
+  }
+  return terms;
+}
+
+function buildCodeUnitOffsets(chars: string[]) {
+  const offsets = [0];
+  for (const char of chars) {
+    offsets.push(offsets[offsets.length - 1]! + char.length);
+  }
+  return offsets;
+}
+
+function buildTermContext(text: string, start: number, end: number) {
+  const left = Math.max(0, start - 14);
+  const right = Math.min(text.length, end + 14);
+  return `${left > 0 ? "..." : ""}${text.slice(left, start)}[${text.slice(start, end)}]${text.slice(end, right)}${
+    right < text.length ? "..." : ""
+  }`;
+}
+
+function shouldKeepFrequentTerm(term: string) {
+  return shouldKeepFrequentTermShared(term);
+}
+
+function stripExtension(fileName: string) {
+  const extension = extname(fileName);
+  return basename(fileName, extension);
+}
+
+function sanitizeDownloadName(value: string) {
+  return (value || "未命名").replace(/[\\/:*?"<>|]+/g, "_").trim() || "未命名";
+}
+
+function formatDatePart(value: string) {
+  const date = new Date(value);
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}`;
+}
+
+function formatLocalDateTime(value: string) {
+  const date = new Date(value);
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(
+    date.getMinutes()
+  )}:${pad2(date.getSeconds())}`;
+}
+
+function formatHhMmSs(valueMs: number) {
+  const totalSeconds = Math.max(0, Math.floor(valueMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
+}
+
+function formatDurationSec(value: number) {
+  const totalSeconds = Math.max(0, Math.round(value));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
+  }
+  return `${minutes}:${pad2(seconds)}`;
+}
+
+function pad2(value: number) {
+  return value.toString().padStart(2, "0");
+}
+
+export function getLatestJobForMedia(mediaId: string) {
+  return db
+    .select()
+    .from(transcriptJobs)
+    .where(eq(transcriptJobs.mediaFileId, mediaId))
+    .orderBy(desc(transcriptJobs.createdAt))
+    .get();
+}
+
+function requireJobExists(jobId: string) {
+  const job = db.select({ id: transcriptJobs.id }).from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  if (!job) {
+    throw notFound("转写任务不存在");
+  }
+}
+
+export function startTranscriptJobPoller(logger: Logger) {
+  const poll = () => {
+    const runningJobs = db
+      .select()
+      .from(transcriptJobs)
+      .where(and(eq(transcriptJobs.transport, "standard"), eq(transcriptJobs.status, "running")))
+      .all();
+
+    for (const job of runningJobs) {
+      if (pollingJobs.has(job.id)) {
+        continue;
+      }
+      pollingJobs.add(job.id);
+      void pollStandardJob(job, logger).finally(() => pollingJobs.delete(job.id));
+    }
+  };
+
+  poll();
+  const timer = setInterval(poll, 10_000);
+  timer.unref();
+}
+
+async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
+  if (!job.providerTaskId) {
+    markJobFailed(job.id, "转写任务缺少 providerTaskId");
+    return;
+  }
+
+  try {
+    const settings = readEffectiveSettings();
+    const provider = getActiveTranscriptProvider(job.provider);
+    const creds = buildTranscriptCredentials(settings);
+    const result = await provider.query(creds, job.providerTaskId, "standard");
+
+    if (result.status === "running") {
+      const hotwordCount = readHotwordCount(job.rawResultJson);
+      db.update(transcriptJobs)
+        .set({ rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount), updatedAt: nowIso() })
+        .where(eq(transcriptJobs.id, job.id))
+        .run();
+      return;
+    }
+
+    if (result.status === "succeeded") {
+      writeSegments(job.id, result.segments ?? []);
+    }
+
+    const hotwordCount = readHotwordCount(job.rawResultJson);
+    db.update(transcriptJobs)
+      .set({
+        status: result.status,
+        errorMessage: result.status === "failed" ? result.errorMessage ?? "转写失败" : null,
+        rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount),
+        finishedAt: nowIso(),
+        updatedAt: nowIso(),
+      })
+      .where(eq(transcriptJobs.id, job.id))
+      .run();
+  } catch (error) {
+    logger.warn({ jobId: job.id, message: normalizeTranscriptionError(error) }, "standard transcription poll failed");
+  }
+}
+
+export function collectGlobalHotwords(): string[] {
+  return collectHotwords();
+}
+
+export function collectHotwords(dictionaryIds?: string[]): string[] {
+  if (dictionaryIds && dictionaryIds.length > 0) {
+    return collectHotwordsByDictionaryIds(dictionaryIds);
+  }
+
+  const rows = db
+    .select({
+      word: dictEntries.pattern,
+      createdAt: dictEntries.createdAt,
+    })
+    .from(dictEntries)
+    .innerJoin(dictionaries, eq(dictEntries.dictId, dictionaries.id))
+    .where(and(eq(dictionaries.scope, "global"), eq(dictionaries.enabled, true), eq(dictEntries.enabled, true)))
+    .orderBy(desc(dictEntries.createdAt))
+    .all();
+
+  const uniqueWords: string[] = [];
+  const seen = new Set<string>();
+  let filtered = 0;
+  for (const row of rows) {
+    const word = row.word.trim();
+    if (!isValidHotword(word)) {
+      filtered += 1;
+      continue;
+    }
+    if (seen.has(word)) {
+      continue;
+    }
+    seen.add(word);
+    uniqueWords.push(word);
+  }
+
+  const clipped = Math.max(0, uniqueWords.length - maxHotwordCount);
+  if (filtered > 0 || clipped > 0) {
+    console.warn(
+      `ASR 热词已过滤 ${filtered} 个不合规词，${clipped} 个超过 5000 上限的词未传入`
+    );
+  }
+
+  return uniqueWords.slice(0, maxHotwordCount);
+}
+
+function collectHotwordsByDictionaryIds(dictionaryIds: string[]): string[] {
+  const uniqueDictionaryIds = Array.from(new Set(dictionaryIds));
+  if (uniqueDictionaryIds.length === 0) {
+    return collectGlobalHotwords();
+  }
+
+  const rows = db
+    .select({
+      word: dictEntries.pattern,
+      createdAt: dictEntries.createdAt,
+    })
+    .from(dictEntries)
+    .innerJoin(dictionaries, eq(dictEntries.dictId, dictionaries.id))
+    .where(and(inArray(dictionaries.id, uniqueDictionaryIds), eq(dictionaries.enabled, true), eq(dictEntries.enabled, true)))
+    .orderBy(desc(dictEntries.createdAt))
+    .all();
+
+  return normalizeHotwordRows(rows);
+}
+
+function normalizeHotwordRows(rows: Array<{ word: string; createdAt: string }>) {
+  const uniqueWords: string[] = [];
+  const seen = new Set<string>();
+  let filtered = 0;
+  for (const row of rows) {
+    const word = row.word.trim();
+    if (!isValidHotword(word)) {
+      filtered += 1;
+      continue;
+    }
+    if (seen.has(word)) {
+      continue;
+    }
+    seen.add(word);
+    uniqueWords.push(word);
+  }
+
+  const clipped = Math.max(0, uniqueWords.length - maxHotwordCount);
+  if (filtered > 0 || clipped > 0) {
+    console.warn(`ASR 热词已过滤 ${filtered} 个不合规词，${clipped} 个超过 5000 上限的词未传入`);
+  }
+
+  return uniqueWords.slice(0, maxHotwordCount);
+}
+
+function isValidHotword(word: string) {
+  const length = Array.from(word).length;
+  return length > 0 && length <= maxHotwordLength && !hotwordPunctuationPattern.test(word);
+}
+
+function buildRawResultJson(providerResult: unknown, hotwordCount: number) {
+  return JSON.stringify({
+    metadata: { hotwordCount },
+    providerResult,
+  });
+}
+
+function readHotwordCount(rawResultJson: string | null) {
+  if (!rawResultJson) {
+    return 0;
+  }
+  try {
+    const parsed = JSON.parse(rawResultJson) as unknown;
+    if (!parsed || typeof parsed !== "object") {
+      return 0;
+    }
+    const metadata = (parsed as Record<string, unknown>).metadata;
+    if (!metadata || typeof metadata !== "object") {
+      return 0;
+    }
+    const value = (metadata as Record<string, unknown>).hotwordCount;
+    return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSegments(jobId: string, segments: TranscriptSegment[]) {
+  db.delete(transcriptSegments).where(eq(transcriptSegments.transcriptJobId, jobId)).run();
+
+  if (segments.length === 0) {
+    return;
+  }
+
+  const timestamp = nowIso();
+  db.insert(transcriptSegments)
+    .values(
+      segments.map((segment) => ({
+        id: randomUUID(),
+        transcriptJobId: jobId,
+        idx: segment.idx,
+        startMs: segment.startMs,
+        endMs: segment.endMs,
+        originalText: segment.text,
+        editedText: null,
+        edited: false,
+        updatedAt: timestamp,
+      }))
+    )
+    .run();
+}
+
+function validateFlashInput(durationSec: number, sizeBytes: number) {
+  const reasons = [];
+  if (durationSec > flashMaxDurationSec) {
+    reasons.push("极速转写仅支持 ≤90分钟 的 MP3");
+  }
+  if (sizeBytes > flashMaxBytes) {
+    reasons.push("极速转写仅支持 ≤80MB 的 MP3");
+  }
+
+  if (reasons.length > 0) {
+    throw badRequest(reasons.join("；"));
+  }
+}
+
+function validateStandardInput(durationSec: number, sizeBytes: number) {
+  if (durationSec >= standardMaxDurationSec) {
+    throw badRequest("标准转写仅支持小于 5 小时的音频");
+  }
+  if (sizeBytes >= standardMaxBytes) {
+    throw badRequest("标准转写仅支持小于 512MB 的音频");
+  }
+}
+
+function markJobFailed(jobId: string, errorMessage: string) {
+  db.update(transcriptJobs)
+    .set({
+      status: "failed",
+      errorMessage,
+      finishedAt: nowIso(),
+      updatedAt: nowIso(),
+    })
+    .where(eq(transcriptJobs.id, jobId))
+    .run();
+}
+
+function normalizeTranscriptionError(error: unknown) {
+  if (!(error instanceof Error)) {
+    return "转写失败";
+  }
+
+  if (error.message.includes("401") || error.message.includes("403") || error.message.includes("凭证")) {
+    return "凭证错误，请检查 ASR 设置";
+  }
+
+  if (error.message.includes("TOS") || error.message.includes("bucket") || error.message.includes("Bucket")) {
+    return "音频上传 TOS 失败，请检查 TOS 桶配置";
+  }
+
+  return error.message;
+}

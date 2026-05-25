@@ -1,0 +1,156 @@
+import { spawn } from "node:child_process";
+import { mkdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { getProjectAudioDir } from "../config/paths.js";
+import { db } from "../db/client.js";
+import { mediaFiles } from "../db/schema.js";
+import { nowIso } from "../utils/time.js";
+
+type RunningJob = {
+  abortController: AbortController;
+};
+
+const runningJobs = new Map<string, RunningJob>();
+
+export function enqueueMediaConversion(mediaId: string) {
+  if (runningJobs.has(mediaId)) {
+    return;
+  }
+
+  const abortController = new AbortController();
+  runningJobs.set(mediaId, { abortController });
+
+  void convertMedia(mediaId, abortController).finally(() => {
+    runningJobs.delete(mediaId);
+  });
+}
+
+export function abortMediaConversion(mediaId: string) {
+  runningJobs.get(mediaId)?.abortController.abort();
+}
+
+async function convertMedia(mediaId: string, abortController: AbortController) {
+  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
+
+  if (!media) {
+    return;
+  }
+
+  try {
+    db.update(mediaFiles)
+      .set({
+        status: "converting",
+        errorMessage: null,
+        updatedAt: nowIso(),
+      })
+      .where(eq(mediaFiles.id, mediaId))
+      .run();
+
+    await mkdir(getProjectAudioDir(media.projectId), { recursive: true });
+
+    const durationSec = await runFfprobe(media.originalPath, abortController.signal);
+    const audioPath = join(getProjectAudioDir(media.projectId), `${media.id}.mp3`);
+    await runFfmpeg(media.originalPath, audioPath, abortController.signal);
+    const audioStat = await stat(audioPath);
+
+    db.update(mediaFiles)
+      .set({
+        audioPath,
+        audioSizeBytes: audioStat.size,
+        durationSec,
+        status: "converted",
+        errorMessage: null,
+        updatedAt: nowIso(),
+      })
+      .where(eq(mediaFiles.id, mediaId))
+      .run();
+  } catch (error) {
+    if (abortController.signal.aborted) {
+      return;
+    }
+
+    const message = error instanceof Error ? error.message : "音频转换失败";
+    db.update(mediaFiles)
+      .set({
+        status: "failed",
+        errorMessage: message,
+        updatedAt: nowIso(),
+      })
+      .where(eq(mediaFiles.id, mediaId))
+      .run();
+  }
+}
+
+function runFfprobe(inputPath: string, signal: AbortSignal) {
+  return new Promise<number>((resolve, reject) => {
+    const child = spawn(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", inputPath],
+      { signal }
+    );
+
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+
+    child.on("error", reject);
+
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `ffprobe 退出码 ${code}`));
+        return;
+      }
+
+      const duration = Number.parseFloat(stdout.trim());
+      if (!Number.isFinite(duration)) {
+        reject(new Error("ffprobe 未能解析媒体时长"));
+        return;
+      }
+
+      resolve(duration);
+    });
+  });
+}
+
+function runFfmpeg(inputPath: string, outputPath: string, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      "ffmpeg",
+      ["-i", inputPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", "-y", outputPath],
+      { signal }
+    );
+
+    let stderr = "";
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+
+    child.on("error", reject);
+
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(lastLines(stderr) || `ffmpeg 退出码 ${code}`));
+        return;
+      }
+
+      resolve();
+    });
+  });
+}
+
+function lastLines(value: string, count = 8) {
+  return value
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .slice(-count)
+    .join("\n");
+}

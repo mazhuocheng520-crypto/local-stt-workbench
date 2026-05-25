@@ -1,0 +1,175 @@
+import { eq } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { appSettings } from "../db/schema.js";
+import { nowIso } from "../utils/time.js";
+
+export type SettingsMap = Record<string, string>;
+export type VolcengineCredentials = ReturnType<typeof buildTranscriptCredentials>;
+export type VolcengineLlmCredentials = ReturnType<typeof buildLlmCredentials>;
+
+type SettingDefinition = {
+  key: string;
+  env: string;
+  defaultValue?: string;
+  sensitive?: boolean;
+};
+
+export const settingDefinitions: SettingDefinition[] = [
+  { key: "provider.active", env: "PROVIDER_ACTIVE", defaultValue: "volcengine" },
+  { key: "volcengine.asr.appId", env: "VOLCENGINE_ASR_APP_ID", sensitive: true },
+  { key: "volcengine.asr.appKey", env: "VOLCENGINE_ASR_APP_KEY", sensitive: true },
+  { key: "volcengine.asr.accessKey", env: "VOLCENGINE_ASR_ACCESS_KEY", sensitive: true },
+  { key: "volcengine.asr.resourceId", env: "VOLCENGINE_ASR_RESOURCE_ID", defaultValue: "volc.seedasr.auc" },
+  { key: "volcengine.asr.engineType", env: "VOLCENGINE_ASR_ENGINE_TYPE", defaultValue: "bigmodel" },
+  { key: "volcengine.asr.flashApiKey", env: "VOLCENGINE_ASR_FLASH_API_KEY", sensitive: true },
+  { key: "volcengine.tos.accessKey", env: "VOLCENGINE_TOS_ACCESS_KEY", sensitive: true },
+  { key: "volcengine.tos.secretKey", env: "VOLCENGINE_TOS_SECRET_KEY", sensitive: true },
+  { key: "volcengine.tos.region", env: "VOLCENGINE_TOS_REGION", defaultValue: "cn-beijing" },
+  { key: "volcengine.tos.bucket", env: "VOLCENGINE_TOS_BUCKET" },
+  { key: "volcengine.tos.endpoint", env: "VOLCENGINE_TOS_ENDPOINT" },
+  { key: "llm.active", env: "LLM_ACTIVE", defaultValue: "volcengine" },
+  { key: "volcengine.llm.apiKey", env: "VOLCENGINE_LLM_API_KEY", sensitive: true },
+  { key: "volcengine.llm.model", env: "VOLCENGINE_LLM_MODEL", defaultValue: "doubao-seed-1-6-251015" },
+  {
+    key: "volcengine.llm.endpoint",
+    env: "VOLCENGINE_LLM_ENDPOINT",
+    defaultValue: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+  },
+  { key: "volcengine.llm.thinkingEnabled", env: "VOLCENGINE_LLM_THINKING_ENABLED", defaultValue: "false" },
+];
+
+const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));
+const sensitiveKeys = new Set(settingDefinitions.filter((definition) => definition.sensitive).map((definition) => definition.key));
+const maskedMarker = "••••••";
+
+export function readEffectiveSettings(): SettingsMap {
+  const rows = db.select().from(appSettings).all();
+  const dbValues = new Map(rows.map((row) => [row.key, row.value]));
+  const settings: SettingsMap = {};
+
+  for (const definition of settingDefinitions) {
+    settings[definition.key] =
+      dbValues.get(definition.key) ?? process.env[definition.env] ?? definition.defaultValue ?? "";
+  }
+
+  return settings;
+}
+
+export function readPublicSettings(): SettingsMap {
+  const settings = readEffectiveSettings();
+  return Object.fromEntries(
+    Object.entries(settings).map(([key, value]) => [key, sensitiveKeys.has(key) ? maskSecret(value) : value])
+  );
+}
+
+export function saveSettings(input: SettingsMap) {
+  const timestamp = nowIso();
+
+  for (const [key, value] of Object.entries(input)) {
+    if (!definitionByKey.has(key)) {
+      continue;
+    }
+
+    if (sensitiveKeys.has(key) && isMaskedValue(value)) {
+      continue;
+    }
+
+    if (value === "") {
+      db.delete(appSettings).where(eq(appSettings.key, key)).run();
+      continue;
+    }
+
+    db.insert(appSettings)
+      .values({ key, value, updatedAt: timestamp })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: {
+          value,
+          updatedAt: timestamp,
+        },
+      })
+      .run();
+  }
+}
+
+export function buildTranscriptCredentials(settings = readEffectiveSettings()) {
+  return {
+    appId: settings["volcengine.asr.appId"] ?? "",
+    appKey: settings["volcengine.asr.appKey"] ?? "",
+    accessKey: settings["volcengine.asr.accessKey"] ?? "",
+    resourceId: settings["volcengine.asr.resourceId"] || "volc.seedasr.auc",
+    engineType: settings["volcengine.asr.engineType"] || "bigmodel",
+    flashApiKey: settings["volcengine.asr.flashApiKey"] ?? "",
+    tosAccessKey: settings["volcengine.tos.accessKey"] ?? "",
+    tosSecretKey: settings["volcengine.tos.secretKey"] ?? "",
+    tosRegion: settings["volcengine.tos.region"] || "cn-beijing",
+    tosBucket: settings["volcengine.tos.bucket"] ?? "",
+    tosEndpoint: settings["volcengine.tos.endpoint"] ?? "",
+  };
+}
+
+export function buildLlmCredentials(settings = readEffectiveSettings()) {
+  return {
+    active: settings["llm.active"] || "volcengine",
+    apiKey: settings["volcengine.llm.apiKey"] ?? "",
+    model: settings["volcengine.llm.model"] || "doubao-seed-1-6-251015",
+    endpoint: settings["volcengine.llm.endpoint"] || "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    thinkingEnabled: settings["volcengine.llm.thinkingEnabled"] === "true",
+  };
+}
+
+export function validateLlmCredentials(creds: VolcengineLlmCredentials) {
+  const missing = [
+    ["volcengine.llm.apiKey", creds.apiKey],
+    ["volcengine.llm.model", creds.model],
+    ["volcengine.llm.endpoint", creds.endpoint],
+  ].filter(([, value]) => !value);
+
+  return missing.map(([key]) => key);
+}
+
+export function validateStandardCredentials(creds: VolcengineCredentials) {
+  const asrAuthMissing = creds.flashApiKey
+    ? []
+    : [
+        ["volcengine.asr.appKey", creds.appKey],
+        ["volcengine.asr.accessKey", creds.accessKey],
+      ];
+  const missing = [
+    ...asrAuthMissing,
+    ["volcengine.asr.resourceId", creds.resourceId],
+    ["volcengine.tos.accessKey", creds.tosAccessKey],
+    ["volcengine.tos.secretKey", creds.tosSecretKey],
+    ["volcengine.tos.bucket", creds.tosBucket],
+  ].filter(([, value]) => !value);
+
+  if (missing.length > 0) {
+    return missing.map(([key]) => key);
+  }
+
+  return [];
+}
+
+export function validateFlashCredentials(creds: VolcengineCredentials) {
+  if (creds.flashApiKey || (creds.appKey && creds.accessKey)) {
+    return [];
+  }
+
+  return ["volcengine.asr.flashApiKey 或 volcengine.asr.appKey + volcengine.asr.accessKey"];
+}
+
+function maskSecret(value: string) {
+  if (!value) {
+    return "";
+  }
+
+  if (value.length <= 8) {
+    return `${value.slice(0, 1)}${maskedMarker}${value.slice(-1)}`;
+  }
+
+  return `${value.slice(0, 4)}${maskedMarker}${value.slice(-4)}`;
+}
+
+function isMaskedValue(value: string) {
+  return value.includes(maskedMarker);
+}

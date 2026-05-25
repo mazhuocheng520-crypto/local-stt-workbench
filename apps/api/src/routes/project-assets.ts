@@ -1,0 +1,153 @@
+import { randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { getProjectAssetsDir } from "../config/paths.js";
+import { badRequest } from "../http/errors.js";
+import {
+  assertProjectExists,
+  assertSupportedProjectAsset,
+  bulkProjectTermsToDictionary,
+  createProjectAsset,
+  createProjectTerms,
+  deleteProjectAsset,
+  deleteProjectTerm,
+  extractProjectAsset,
+  getAssetDetail,
+  listProjectAssets,
+  listProjectTerms,
+  projectAssetMaxBytes,
+  reextractProjectAsset,
+  updateProjectTerm,
+} from "../services/project-assets.js";
+
+const idParamsSchema = z.object({
+  id: z.string().uuid(),
+});
+
+const listTermsQuerySchema = z.object({
+  enabled: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === "true")),
+  source: z.enum(["extracted", "manual"]).optional(),
+  q: z.string().optional(),
+  page: z.coerce.number().int().positive().optional(),
+  size: z.coerce.number().int().positive().max(1000).optional(),
+});
+
+const createTermsBodySchema = z.object({
+  term: z.string().optional(),
+  terms: z.array(z.string()).optional(),
+});
+
+const updateTermBodySchema = z.object({
+  enabled: z.boolean().optional(),
+  term: z.string().optional(),
+});
+
+const bulkToDictBodySchema = z.object({
+  termIds: z.array(z.string().uuid()).min(1),
+  targetDictId: z.string().uuid(),
+});
+
+export async function registerProjectAssetRoutes(app: FastifyInstance) {
+  app.post("/api/projects/:id/assets", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    assertProjectExists(params.id);
+    const uploadedFile = await request.file();
+    if (!uploadedFile) {
+      throw badRequest("请选择要上传的参考资料");
+    }
+
+    const originalName = basename(uploadedFile.filename || "reference-file");
+    assertSupportedProjectAsset(originalName, uploadedFile.mimetype);
+
+    await mkdir(getProjectAssetsDir(params.id), { recursive: true });
+    const fileId = randomUUID();
+    const originalPath = join(getProjectAssetsDir(params.id), buildSafeFileName(fileId, originalName));
+    await pipeline(uploadedFile.file, createWriteStream(originalPath));
+
+    if (uploadedFile.file.truncated) {
+      await rm(originalPath, { force: true });
+      throw badRequest("参考资料不能超过 50MB");
+    }
+
+    const fileStat = await stat(originalPath);
+    if (fileStat.size > projectAssetMaxBytes) {
+      await rm(originalPath, { force: true });
+      throw badRequest("参考资料不能超过 50MB");
+    }
+
+    const asset = createProjectAsset({
+      projectId: params.id,
+      originalName,
+      originalPath,
+      mimeType: uploadedFile.mimetype,
+      sizeBytes: fileStat.size,
+    });
+    const result = await extractProjectAsset(asset.id);
+    return reply.code(201).send(result);
+  });
+
+  app.get("/api/projects/:id/assets", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return listProjectAssets(params.id);
+  });
+
+  app.get("/api/assets/:id", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return getAssetDetail(params.id);
+  });
+
+  app.delete("/api/assets/:id", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    await deleteProjectAsset(params.id);
+    return reply.code(204).send();
+  });
+
+  app.post("/api/assets/:id/reextract", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return reextractProjectAsset(params.id);
+  });
+
+  app.get("/api/projects/:id/terms", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const query = listTermsQuerySchema.parse(request.query);
+    return listProjectTerms(params.id, query);
+  });
+
+  app.post("/api/projects/:id/terms", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = createTermsBodySchema.parse(request.body);
+    return reply.code(201).send(createProjectTerms(params.id, body));
+  });
+
+  app.patch("/api/terms/:id", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = updateTermBodySchema.parse(request.body);
+    return updateProjectTerm(params.id, body);
+  });
+
+  app.delete("/api/terms/:id", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    deleteProjectTerm(params.id);
+    return reply.code(204).send();
+  });
+
+  app.post("/api/projects/:id/terms/bulk-to-dict", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = bulkToDictBodySchema.parse(request.body);
+    return bulkProjectTermsToDictionary(params.id, body.termIds, body.targetDictId);
+  });
+}
+
+function buildSafeFileName(id: string, originalName: string) {
+  const extension = extname(originalName);
+  const nameWithoutExtension = originalName.slice(0, originalName.length - extension.length);
+  const safeBase = nameWithoutExtension.replace(/[^\w.-]+/g, "_").slice(0, 80) || "asset";
+  return `${id}-${safeBase}${extension}`;
+}

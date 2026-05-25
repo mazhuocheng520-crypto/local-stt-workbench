@@ -1,0 +1,679 @@
+import {
+  createDictEntryRequestSchema,
+  createDictionaryRequestSchema,
+  createProjectRequestSchema,
+  dictEntryListResponseSchema,
+  dictEntrySchema,
+  dictionarySchema,
+  frequentTermSchema,
+  mediaFileSchema,
+  projectDetailSchema,
+  projectAssetSchema,
+  projectTermListResponseSchema,
+  projectTermSchema,
+  projectListItemSchema,
+  projectSchema,
+  recentTranscriptJobSchema,
+  settingsResponseSchema,
+  personalMemorySchema,
+  revisionEstimateSchema,
+  transcriptRevisionSchema,
+  transcriptJobSchema,
+  transcriptSegmentSchema,
+  type CreateProjectRequest,
+  type CreateDictEntryRequest,
+  type CreateDictionaryRequest,
+  type DictEntry,
+  type DictEntryListResponse,
+  type Dictionary,
+  type DictionaryScope,
+  type FrequentTerm,
+  type MediaFile,
+  type PersonalMemory,
+  type Project,
+  type ProjectAsset,
+  type ProjectListItem,
+  type ProjectTerm,
+  type ProjectTermListResponse,
+  type ProjectDetail,
+  type RecentTranscriptJob,
+  type RevisionEstimate,
+  type SettingsResponse,
+  type TranscriptJob,
+  type TranscriptRevision,
+  type TranscriptRevisionDiffItem,
+  type TranscriptRevisionMode,
+  type TranscriptSegment,
+  type TranscriptTransport,
+} from "@local-stt/shared";
+import { readFriendlyResponseError, readFriendlyXhrError, toUserErrorMessage } from "./error-messages";
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers,
+    });
+  } catch (error) {
+    throw new Error(toUserErrorMessage(error));
+  }
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error("服务处理失败，请稍后重试");
+  }
+}
+
+export async function listProjects(): Promise<ProjectListItem[]> {
+  const data = await requestJson<unknown>("/api/projects");
+  return projectListItemSchema.array().parse(data);
+}
+
+export async function listRecentTranscriptJobs(): Promise<RecentTranscriptJob[]> {
+  const data = await requestJson<unknown>("/api/projects/recent-jobs");
+  return recentTranscriptJobSchema.array().parse(data);
+}
+
+export async function getProject(id: string): Promise<ProjectDetail> {
+  const data = await requestJson<unknown>(`/api/projects/${id}`);
+  return projectDetailSchema.parse(data);
+}
+
+export async function createProject(input: CreateProjectRequest): Promise<Project> {
+  const body = createProjectRequestSchema.parse(input);
+  const data = await requestJson<unknown>("/api/projects", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return projectSchema.parse(data);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const response = await safeFetch(`/api/projects/${id}`, {
+    method: "DELETE",
+  });
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function batchDeleteProjects(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
+  const data = await requestJson("/api/projects/batch", {
+    method: "DELETE",
+    body: JSON.stringify({ ids }),
+  });
+  return data as { deletedCount: number; deletedIds: string[] };
+}
+
+export async function listDictionaries(filters: { scope?: DictionaryScope; projectId?: string } = {}): Promise<Dictionary[]> {
+  const params = new URLSearchParams();
+  if (filters.scope) {
+    params.set("scope", filters.scope);
+  }
+  if (filters.projectId) {
+    params.set("projectId", filters.projectId);
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/dictionaries${query ? `?${query}` : ""}`);
+  return dictionarySchema.array().parse(data);
+}
+
+export async function createDictionary(input: CreateDictionaryRequest): Promise<Dictionary> {
+  const body = createDictionaryRequestSchema.parse(input);
+  const data = await requestJson<unknown>("/api/dictionaries", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return dictionarySchema.parse(data);
+}
+
+export async function getDictionary(id: string): Promise<Dictionary> {
+  const data = await requestJson<unknown>(`/api/dictionaries/${id}`);
+  return dictionarySchema.parse(data);
+}
+
+export async function updateDictionary(id: string, input: Partial<CreateDictionaryRequest>): Promise<Dictionary> {
+  const data = await requestJson<unknown>(`/api/dictionaries/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return dictionarySchema.parse(data);
+}
+
+export async function deleteDictionary(id: string): Promise<void> {
+  const response = await safeFetch(`/api/dictionaries/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function listDictionaryEntries(
+  dictionaryId: string,
+  options: { q?: string; page?: number; size?: number } = {}
+): Promise<DictEntryListResponse> {
+  const params = new URLSearchParams();
+  if (options.q) {
+    params.set("q", options.q);
+  }
+  if (options.page) {
+    params.set("page", String(options.page));
+  }
+  if (options.size) {
+    params.set("size", String(options.size));
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/dictionaries/${dictionaryId}/entries${query ? `?${query}` : ""}`);
+  return dictEntryListResponseSchema.parse(data);
+}
+
+export async function createDictionaryEntry(dictionaryId: string, input: CreateDictEntryRequest): Promise<DictEntry> {
+  const body = createDictEntryRequestSchema.parse(input);
+  const data = await requestJson<unknown>(`/api/dictionaries/${dictionaryId}/entries`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return dictEntrySchema.parse(data);
+}
+
+export async function updateDictionaryEntry(id: string, input: Partial<CreateDictEntryRequest>): Promise<DictEntry> {
+  const data = await requestJson<unknown>(`/api/entries/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return dictEntrySchema.parse(data);
+}
+
+export async function deleteDictionaryEntry(id: string): Promise<void> {
+  const response = await safeFetch(`/api/entries/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function bulkCreateDictionaryEntries(
+  dictionaryId: string,
+  entries: CreateDictEntryRequest[],
+  onConflict: "skip" | "overwrite" = "skip"
+): Promise<{ created: number; updated: number; skipped: number }> {
+  return requestJson(`/api/dictionaries/${dictionaryId}/entries/bulk?onConflict=${onConflict}`, {
+    method: "POST",
+    body: JSON.stringify({ entries }),
+  });
+}
+
+export async function dryRunDictionaryEntries(
+  dictionaryId: string,
+  entries: CreateDictEntryRequest[]
+): Promise<DictionaryImportDryRun> {
+  return requestJson(`/api/dictionaries/${dictionaryId}/entries/bulk?dryRun=true`, {
+    method: "POST",
+    body: JSON.stringify({ entries }),
+  });
+}
+
+export async function importDictionaryCsv(
+  dictionaryId: string,
+  file: File,
+  onConflict: "skip" | "overwrite" = "skip"
+): Promise<{ created: number; updated: number; skipped: number }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await safeFetch(`/api/dictionaries/${dictionaryId}/import?onConflict=${onConflict}`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  return response.json() as Promise<{ created: number; updated: number; skipped: number }>;
+}
+
+export type DictionaryImportDryRun = {
+  total: number;
+  conflictCount: number;
+  conflicts: Array<{
+    pattern: string;
+    replacement: string;
+    existingReplacement: string;
+    source: "database" | "file";
+  }>;
+};
+
+export async function dryRunImportDictionaryCsv(dictionaryId: string, file: File): Promise<DictionaryImportDryRun> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await safeFetch(`/api/dictionaries/${dictionaryId}/import?dryRun=true`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  return response.json() as Promise<DictionaryImportDryRun>;
+}
+
+export async function exportDictionaryCsv(dictionaryId: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await safeFetch(`/api/dictionaries/${dictionaryId}/export?format=csv`);
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return {
+    blob: await response.blob(),
+    filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? "dictionary.csv",
+  };
+}
+
+export async function getMedia(id: string): Promise<MediaFile> {
+  const data = await requestJson<unknown>(`/api/media/${id}`);
+  return mediaFileSchema.parse(data);
+}
+
+export async function getSettings(): Promise<SettingsResponse> {
+  const data = await requestJson<unknown>("/api/settings");
+  return settingsResponseSchema.parse(data);
+}
+
+export async function saveSettings(settings: Record<string, string>): Promise<SettingsResponse> {
+  const data = await requestJson<unknown>("/api/settings", {
+    method: "PUT",
+    body: JSON.stringify({ settings }),
+  });
+  return settingsResponseSchema.parse(data);
+}
+
+export async function testAsrSettings(): Promise<{ ok: boolean; message?: string }> {
+  return requestJson("/api/settings/test-asr", { method: "POST" });
+}
+
+export async function testTosSettings(): Promise<{ ok: boolean; message?: string }> {
+  return requestJson("/api/settings/test-tos", { method: "POST" });
+}
+
+export async function testLlmSettings(): Promise<{ ok: boolean; message?: string }> {
+  return requestJson("/api/settings/test-llm", { method: "POST" });
+}
+
+export async function getPersonalMemory(): Promise<PersonalMemory> {
+  const data = await requestJson<unknown>("/api/personal-memory");
+  return personalMemorySchema.parse(data);
+}
+
+export async function savePersonalMemory(content: string): Promise<PersonalMemory> {
+  const data = await requestJson<unknown>("/api/personal-memory", {
+    method: "PUT",
+    body: JSON.stringify({ content }),
+  });
+  return personalMemorySchema.parse(data);
+}
+
+export async function transcribeMedia(id: string, transport: TranscriptTransport = "standard"): Promise<TranscriptJob> {
+  const data = await requestJson<unknown>(`/api/media/${id}/transcribe`, {
+    method: "POST",
+    body: JSON.stringify({ transport }),
+  });
+  return transcriptJobSchema.parse(data);
+}
+
+export async function transcribeMediaWithDictionaries(
+  id: string,
+  transport: TranscriptTransport = "standard",
+  dictionaryIds: string[] = [],
+  includeProjectTerms = true
+): Promise<TranscriptJob> {
+  const data = await requestJson<unknown>(`/api/media/${id}/transcribe`, {
+    method: "POST",
+    body: JSON.stringify({ transport, dictionaryIds, includeProjectTerms }),
+  });
+  return transcriptJobSchema.parse(data);
+}
+
+export async function listProjectAssets(projectId: string): Promise<ProjectAsset[]> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/assets`);
+  return projectAssetSchema.array().parse(data);
+}
+
+export async function getProjectAsset(id: string): Promise<ProjectAsset> {
+  const data = await requestJson<unknown>(`/api/assets/${id}`);
+  return projectAssetSchema.parse(data);
+}
+
+export async function reextractProjectAsset(id: string): Promise<ProjectAsset> {
+  const data = await requestJson<unknown>(`/api/assets/${id}/reextract`, { method: "POST" });
+  return projectAssetSchema.parse(data);
+}
+
+export async function deleteProjectAsset(id: string): Promise<void> {
+  const response = await safeFetch(`/api/assets/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function listProjectTerms(
+  projectId: string,
+  options: { enabled?: boolean; source?: "extracted" | "manual"; q?: string; page?: number; size?: number } = {}
+): Promise<ProjectTermListResponse> {
+  const params = new URLSearchParams();
+  if (typeof options.enabled === "boolean") {
+    params.set("enabled", String(options.enabled));
+  }
+  if (options.source) {
+    params.set("source", options.source);
+  }
+  if (options.q) {
+    params.set("q", options.q);
+  }
+  if (options.page) {
+    params.set("page", String(options.page));
+  }
+  if (options.size) {
+    params.set("size", String(options.size));
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/terms${query ? `?${query}` : ""}`);
+  return projectTermListResponseSchema.parse(data);
+}
+
+export async function createProjectTerms(projectId: string, terms: string[]): Promise<ProjectTermListResponse> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/terms`, {
+    method: "POST",
+    body: JSON.stringify({ terms }),
+  });
+  return projectTermListResponseSchema.parse(data);
+}
+
+export async function updateProjectTerm(id: string, input: { enabled?: boolean; term?: string }): Promise<ProjectTerm> {
+  const data = await requestJson<unknown>(`/api/terms/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return projectTermSchema.parse(data);
+}
+
+export async function deleteProjectTerm(id: string): Promise<void> {
+  const response = await safeFetch(`/api/terms/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function bulkProjectTermsToDictionary(
+  projectId: string,
+  termIds: string[],
+  targetDictId: string
+): Promise<{ created: number; skipped: number; total: number }> {
+  return requestJson(`/api/projects/${projectId}/terms/bulk-to-dict`, {
+    method: "POST",
+    body: JSON.stringify({ termIds, targetDictId }),
+  });
+}
+
+export async function getJob(id: string): Promise<TranscriptJob> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}`);
+  return transcriptJobSchema.parse(data);
+}
+
+export async function getJobSegments(
+  id: string,
+  options: { cursor?: number; limit?: number } = {}
+): Promise<TranscriptSegment[]> {
+  const params = new URLSearchParams();
+  if (typeof options.cursor === "number") {
+    params.set("cursor", String(options.cursor));
+  }
+  if (typeof options.limit === "number") {
+    params.set("limit", String(options.limit));
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/jobs/${id}/segments${query ? `?${query}` : ""}`);
+  return transcriptSegmentSchema.array().parse(data);
+}
+
+export async function getFrequentTerms(id: string, threshold = 5): Promise<FrequentTerm[]> {
+  const params = new URLSearchParams({ threshold: String(threshold) });
+  const data = await requestJson<unknown>(`/api/jobs/${id}/frequent-terms?${params.toString()}`);
+  return frequentTermSchema.array().parse(data);
+}
+
+export async function batchReplaceJobTerm(
+  id: string,
+  from: string,
+  to: string
+): Promise<{ updatedCount: number; segments: TranscriptSegment[] }> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/segments/batch-replace`, {
+    method: "POST",
+    body: JSON.stringify({ from, to }),
+  });
+  return {
+    updatedCount: Number((data as { updatedCount?: unknown }).updatedCount ?? 0),
+    segments: transcriptSegmentSchema.array().parse((data as { segments?: unknown }).segments ?? []),
+  };
+}
+
+export async function updateSegment(id: string, editedText: string | null): Promise<TranscriptSegment> {
+  const data = await requestJson<unknown>(`/api/segments/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ editedText }),
+  });
+  return transcriptSegmentSchema.parse(data);
+}
+
+export async function exportJobFile(id: string, format: "md" | "txt"): Promise<{ blob: Blob; filename: string }> {
+  const response = await safeFetch(`/api/jobs/${id}/export`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ format }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+
+  return {
+    blob: await response.blob(),
+    filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? `transcript.${format}`,
+  };
+}
+
+export async function estimateJobRevision(id: string, mode: TranscriptRevisionMode = "fluent"): Promise<RevisionEstimate> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/estimate`, {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
+  return revisionEstimateSchema.parse(data);
+}
+
+export async function createFullRevision(id: string, mode: TranscriptRevisionMode = "fluent"): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/full`, {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function createSegmentRevision(id: string, mode: TranscriptRevisionMode = "verbatim"): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/segments/${id}/revisions`, {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function listJobRevisions(id: string): Promise<TranscriptRevision[]> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/revisions`);
+  return transcriptRevisionSchema.array().parse(data);
+}
+
+export async function updateRevisionDiff(
+  id: string,
+  items: Array<Pick<TranscriptRevisionDiffItem, "segmentId" | "accepted">>
+): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/diff`, {
+    method: "PATCH",
+    body: JSON.stringify({ items }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function applyRevision(id: string): Promise<{ applied: number }> {
+  return requestJson(`/api/revisions/${id}/apply`, { method: "POST" });
+}
+
+export function uploadMedia(projectId: string, file: File, onProgress: (progress: number) => void): Promise<MediaFile> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const formData = new FormData();
+    formData.append("file", file);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(readXhrError(xhr)));
+        return;
+      }
+
+      try {
+        resolve(mediaFileSchema.parse(JSON.parse(xhr.responseText)));
+      } catch (error) {
+        reject(new Error(toUserErrorMessage(error)));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
+    xhr.open("POST", `/api/projects/${projectId}/media`);
+    xhr.send(formData);
+  });
+}
+
+export function uploadProjectAsset(projectId: string, file: File, onProgress: (progress: number) => void): Promise<ProjectAsset> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const formData = new FormData();
+    formData.append("file", file);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(readXhrError(xhr)));
+        return;
+      }
+
+      try {
+        resolve(projectAssetSchema.parse(JSON.parse(xhr.responseText)));
+      } catch (error) {
+        reject(new Error(toUserErrorMessage(error)));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
+    xhr.open("POST", `/api/projects/${projectId}/assets`);
+    xhr.send(formData);
+  });
+}
+
+async function readErrorMessage(response: Response) {
+  return readFriendlyResponseError(response);
+}
+
+function readXhrError(xhr: XMLHttpRequest) {
+  return readFriendlyXhrError(xhr);
+}
+
+async function safeFetch(input: RequestInfo | URL, init?: RequestInit) {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    throw new Error(toUserErrorMessage(error));
+  }
+}
+
+function readDownloadFilename(contentDisposition: string | null) {
+  if (!contentDisposition) {
+    return null;
+  }
+
+  const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1]);
+    } catch {
+      return utf8Match[1];
+    }
+  }
+
+  const fallbackMatch = contentDisposition.match(/filename="?([^";]+)"?/i);
+  return fallbackMatch?.[1] ?? null;
+}
+
+export type AuditLog = {
+  id: string;
+  userId: string;
+  action: AuditAction;
+  entityType: EntityType;
+  entityId: string;
+  entityName: string | null;
+  changes: Record<string, unknown> | null;
+  ip: string | null;
+  createdAt: string;
+};
+
+export type AuditLogListResponse = {
+  logs: AuditLog[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AuditLogStats = {
+  total: number;
+  byAction: Record<string, number>;
+  byEntityType: Record<string, number>;
+  recent: Array<{
+    id: string;
+    action: string;
+    entityType: string;
+    entityName: string | null;
+    createdAt: string;
+  }>;
+};
+
+export async function listAuditLogs(options: { limit?: number; offset?: number; entityType?: string } = {}): Promise<AuditLogListResponse> {
+  const params = new URLSearchParams();
+  if (options.limit) params.set("limit", String(options.limit));
+  if (options.offset) params.set("offset", String(options.offset));
+  if (options.entityType) params.set("entityType", options.entityType);
+  const query = params.toString();
+  return requestJson(`/api/audit-logs${query ? `?${query}` : ""}`);
+}
+
+export async function getAuditLogStats(): Promise<AuditLogStats> {
+  return requestJson("/api/audit-logs/stats");
+}

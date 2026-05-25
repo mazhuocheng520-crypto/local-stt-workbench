@@ -1,0 +1,184 @@
+import { mkdirSync } from "node:fs";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { dataDir, databasePath, migrationsDir } from "../config/paths.js";
+import * as schema from "./schema.js";
+
+mkdirSync(dataDir, { recursive: true });
+
+const sqlite = new Database(databasePath);
+sqlite.pragma("journal_mode = WAL");
+sqlite.pragma("foreign_keys = ON");
+
+export const db = drizzle(sqlite, { schema });
+
+export function applyMigrations() {
+  migrate(db, { migrationsFolder: migrationsDir });
+  applyCompatMigrations();
+}
+
+function applyCompatMigrations() {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key text PRIMARY KEY NOT NULL,
+      value text NOT NULL,
+      updated_at text NOT NULL
+    );
+  `);
+
+  addColumnIfMissing("projects", "project_type", "text");
+  addColumnIfMissing("projects", "speaker", "text");
+  addColumnIfMissing("media_files", "audio_size_bytes", "integer");
+  addColumnIfMissing("transcript_jobs", "transport", "text NOT NULL DEFAULT 'standard'");
+  addColumnIfMissing("transcript_jobs", "created_at", "text NOT NULL DEFAULT ''");
+  addColumnIfMissing("transcript_jobs", "updated_at", "text NOT NULL DEFAULT ''");
+
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS dictionaries (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      scope text NOT NULL,
+      project_id text REFERENCES projects(id) ON DELETE CASCADE,
+      description text,
+      enabled integer NOT NULL DEFAULT 1,
+      priority integer NOT NULL DEFAULT 100,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS dictionaries_name_unique
+      ON dictionaries(name);
+
+    CREATE TABLE IF NOT EXISTS dict_entries (
+      id text PRIMARY KEY NOT NULL,
+      dict_id text NOT NULL REFERENCES dictionaries(id) ON DELETE CASCADE,
+      pattern text NOT NULL,
+      replacement text NOT NULL,
+      match_type text NOT NULL,
+      case_sensitive integer NOT NULL DEFAULT 1,
+      priority integer NOT NULL DEFAULT 100,
+      enabled integer NOT NULL DEFAULT 1,
+      note text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS dict_entries_dict_pattern_match_unique
+      ON dict_entries(dict_id, pattern, match_type);
+
+    CREATE TABLE IF NOT EXISTS transcript_revisions (
+      id text PRIMARY KEY NOT NULL,
+      job_id text NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
+      scope text NOT NULL,
+      mode text NOT NULL DEFAULT 'fluent',
+      target_segment_id text REFERENCES transcript_segments(id) ON DELETE SET NULL,
+      status text NOT NULL,
+      provider text NOT NULL,
+      model text NOT NULL,
+      diff text,
+      content_json text,
+      result_json text,
+      tokens_used integer,
+      estimated_cost real,
+      final_cost real,
+      error_message text,
+      created_at text NOT NULL,
+      finished_at text
+    );
+
+    CREATE TABLE IF NOT EXISTS personal_memories (
+      id text PRIMARY KEY NOT NULL DEFAULT 'singleton',
+      content text NOT NULL DEFAULT '',
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS project_assets (
+      id text PRIMARY KEY NOT NULL,
+      project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      original_name text NOT NULL,
+      original_path text NOT NULL,
+      mime_type text NOT NULL,
+      size_bytes integer NOT NULL,
+      extracted_text text,
+      status text NOT NULL,
+      error_message text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS project_assets_project_id_idx
+      ON project_assets(project_id);
+
+    CREATE TABLE IF NOT EXISTS project_terms (
+      id text PRIMARY KEY NOT NULL,
+      project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      asset_id text REFERENCES project_assets(id) ON DELETE CASCADE,
+      term text NOT NULL,
+      frequency integer NOT NULL DEFAULT 1,
+      source text NOT NULL,
+      enabled integer NOT NULL DEFAULT 1,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS project_terms_project_term_unique
+      ON project_terms(project_id, term);
+
+    CREATE INDEX IF NOT EXISTS project_terms_project_id_idx
+      ON project_terms(project_id);
+
+    CREATE INDEX IF NOT EXISTS project_terms_asset_id_idx
+      ON project_terms(asset_id);
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id text PRIMARY KEY NOT NULL,
+      user_id text NOT NULL DEFAULT 'local',
+      action text NOT NULL,
+      entity_type text NOT NULL,
+      entity_id text NOT NULL,
+      entity_name text,
+      changes text,
+      ip text,
+      created_at text NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS audit_logs_created_at_idx
+      ON audit_logs(created_at);
+
+    CREATE INDEX IF NOT EXISTS audit_logs_entity_idx
+      ON audit_logs(entity_type, entity_id);
+  `);
+
+  addColumnIfMissing("transcript_revisions", "mode", "text NOT NULL DEFAULT 'fluent'");
+  addColumnIfMissing("transcript_revisions", "content_json", "text");
+  addColumnIfMissing("transcript_revisions", "result_json", "text");
+  addColumnIfMissing("transcript_revisions", "final_cost", "real");
+}
+
+function addColumnIfMissing(tableName: string, columnName: string, definition: string) {
+  const rows = sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  if (rows.some((row) => row.name === columnName)) {
+    return;
+  }
+
+  sqlite.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+}
+
+// 定期执行 WAL checkpoint，防止文件膨胀
+const checkpointIntervalMs = 5 * 60 * 1000; // 5 分钟
+
+function runWALCheckpoint() {
+  try {
+    sqlite.pragma("wal_checkpoint(TRUNCATE)");
+  } catch (error) {
+    console.error("WAL checkpoint failed:", error);
+  }
+}
+
+// 启动后先执行一次
+setTimeout(() => runWALCheckpoint(), 1000);
+
+// 定期执行
+setInterval(() => runWALCheckpoint(), checkpointIntervalMs);

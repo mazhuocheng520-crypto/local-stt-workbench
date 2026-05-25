@@ -1,0 +1,381 @@
+import { z } from "zod";
+
+export const projectSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  projectType: z.string().nullable().optional(),
+  speaker: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const createProjectRequestSchema = z.object({
+  name: z.string().trim().min(1, "项目名称不能为空").max(120, "项目名称不能超过 120 个字符"),
+  description: z.string().trim().max(2000, "项目描述不能超过 2000 个字符").optional(),
+  projectType: z.string().trim().max(80, "项目类型不能超过 80 个字符").optional(),
+  speaker: z.string().trim().max(80, "主讲人不能超过 80 个字符").optional(),
+});
+
+export const mediaStatusSchema = z.enum(["uploaded", "converting", "converted", "failed"]);
+export const transcriptTransportSchema = z.enum(["flash", "standard"]);
+export const transcriptJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed"]);
+export const dictionaryScopeSchema = z.enum(["global", "project"]);
+export const dictMatchTypeSchema = z.enum(["exact", "contains"]);
+export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
+export const transcriptRevisionModeSchema = z.enum(["verbatim", "fluent", "summary", "doubts"]);
+export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
+export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
+
+export const transcriptJobSchema = z.object({
+  id: z.string().uuid(),
+  mediaFileId: z.string().uuid(),
+  projectId: z.string().uuid().nullable().optional(),
+  mediaName: z.string().optional(),
+  provider: z.string(),
+  providerTaskId: z.string().nullable(),
+  transport: transcriptTransportSchema,
+  status: transcriptJobStatusSchema,
+  errorMessage: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  rawResultJson: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  durationSec: z.number().nullable().optional(),
+  audioSizeBytes: z.number().nullable().optional(),
+  hotwordCount: z.number().int().nonnegative().optional(),
+});
+
+export const mediaFileSchema = z.object({
+  id: z.string().uuid(),
+  projectId: z.string().uuid(),
+  originalName: z.string(),
+  originalPath: z.string(),
+  audioPath: z.string().nullable(),
+  audioSizeBytes: z.number().int().nonnegative().nullable().optional().default(null),
+  mimeType: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  durationSec: z.number().nullable(),
+  status: mediaStatusSchema,
+  errorMessage: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  latestJob: transcriptJobSchema.nullable().optional(),
+});
+
+export const projectDetailSchema = projectSchema.extend({
+  mediaFiles: z.array(mediaFileSchema),
+});
+
+export const healthResponseSchema = z.object({
+  ok: z.boolean(),
+  service: z.literal("api"),
+  message: z.string(),
+  timestamp: z.string(),
+});
+
+export const transcriptSegmentSchema = z.object({
+  id: z.string().uuid(),
+  transcriptJobId: z.string().uuid(),
+  idx: z.number().int(),
+  startMs: z.number().int(),
+  endMs: z.number().int(),
+  originalText: z.string(),
+  editedText: z.string().nullable(),
+  edited: z.boolean(),
+  updatedAt: z.string(),
+});
+
+export const transcriptRevisionDiffItemSchema = z.object({
+  segmentId: z.string().uuid(),
+  originalText: z.string(),
+  revisedText: z.string(),
+  accepted: z.boolean().nullable(),
+  kind: z.enum(["revision", "question"]).optional(),
+  note: z.string().nullable().optional(),
+});
+
+export const transcriptSummaryResultSchema = z.object({
+  overview: z.string(),
+  chapters: z.array(
+    z.object({
+      title: z.string(),
+      startMs: z.number().int().nonnegative(),
+      endMs: z.number().int().nonnegative(),
+      points: z.array(z.string()),
+    })
+  ),
+  keyPoints: z.array(z.string()),
+  actionItems: z.array(z.string()),
+  terms: z.array(
+    z.object({
+      term: z.string(),
+      explanation: z.string(),
+    })
+  ),
+});
+
+export const transcriptRevisionResultSchema = z.union([transcriptSummaryResultSchema, z.record(z.unknown())]).nullable();
+
+export const transcriptRevisionSchema = z.object({
+  id: z.string().uuid(),
+  jobId: z.string().uuid(),
+  scope: transcriptRevisionScopeSchema,
+  mode: transcriptRevisionModeSchema,
+  targetSegmentId: z.string().uuid().nullable(),
+  status: transcriptJobStatusSchema,
+  provider: z.string(),
+  model: z.string(),
+  diff: z.array(transcriptRevisionDiffItemSchema),
+  contentJson: transcriptRevisionResultSchema,
+  resultJson: transcriptRevisionResultSchema,
+  tokensUsed: z.number().int().nonnegative().nullable(),
+  estimatedCost: z.number().nullable(),
+  finalCost: z.number().nullable(),
+  errorMessage: z.string().nullable(),
+  createdAt: z.string(),
+  finishedAt: z.string().nullable(),
+});
+
+export const projectListItemSchema = projectSchema.extend({
+  mediaCount: z.number().int().nonnegative().optional(),
+  latestMediaId: z.string().uuid().nullable().optional(),
+  latestMediaName: z.string().nullable().optional(),
+  latestMediaStatus: mediaStatusSchema.nullable().optional(),
+  latestDurationSec: z.number().nullable().optional(),
+  latestJobId: z.string().uuid().nullable().optional(),
+  latestJobStatus: transcriptJobStatusSchema.nullable().optional(),
+  latestJobUpdatedAt: z.string().nullable().optional(),
+  latestSummaryOverview: z.string().nullable().optional(),
+  segmentCount: z.number().int().nonnegative().optional(),
+  editedSegmentCount: z.number().int().nonnegative().optional(),
+  transcriptJobCount: z.number().int().nonnegative().optional(),
+  revisionCount: z.number().int().nonnegative().optional(),
+});
+
+export const recentTranscriptJobSchema = z.object({
+  id: z.string().uuid(),
+  projectId: z.string().uuid(),
+  projectName: z.string(),
+  mediaFileId: z.string().uuid(),
+  mediaName: z.string(),
+  status: transcriptJobStatusSchema,
+  transport: transcriptTransportSchema,
+  provider: z.string(),
+  durationSec: z.number().nullable(),
+  updatedAt: z.string(),
+  createdAt: z.string(),
+});
+
+export const revisionEstimateSchema = z.object({
+  model: z.string(),
+  provider: z.string(),
+  mode: transcriptRevisionModeSchema,
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  estimatedCost: z.number().nonnegative(),
+  segmentCount: z.number().int().nonnegative(),
+});
+
+export const personalMemorySchema = z.object({
+  id: z.string(),
+  content: z.string(),
+  createdAt: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+
+export const upsertPersonalMemoryRequestSchema = z.object({
+  content: z.string().max(20000),
+});
+
+export const settingsResponseSchema = z.object({
+  settings: z.record(z.string()),
+});
+
+export const transcribeRequestSchema = z.object({
+  transport: transcriptTransportSchema.optional(),
+  dictionaryIds: z.array(z.string().uuid()).optional(),
+  includeProjectTerms: z.boolean().optional(),
+});
+
+export const projectAssetSchema = z.object({
+  id: z.string().uuid(),
+  projectId: z.string().uuid(),
+  originalName: z.string(),
+  originalPath: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
+  extractedText: z.string().nullable().optional(),
+  extractedTextPreview: z.string().nullable().optional(),
+  status: projectAssetStatusSchema,
+  errorMessage: z.string().nullable(),
+  termCount: z.number().int().nonnegative().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const projectTermSchema = z.object({
+  id: z.string().uuid(),
+  projectId: z.string().uuid(),
+  assetId: z.string().uuid().nullable(),
+  assetName: z.string().nullable().optional(),
+  term: z.string(),
+  frequency: z.number().int().nonnegative(),
+  source: projectTermSourceSchema,
+  enabled: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const projectTermListResponseSchema = z.object({
+  items: z.array(projectTermSchema),
+  total: z.number().int().nonnegative(),
+  page: z.number().int().positive(),
+  size: z.number().int().positive(),
+});
+
+export const createProjectTermsRequestSchema = z
+  .object({
+    term: z.string().trim().optional(),
+    terms: z.array(z.string().trim()).optional(),
+  })
+  .refine((value) => Boolean(value.term || value.terms?.length), "请填写术语");
+
+export const updateProjectTermRequestSchema = z.object({
+  enabled: z.boolean().optional(),
+  term: z.string().trim().optional(),
+});
+
+export const bulkProjectTermsToDictRequestSchema = z.object({
+  termIds: z.array(z.string().uuid()).min(1),
+  targetDictId: z.string().uuid(),
+});
+
+export const frequentTermSchema = z.object({
+  term: z.string(),
+  count: z.number().int().nonnegative(),
+  firstSegmentId: z.string().uuid(),
+  firstSegmentIdx: z.number().int(),
+  occurrences: z.array(
+    z.object({
+      segmentId: z.string().uuid(),
+      segmentIdx: z.number().int(),
+      startMs: z.number().int().nonnegative(),
+      termStart: z.number().int().nonnegative(),
+      termEnd: z.number().int().nonnegative(),
+      context: z.string(),
+    })
+  ),
+});
+
+export const batchReplaceRequestSchema = z.object({
+  from: z.string().min(1),
+  to: z.string(),
+});
+
+export const dictionarySchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  scope: dictionaryScopeSchema,
+  projectId: z.string().uuid().nullable(),
+  description: z.string().nullable(),
+  enabled: z.boolean(),
+  priority: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  entryCount: z.number().int().nonnegative().optional(),
+});
+
+export const dictEntrySchema = z.object({
+  id: z.string().uuid(),
+  dictId: z.string().uuid(),
+  pattern: z.string(),
+  replacement: z.string(),
+  matchType: dictMatchTypeSchema,
+  caseSensitive: z.boolean(),
+  priority: z.number().int(),
+  enabled: z.boolean(),
+  note: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const dictEntryListResponseSchema = z.object({
+  items: z.array(dictEntrySchema),
+  total: z.number().int().nonnegative(),
+  page: z.number().int().positive(),
+  size: z.number().int().positive(),
+});
+
+export const createDictionaryRequestSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  scope: dictionaryScopeSchema,
+  projectId: z.string().uuid().nullable().optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  enabled: z.boolean().optional(),
+  priority: z.number().int().optional(),
+});
+
+export const createDictEntryRequestSchema = z.object({
+  pattern: z.string().trim().min(1).max(500),
+  replacement: z.string().trim().min(1).max(500),
+  matchType: dictMatchTypeSchema.default("exact"),
+  caseSensitive: z.boolean().optional(),
+  priority: z.number().int().optional(),
+  enabled: z.boolean().optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
+});
+
+export type Project = z.infer<typeof projectSchema>;
+export type ProjectListItem = z.infer<typeof projectListItemSchema>;
+export type CreateProjectRequest = z.infer<typeof createProjectRequestSchema>;
+export type MediaStatus = z.infer<typeof mediaStatusSchema>;
+export type TranscriptTransport = z.infer<typeof transcriptTransportSchema>;
+export type FrequentTerm = z.infer<typeof frequentTermSchema>;
+export type TranscriptJobStatus = z.infer<typeof transcriptJobStatusSchema>;
+export type TranscriptJob = z.infer<typeof transcriptJobSchema>;
+export type TranscriptSegment = z.infer<typeof transcriptSegmentSchema>;
+export type TranscriptRevisionScope = z.infer<typeof transcriptRevisionScopeSchema>;
+export type TranscriptRevisionMode = z.infer<typeof transcriptRevisionModeSchema>;
+export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
+export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
+export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffItemSchema>;
+export type TranscriptSummaryResult = z.infer<typeof transcriptSummaryResultSchema>;
+export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
+export type RecentTranscriptJob = z.infer<typeof recentTranscriptJobSchema>;
+export type RevisionEstimate = z.infer<typeof revisionEstimateSchema>;
+export type PersonalMemory = z.infer<typeof personalMemorySchema>;
+export type UpsertPersonalMemoryRequest = z.infer<typeof upsertPersonalMemoryRequestSchema>;
+export type MediaFile = z.infer<typeof mediaFileSchema>;
+export type ProjectDetail = z.infer<typeof projectDetailSchema>;
+export type HealthResponse = z.infer<typeof healthResponseSchema>;
+export type SettingsResponse = z.infer<typeof settingsResponseSchema>;
+export type DictionaryScope = z.infer<typeof dictionaryScopeSchema>;
+export type DictMatchType = z.infer<typeof dictMatchTypeSchema>;
+export type Dictionary = z.infer<typeof dictionarySchema>;
+export type DictEntry = z.infer<typeof dictEntrySchema>;
+export type DictEntryListResponse = z.infer<typeof dictEntryListResponseSchema>;
+export type CreateDictionaryRequest = z.infer<typeof createDictionaryRequestSchema>;
+export type CreateDictEntryRequest = z.infer<typeof createDictEntryRequestSchema>;
+export type ProjectAsset = z.infer<typeof projectAssetSchema>;
+export type ProjectTerm = z.infer<typeof projectTermSchema>;
+export type ProjectTermListResponse = z.infer<typeof projectTermListResponseSchema>;
+export type CreateProjectTermsRequest = z.infer<typeof createProjectTermsRequestSchema>;
+export type UpdateProjectTermRequest = z.infer<typeof updateProjectTermRequestSchema>;
+export type BulkProjectTermsToDictRequest = z.infer<typeof bulkProjectTermsToDictRequestSchema>;
+
+export interface LLMProvider {
+  readonly name: string;
+  generate(
+    creds: Record<string, string>,
+    options: {
+      systemPrompt: string;
+      userMessage: string;
+      jsonMode?: boolean;
+      temperature?: number;
+      maxTokens?: number;
+    }
+  ): Promise<{ content: string; tokensUsed?: number; estimatedCost?: number }>;
+}

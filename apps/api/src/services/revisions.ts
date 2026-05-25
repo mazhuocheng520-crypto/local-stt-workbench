@@ -1,0 +1,1005 @@
+import { randomUUID } from "node:crypto";
+import { asc, desc, eq } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
+import { badRequest, notFound } from "../http/errors.js";
+import { nowIso } from "../utils/time.js";
+import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError } from "./llm-provider.js";
+import { readPersonalMemoryText } from "./personal-memory.js";
+import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
+import { collectGlobalHotwords } from "./transcription.js";
+
+export const revisionModes = ["verbatim", "fluent", "summary", "doubts"] as const;
+export type RevisionMode = (typeof revisionModes)[number];
+
+export type RevisionDiffItem = {
+  segmentId: string;
+  originalText: string;
+  revisedText: string;
+  accepted: boolean | null;
+  kind?: "revision" | "question";
+  note?: string | null;
+};
+
+type RevisionSegment = {
+  id: string;
+  idx: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+
+type SummaryResult = {
+  overview: string;
+  chapters: Array<{
+    title: string;
+    startMs: number;
+    endMs: number;
+    points: string[];
+  }>;
+  keyPoints: string[];
+  actionItems: string[];
+  terms: Array<{ term: string; explanation: string }>;
+};
+
+const fullRevisionBatchThresholdTokens = 120_000;
+const fullRevisionBatchBudgetTokens = 80_000;
+const defaultMaxTokens = 4000;
+const maxMaxTokens = 32_000;
+
+export function estimateJobRevision(jobId: string, modeInput: string | undefined = "fluent") {
+  const mode = normalizeMode(modeInput);
+  const job = requireSucceededJob(jobId);
+  const segments = loadSegmentsForJob(job.id);
+  const settings = readEffectiveSettings();
+  const creds = buildLlmCredentials(settings);
+  const hotwords = collectGlobalHotwords();
+  const memory = readPersonalMemoryText();
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+  const outputTokens = estimateOutputTokens(segments, mode);
+
+  return {
+    model: creds.model,
+    provider: creds.active,
+    mode,
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    estimatedCost: estimateCost(creds.model, inputTokens, outputTokens),
+    segmentCount: segments.length,
+  };
+}
+
+export function createFullRevision(jobId: string | undefined, modeInput: string | undefined = "fluent") {
+  if (!jobId) {
+    throw badRequest("缺少转写任务 ID");
+  }
+  const mode = normalizeMode(modeInput);
+  const job = requireSucceededJob(jobId);
+  const estimate = estimateJobRevision(job.id, mode);
+  const revisionId = randomUUID();
+  const timestamp = nowIso();
+  const creds = buildLlmCredentials(readEffectiveSettings());
+  const missing = validateLlmCredentials(creds);
+  if (missing.length > 0) {
+    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+  }
+
+  db.insert(transcriptRevisions)
+    .values({
+      id: revisionId,
+      jobId: job.id,
+      scope: "full",
+      mode,
+      targetSegmentId: null,
+      status: "pending",
+      provider: creds.active,
+      model: creds.model,
+      diff: JSON.stringify([]),
+      contentJson: null,
+      resultJson: null,
+      tokensUsed: null,
+      estimatedCost: estimate.estimatedCost,
+      finalCost: null,
+      errorMessage: null,
+      createdAt: timestamp,
+      finishedAt: null,
+    })
+    .run();
+
+  setImmediate(() => {
+    void runRevision(revisionId);
+  });
+
+  return getRevision(revisionId);
+}
+
+export function createSegmentRevision(segmentId: string, modeInput: string | undefined = "verbatim") {
+  const mode = normalizeMode(modeInput);
+  if (mode === "summary") {
+    throw badRequest("单段校对不支持总结归纳模式");
+  }
+
+  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+
+  const job = requireSucceededJob(segment.transcriptJobId);
+  const creds = buildLlmCredentials(readEffectiveSettings());
+  const missing = validateLlmCredentials(creds);
+  if (missing.length > 0) {
+    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+  }
+
+  const revisionSegment = toRevisionSegment(segment);
+  const hotwords = collectGlobalHotwords();
+  const memory = readPersonalMemoryText();
+  const estimate = {
+    inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode),
+    outputTokens: estimateOutputTokens([revisionSegment], mode),
+  };
+  const revisionId = randomUUID();
+  const timestamp = nowIso();
+
+  db.insert(transcriptRevisions)
+    .values({
+      id: revisionId,
+      jobId: job.id,
+      scope: "segment",
+      mode,
+      targetSegmentId: segment.id,
+      status: "pending",
+      provider: creds.active,
+      model: creds.model,
+      diff: JSON.stringify([]),
+      contentJson: null,
+      resultJson: null,
+      tokensUsed: null,
+      estimatedCost: estimateCost(creds.model, estimate.inputTokens, estimate.outputTokens),
+      finalCost: null,
+      errorMessage: null,
+      createdAt: timestamp,
+      finishedAt: null,
+    })
+    .run();
+
+  setImmediate(() => {
+    void runRevision(revisionId);
+  });
+
+  return getRevision(revisionId);
+}
+
+export function listRevisions(jobId: string) {
+  requireJob(jobId);
+  return db
+    .select()
+    .from(transcriptRevisions)
+    .where(eq(transcriptRevisions.jobId, jobId))
+    .orderBy(desc(transcriptRevisions.createdAt))
+    .all()
+    .map(serializeRevision);
+}
+
+export function getRevision(revisionId: string) {
+  const revision = db.select().from(transcriptRevisions).where(eq(transcriptRevisions.id, revisionId)).get();
+  if (!revision) {
+    throw notFound("AI 整理任务不存在");
+  }
+  return serializeRevision(revision);
+}
+
+export function updateRevisionDiff(
+  revisionId: string,
+  updates: Array<{ segmentId: string; accepted: boolean | null }>
+) {
+  const revision = getStoredRevision(revisionId);
+  const updateMap = new Map(updates.map((item) => [item.segmentId, item.accepted]));
+  const nextDiff = parseDiff(revision.diff).map((item) =>
+    updateMap.has(item.segmentId) ? { ...item, accepted: updateMap.get(item.segmentId) ?? null } : item
+  );
+
+  db.update(transcriptRevisions)
+    .set({ diff: JSON.stringify(nextDiff) })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+
+  return getRevision(revisionId);
+}
+
+export function applyRevision(revisionId: string) {
+  const revision = getStoredRevision(revisionId);
+  if (revision.status !== "succeeded") {
+    throw badRequest("AI 整理任务尚未完成，不能应用修订");
+  }
+
+  if (normalizeMode(revision.mode) === "summary") {
+    throw badRequest("总结归纳结果是大纲，不会直接覆盖逐字稿");
+  }
+
+  const acceptedItems = parseDiff(revision.diff).filter((item) => item.accepted === true);
+  const timestamp = nowIso();
+
+  for (const item of acceptedItems) {
+    db.update(transcriptSegments)
+      .set({
+        editedText: item.revisedText,
+        edited: true,
+        updatedAt: timestamp,
+      })
+      .where(eq(transcriptSegments.id, item.segmentId))
+      .run();
+  }
+
+  return { applied: acceptedItems.length };
+}
+
+async function runRevision(revisionId: string) {
+  const revision = getStoredRevision(revisionId);
+  const mode = normalizeMode(revision.mode);
+
+  db.update(transcriptRevisions)
+    .set({ status: "running", errorMessage: null })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+
+  try {
+    if (mode === "summary") {
+      await runSummaryRevision(revisionId, revision.jobId);
+    } else {
+      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode);
+    }
+  } catch (error) {
+    db.update(transcriptRevisions)
+      .set({
+        status: "failed",
+        errorMessage: normalizeLlmError(error),
+        finishedAt: nowIso(),
+      })
+      .where(eq(transcriptRevisions.id, revisionId))
+      .run();
+  }
+}
+
+async function runTextRevision(
+  revisionId: string,
+  jobId: string,
+  scope: string,
+  targetSegmentId: string | null,
+  mode: Exclude<RevisionMode, "summary">
+) {
+  const settings = readEffectiveSettings();
+  const creds = buildLlmCredentials(settings);
+  const hotwords = collectGlobalHotwords();
+  const memory = readPersonalMemoryText();
+  const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
+  const batches = makeBatches(sourceSegments, hotwords, memory, mode);
+  const diff: RevisionDiffItem[] = [];
+  let totalTokens = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+
+  for (let index = 0; index < batches.length; index += 1) {
+    try {
+      const result = await reviseBatch({
+        creds,
+        hotwords,
+        memory,
+        mode,
+        segments: batches[index] ?? [],
+        batchIndex: index + 1,
+        batchCount: batches.length,
+      });
+      diff.push(...result.diff);
+      totalTokens += result.tokensUsed ?? 0;
+      promptTokens += result.promptTokens ?? 0;
+      completionTokens += result.completionTokens ?? 0;
+    } catch (error) {
+      throw new Error(`第 ${index + 1} 批 AI 整理失败：${normalizeLlmError(error)}`);
+    }
+  }
+
+  const finalCost =
+    promptTokens > 0 || completionTokens > 0
+      ? estimateCost(creds.model, promptTokens, completionTokens)
+      : estimateCost(creds.model, estimateInputTokens(sourceSegments, hotwords, memory, mode), estimateOutputTokens(sourceSegments, mode));
+
+  db.update(transcriptRevisions)
+    .set({
+      status: "succeeded",
+      diff: JSON.stringify(diff),
+      contentJson: null,
+      resultJson: null,
+      tokensUsed: totalTokens || null,
+      finalCost,
+      finishedAt: nowIso(),
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+}
+
+async function runSummaryRevision(revisionId: string, jobId: string) {
+  const settings = readEffectiveSettings();
+  const creds = buildLlmCredentials(settings);
+  const hotwords = collectGlobalHotwords();
+  const memory = readPersonalMemoryText();
+  const sourceSegments = loadSegmentsForJob(jobId);
+  const batches = makeBatches(sourceSegments, hotwords, memory, "summary");
+  const summaries: SummaryResult[] = [];
+  let totalTokens = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+
+  for (let index = 0; index < batches.length; index += 1) {
+    try {
+      const result = await summarizeBatch({
+        creds,
+        hotwords,
+        memory,
+        segments: batches[index] ?? [],
+        batchIndex: index + 1,
+        batchCount: batches.length,
+      });
+      summaries.push(result.summary);
+      totalTokens += result.tokensUsed ?? 0;
+      promptTokens += result.promptTokens ?? 0;
+      completionTokens += result.completionTokens ?? 0;
+    } catch (error) {
+      throw new Error(`第 ${index + 1} 批总结归纳失败：${normalizeLlmError(error)}`);
+    }
+  }
+
+  const summary = mergeSummaries(summaries);
+  const finalCost =
+    promptTokens > 0 || completionTokens > 0
+      ? estimateCost(creds.model, promptTokens, completionTokens)
+      : estimateCost(creds.model, estimateInputTokens(sourceSegments, hotwords, memory, "summary"), estimateOutputTokens(sourceSegments, "summary"));
+
+  db.update(transcriptRevisions)
+    .set({
+      status: "succeeded",
+      diff: JSON.stringify([]),
+      contentJson: JSON.stringify(summary),
+      resultJson: JSON.stringify(summary),
+      tokensUsed: totalTokens || null,
+      finalCost,
+      finishedAt: nowIso(),
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+}
+
+async function reviseBatch(input: {
+  creds: ReturnType<typeof buildLlmCredentials>;
+  hotwords: string[];
+  memory: string;
+  mode: Exclude<RevisionMode, "summary">;
+  segments: RevisionSegment[];
+  batchIndex: number;
+  batchCount: number;
+}) {
+  const baseOptions = {
+    systemPrompt: buildSystemPrompt(input.mode),
+    userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
+    jsonMode: true,
+    temperature: 0.1,
+    maxTokens: input.mode === "fluent" ? 8000 : defaultMaxTokens,
+    thinkingEnabled: input.creds.thinkingEnabled,
+  };
+  let response = await volcengineLlmProvider.generate(input.creds, {
+    ...baseOptions,
+    jsonSchema: revisionJsonSchema(input.mode),
+  });
+  let parsedItems: Array<{ segmentId: string; revisedText: string; note?: string | null; kind?: "revision" | "question" }>;
+  try {
+    parsedItems = parseRevisionResponse(response.content, input.mode);
+  } catch {
+    response = await volcengineLlmProvider.generate(input.creds, baseOptions);
+    parsedItems = parseRevisionResponse(response.content, input.mode);
+  }
+
+  let diff: RevisionDiffItem[];
+  if (input.mode === "doubts") {
+    const segmentsById = new Map(input.segments.map((segment) => [segment.id, segment]));
+    diff = [];
+    for (const item of parsedItems) {
+      const segment = segmentsById.get(item.segmentId);
+      if (!segment) {
+        continue;
+      }
+      diff.push({
+        segmentId: segment.id,
+        originalText: segment.text,
+        revisedText: item.revisedText || segment.text,
+        accepted: null,
+        kind: "question",
+        note: item.note ?? "AI 标记此处需要人工确认",
+      });
+    }
+  } else {
+    const revisedBySegmentId = new Map(parsedItems.map((item) => [item.segmentId, item.revisedText]));
+    diff = input.segments.map((segment) => ({
+      segmentId: segment.id,
+      originalText: segment.text,
+      revisedText: revisedBySegmentId.get(segment.id) ?? segment.text,
+      accepted: null,
+      kind: "revision" as const,
+      note: null,
+    }));
+  }
+
+  return {
+    diff,
+    tokensUsed: response.tokensUsed,
+    promptTokens: response.promptTokens,
+    completionTokens: response.completionTokens,
+  };
+}
+
+async function summarizeBatch(input: {
+  creds: ReturnType<typeof buildLlmCredentials>;
+  hotwords: string[];
+  memory: string;
+  segments: RevisionSegment[];
+  batchIndex: number;
+  batchCount: number;
+}) {
+  const baseOptions = {
+    systemPrompt: buildSystemPrompt("summary"),
+    userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
+    jsonMode: true,
+    temperature: 0.1,
+    maxTokens: Math.min(maxMaxTokens, 12_000),
+    thinkingEnabled: input.creds.thinkingEnabled,
+  };
+  let response = await volcengineLlmProvider.generate(input.creds, {
+    ...baseOptions,
+    jsonSchema: summaryJsonSchema,
+  });
+  let summary: SummaryResult;
+  try {
+    summary = parseSummaryResponse(response.content);
+  } catch {
+    response = await volcengineLlmProvider.generate(input.creds, baseOptions);
+    summary = parseSummaryResponse(response.content);
+  }
+
+  return {
+    summary,
+    tokensUsed: response.tokensUsed,
+    promptTokens: response.promptTokens,
+    completionTokens: response.completionTokens,
+  };
+}
+
+function requireJob(jobId: string) {
+  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  if (!job) {
+    throw notFound("转写任务不存在");
+  }
+  return job;
+}
+
+function requireSucceededJob(jobId: string) {
+  const job = requireJob(jobId);
+  if (job.status !== "succeeded") {
+    throw badRequest("只有已完成的转写任务可以进行 AI 整理");
+  }
+  return job;
+}
+
+function getStoredRevision(revisionId: string) {
+  const revision = db.select().from(transcriptRevisions).where(eq(transcriptRevisions.id, revisionId)).get();
+  if (!revision) {
+    throw notFound("AI 整理任务不存在");
+  }
+  return revision;
+}
+
+function loadSegmentsForJob(jobId: string) {
+  const rows = db
+    .select()
+    .from(transcriptSegments)
+    .where(eq(transcriptSegments.transcriptJobId, jobId))
+    .orderBy(asc(transcriptSegments.idx))
+    .all();
+
+  return rows.map(toRevisionSegment);
+}
+
+function loadSingleSegment(segmentId: string) {
+  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+  return [toRevisionSegment(segment)];
+}
+
+function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): RevisionSegment {
+  return {
+    id: segment.id,
+    idx: segment.idx,
+    startMs: segment.startMs,
+    endMs: segment.endMs,
+    text: segment.editedText ?? segment.originalText,
+  };
+}
+
+function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+  if (inputTokens <= fullRevisionBatchThresholdTokens) {
+    return [segments];
+  }
+
+  const batches: RevisionSegment[][] = [];
+  let current: RevisionSegment[] = [];
+  let currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
+  for (const segment of segments) {
+    const segmentTokens = estimateTokenCount(formatSegmentForPrompt(segment));
+    if (current.length > 0 && currentTokens + segmentTokens > fullRevisionBatchBudgetTokens) {
+      batches.push(current);
+      current = [];
+      currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
+    }
+    current.push(segment);
+    currentTokens += segmentTokens;
+  }
+
+  if (current.length > 0) {
+    batches.push(current);
+  }
+
+  return batches;
+}
+
+function estimateInputTokens(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
+  return estimateTokenCount(
+    `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildUserMessage(hotwords, segments, 1, 1)}`
+  );
+}
+
+function estimateOutputTokens(segments: RevisionSegment[], mode: RevisionMode) {
+  const sourceTokens = estimateTokenCount(segments.map((segment) => segment.text).join("\n"));
+  if (mode === "summary") {
+    return Math.max(800, Math.ceil(sourceTokens * 0.35));
+  }
+  if (mode === "doubts") {
+    return Math.max(200, Math.ceil(sourceTokens * 0.2));
+  }
+  if (mode === "fluent") {
+    return Math.max(1, Math.ceil(sourceTokens * 0.9));
+  }
+  return Math.max(1, sourceTokens);
+}
+
+export function estimateTokenCount(text: string) {
+  let total = 0;
+  let asciiRun = 0;
+  for (const char of Array.from(text)) {
+    if (/[\p{Script=Han}]/u.test(char)) {
+      if (asciiRun > 0) {
+        total += Math.ceil(asciiRun / 3);
+        asciiRun = 0;
+      }
+      total += 1.5;
+    } else if (/[A-Za-z0-9]/.test(char)) {
+      asciiRun += 1;
+    } else {
+      if (asciiRun > 0) {
+        total += Math.ceil(asciiRun / 3);
+        asciiRun = 0;
+      }
+      total += /\s/.test(char) ? 0.1 : 0.5;
+    }
+  }
+
+  if (asciiRun > 0) {
+    total += Math.ceil(asciiRun / 3);
+  }
+
+  return Math.max(1, Math.ceil(total));
+}
+
+export function estimateCost(model: string, inputTokens: number, outputTokens: number) {
+  const tier = selectPriceTier(inputTokens);
+  return roundMoney((inputTokens / 1_000_000) * tier.input + (outputTokens / 1_000_000) * tier.output);
+}
+
+function selectPriceTier(inputTokens: number) {
+  if (inputTokens <= 32_000) {
+    return { input: 0.8, output: 8 };
+  }
+  if (inputTokens <= 128_000) {
+    return { input: 1.2, output: 16 };
+  }
+  return { input: 2.4, output: 24 };
+}
+
+function roundMoney(value: number) {
+  return Math.round(value * 10000) / 10000;
+}
+
+const revisionPromptTemplates = {
+  transcribe_verbatim: [
+    "你是专业的录音转写整理助手。逐句忠实转录用户提供的稿子：",
+    "- 默认不整理或减略整理语气词（嗯、啊、呢、呃）",
+    "- 默认不整理或减略整理口语词（这个、那个、然后、那么、这么）",
+    "- 一句话说两次只保留一次",
+    "- 重复词语说两次只保留一次",
+    "- 不改变原话语序、不补充、不删减",
+    "输出：保持原 segments 边界，每段返回 revisedText。",
+  ].join("\n"),
+  polish_fluent: [
+    "你是专业的录音转写整理助手。把稿子整理通顺流畅：",
+    "- 去除口语化措辞",
+    "- 去除重复内容",
+    "- 说错后又重新说的，保留正确那一遍",
+    "- 半句话要么补充完整，要么删除",
+    "- 语序乱的稍微顺一下",
+    "- 不改变原意、不总结、不概括、不改变逻辑",
+    "输出：保持原 segments 边界，每段返回 revisedText。",
+  ].join("\n"),
+  summary_outline: [
+    "你是专业的录音转写整理助手。生成结构化大纲：",
+    "- 多人讨论：按讨论环节分板块",
+    "- 单人讲解：提纲挈领，整理大小标题",
+    "输出 JSON：{ overview, chapters:[{ title, startMs, endMs, points }], keyPoints, actionItems, terms:[{ term, explanation }] }",
+    "startMs/endMs 来自输入 segments 的真实时间戳。",
+  ].join("\n"),
+  mark_doubts: [
+    "你是专业的录音转写校对助手。只标出疑点不直接修改：",
+    "- 标出可能听错的专业词、人名、地名、缩写",
+    "- 标出表达奇怪但不确定怎么改的句子",
+    "输出：保持原 segments 边界，对每段返回 doubts 数组 [{ start, end, originalText, suggestion?, reason }]。",
+    "start/end 是该段内字符位置。suggestion 可空。reason 简短说明。",
+  ].join("\n"),
+} as const;
+
+function buildSystemPrompt(mode: RevisionMode) {
+  const base = [
+    "你是专业的录音转写整理助手。",
+    "用户会提供一份 ASR 转写稿和一份业务专业词列表。",
+    "请优先参考专业词，尤其是人名、公司名、产品名、地名、型号、口头习惯。",
+  ].join("\n");
+
+  if (mode === "verbatim") {
+    return [
+      base,
+      "模式：逐句整理。",
+      revisionPromptTemplates.transcribe_verbatim,
+      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。",
+    ].join("\n");
+  }
+
+  if (mode === "fluent") {
+    return [
+      base,
+      "模式：通顺流畅整理。",
+      revisionPromptTemplates.polish_fluent,
+      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。",
+    ].join("\n");
+  }
+
+  if (mode === "doubts") {
+    return [
+      base,
+      "模式：疑点标注。",
+      revisionPromptTemplates.mark_doubts,
+      "不要直接修改原稿。没有疑点时输出空数组。",
+      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}]}。",
+    ].join("\n");
+  }
+
+  return [
+    base,
+    "模式：总结归纳。",
+    revisionPromptTemplates.summary_outline,
+    "调用此模式时输入包含每段的 segmentId、startMs、endMs、text。",
+    "只输出 JSON：{\"overview\":\"2-3句话全文概要\",\"chapters\":[{\"title\":\"...\",\"startMs\":0,\"endMs\":0,\"points\":[\"...\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+  ].join("\n");
+}
+
+function buildUserMessage(hotwords: string[], segments: RevisionSegment[], batchIndex: number, batchCount: number) {
+  return [
+    `批次：${batchIndex}/${batchCount}`,
+    "专业词列表：",
+    buildHotwordText(hotwords) || "（无）",
+    "",
+    "待处理内容：",
+    segments.map(formatSegmentForPrompt).join("\n"),
+  ].join("\n");
+}
+
+function buildHotwordText(hotwords: string[]) {
+  return hotwords.join("、");
+}
+
+function formatSegmentForPrompt(segment: RevisionSegment) {
+  return `[${segment.id}] ${formatHhMmSs(segment.startMs)} ${segment.startMs}-${segment.endMs}ms ${segment.text}`;
+}
+
+function formatHhMmSs(valueMs: number) {
+  const totalSeconds = Math.max(0, Math.floor(valueMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${hours.toString().padStart(2, "0")}:${minutes.toString().padStart(2, "0")}:${seconds
+    .toString()
+    .padStart(2, "0")}`;
+}
+
+function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">) {
+  const properties: Record<string, unknown> = {
+    segmentId: { type: "string" },
+    revisedText: { type: "string" },
+  };
+  const required = ["segmentId", "revisedText"];
+  if (mode === "doubts") {
+    properties.note = { type: "string" };
+    required.push("note");
+  }
+
+  return {
+    name: "transcript_revision",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties,
+            required,
+          },
+        },
+      },
+      required: ["items"],
+    },
+  };
+}
+
+const summaryJsonSchema = {
+  name: "transcript_summary",
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      overview: { type: "string" },
+      chapters: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            title: { type: "string" },
+            startMs: { type: "integer" },
+            endMs: { type: "integer" },
+            points: { type: "array", items: { type: "string" } },
+          },
+          required: ["title", "startMs", "endMs", "points"],
+        },
+      },
+      keyPoints: { type: "array", items: { type: "string" } },
+      actionItems: { type: "array", items: { type: "string" } },
+      terms: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            term: { type: "string" },
+            explanation: { type: "string" },
+          },
+          required: ["term", "explanation"],
+        },
+      },
+    },
+    required: ["overview", "chapters", "keyPoints", "actionItems", "terms"],
+  },
+};
+
+function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "summary">) {
+  const parsed = parseJsonObject(content);
+  const items = Array.isArray(parsed.items) ? parsed.items : [];
+  return items
+    .map((item) => {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+      const record = item as Record<string, unknown>;
+      const segmentId = record.segmentId;
+      const revisedText = record.revisedText;
+      const note = record.note;
+      if (typeof segmentId !== "string" || typeof revisedText !== "string") {
+        return null;
+      }
+      return {
+        segmentId,
+        revisedText,
+        kind: mode === "doubts" ? ("question" as const) : ("revision" as const),
+        note: typeof note === "string" ? note : null,
+      };
+    })
+    .filter(
+      (item): item is { segmentId: string; revisedText: string; kind: "revision" | "question"; note: string | null } =>
+        Boolean(item)
+    );
+}
+
+function parseSummaryResponse(content: string): SummaryResult {
+  const parsed = parseJsonObject(content);
+  return normalizeSummaryResult(parsed);
+}
+
+function normalizeSummaryResult(parsed: Record<string, unknown>): SummaryResult {
+  const overview =
+    typeof parsed.overview === "string"
+      ? parsed.overview
+      : typeof parsed.summary === "string"
+        ? parsed.summary
+        : "";
+  const keyPoints = Array.isArray(parsed.keyPoints)
+    ? parsed.keyPoints.filter((item): item is string => typeof item === "string")
+    : [];
+
+  return {
+    overview,
+    chapters: Array.isArray(parsed.chapters)
+      ? parsed.chapters
+          .map((chapter) => {
+            if (!chapter || typeof chapter !== "object") {
+              return null;
+            }
+            const record = chapter as Record<string, unknown>;
+            const points = Array.isArray(record.points)
+              ? record.points.filter((item): item is string => typeof item === "string")
+              : Array.isArray(record.keyPoints)
+                ? record.keyPoints.filter((item): item is string => typeof item === "string")
+                : [];
+            return {
+              title: typeof record.title === "string" ? record.title : "?????",
+              startMs: typeof record.startMs === "number" ? Math.max(0, Math.floor(record.startMs)) : 0,
+              endMs: typeof record.endMs === "number" ? Math.max(0, Math.floor(record.endMs)) : 0,
+              points,
+            };
+          })
+          .filter((chapter): chapter is SummaryResult["chapters"][number] => Boolean(chapter))
+      : [],
+    keyPoints,
+    actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.filter((item): item is string => typeof item === "string") : [],
+    terms: Array.isArray(parsed.terms)
+      ? parsed.terms
+          .map((term) => {
+            if (!term || typeof term !== "object") {
+              return null;
+            }
+            const record = term as Record<string, unknown>;
+            if (typeof record.term !== "string") {
+              return null;
+            }
+            return {
+              term: record.term,
+              explanation: typeof record.explanation === "string" ? record.explanation : "",
+            };
+          })
+          .filter((term): term is SummaryResult["terms"][number] => Boolean(term))
+      : [],
+  };
+}
+
+function mergeSummaries(summaries: SummaryResult[]): SummaryResult {
+  if (summaries.length === 0) {
+    return { overview: "", chapters: [], keyPoints: [], actionItems: [], terms: [] };
+  }
+  if (summaries.length === 1) {
+    return summaries[0]!;
+  }
+
+  const termMap = new Map<string, string>();
+  const actionItems = new Set<string>();
+  const keyPoints = new Set<string>();
+  for (const summary of summaries) {
+    for (const point of summary.keyPoints) {
+      keyPoints.add(point);
+    }
+    for (const term of summary.terms) {
+      if (!termMap.has(term.term)) {
+        termMap.set(term.term, term.explanation);
+      }
+    }
+    for (const item of summary.actionItems) {
+      actionItems.add(item);
+    }
+  }
+
+  return {
+    overview: summaries.map((summary, index) => "? " + (index + 1) + " ???" + summary.overview).join("\n"),
+    chapters: summaries.flatMap((summary) => summary.chapters).sort((a, b) => a.startMs - b.startMs),
+    keyPoints: Array.from(keyPoints),
+    actionItems: Array.from(actionItems),
+    terms: Array.from(termMap.entries()).map(([term, explanation]) => ({ term, explanation })),
+  };
+}
+
+function parseJsonObject(content: string) {
+  try {
+    return JSON.parse(content) as Record<string, unknown>;
+  } catch {
+    const match = content.match(/\{[\s\S]*\}/);
+    if (!match) {
+      throw new Error("AI 返回内容不是可解析的 JSON");
+    }
+    return JSON.parse(match[0]) as Record<string, unknown>;
+  }
+}
+
+function parseDiff(value: string | null): RevisionDiffItem[] {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as RevisionDiffItem[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseResultJson(value: string | null): SummaryResult | Record<string, unknown> | null {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && (Array.isArray(parsed.chapters) || "overview" in parsed || "summary" in parsed)) {
+      return normalizeSummaryResult(parsed);
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeMode(mode: string | null): RevisionMode {
+  if (mode === "verbatim" || mode === "fluent" || mode === "summary" || mode === "doubts") {
+    return mode;
+  }
+  if (mode === "sentence" || mode === "transcribe_verbatim") {
+    return "verbatim";
+  }
+  if (mode === "smooth" || mode === "polish_fluent") {
+    return "fluent";
+  }
+  if (mode === "suspicious" || mode === "mark_doubts") {
+    return "doubts";
+  }
+  if (mode === "summary_outline") {
+    return "summary";
+  }
+  return "fluent";
+}
+
+function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
+  return {
+    id: revision.id,
+    jobId: revision.jobId,
+    scope: revision.scope,
+    mode: normalizeMode(revision.mode),
+    targetSegmentId: revision.targetSegmentId,
+    status: revision.status,
+    provider: revision.provider,
+    model: revision.model,
+    diff: parseDiff(revision.diff),
+    contentJson: parseResultJson(revision.contentJson ?? revision.resultJson),
+    resultJson: parseResultJson(revision.resultJson),
+    tokensUsed: revision.tokensUsed,
+    estimatedCost: revision.estimatedCost,
+    finalCost: revision.finalCost,
+    errorMessage: revision.errorMessage,
+    createdAt: revision.createdAt,
+    finishedAt: revision.finishedAt,
+  };
+}
