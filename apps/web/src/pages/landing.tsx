@@ -45,21 +45,25 @@ const featureBlocks = [
     title: "专业词典 + 个人记忆",
     text: "把品牌词、人名、地名、业务背景和常用表达放进记忆中心，校对和 AI 整理时更贴近你的真实语境。",
     image: "/marketing/feature-memory.png",
+    aspect: "aspect-[754/239]",
   },
   {
     title: "项目分组管理",
     text: "每组课程、访谈或会议都能单独建项目，资料、音频、术语和转写历史不会混在一起。",
     image: "/marketing/feature-projects.png",
+    aspect: "aspect-[754/239]",
   },
   {
     title: "工作台式校对",
     text: "转写结果按片段显示，当前播放段高亮，改过的内容保留历史，适合长时间认真处理。",
     image: "/marketing/feature-proofread.png",
+    aspect: "aspect-[754/318]",
   },
   {
     title: "本地数据可控",
     text: "项目元数据保存在本机 SQLite，上传文件留在本机项目目录；只有转写所需音频会按配置走你的服务商。",
     image: "/marketing/feature-local.png",
+    aspect: "aspect-[754/318]",
   },
 ] as const;
 
@@ -85,16 +89,16 @@ export function LandingPage() {
           />
           <div className="absolute inset-0 bg-[linear-gradient(90deg,#ffffff_0%,rgba(255,255,255,0.95)_34%,rgba(255,255,255,0.58)_58%,rgba(255,255,255,0.12)_100%)] dark:bg-[linear-gradient(90deg,hsl(var(--background))_0%,hsl(var(--background)/0.92)_34%,hsl(var(--background)/0.62)_58%,hsl(var(--background)/0.14)_100%)]" />
           <div className="brand-grid pointer-events-none absolute inset-0 opacity-45" />
-          <div className="relative mx-auto grid min-h-[calc(100svh-4rem)] w-full max-w-7xl items-center gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[minmax(0,0.88fr)_minmax(360px,1.12fr)] lg:px-8">
+          <div className="relative mx-auto grid min-h-[560px] w-full max-w-7xl items-start gap-10 px-4 py-16 sm:min-h-[620px] sm:px-6 sm:py-12 lg:grid-cols-[minmax(0,0.88fr)_minmax(360px,1.12fr)] lg:items-center lg:px-8">
             <div className="max-w-2xl">
               <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/80 bg-white/80 px-3 py-1 text-sm text-slate-600 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200">
                 <ShieldCheck className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />
                 本地运行 · 数据不出本机
               </div>
-              <h1 className="mt-7 break-words text-[2rem] font-semibold leading-[1.12] tracking-normal text-slate-950 [text-wrap:balance] sm:text-5xl sm:leading-[1.08] lg:text-6xl dark:text-white">
+              <h1 className="mt-7 max-w-[19rem] break-words text-[2rem] font-semibold leading-[1.12] tracking-normal text-slate-950 [text-wrap:balance] [word-break:break-all] sm:max-w-none sm:text-5xl sm:leading-[1.08] lg:text-6xl dark:text-white">
                 把录音变成可以慢慢校对的逐字稿
               </h1>
-              <p className="mt-6 break-words text-base leading-7 text-slate-600 sm:text-lg sm:leading-8 dark:text-slate-200">
+              <p className="mt-6 max-w-[21rem] break-words text-base leading-7 text-slate-600 sm:max-w-2xl sm:text-lg sm:leading-8 dark:text-slate-200">
                 课程、访谈、会议录音上传到本机，自动转 MP3、走豆包 ASR、边听边改、AI 整理。全程在你电脑上完成。
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -182,7 +186,7 @@ export function LandingPage() {
                   <img
                     src={item.image}
                     alt=""
-                    className="aspect-[754/318] w-full rounded-xl border border-indigo-100/70 object-cover shadow-lg shadow-indigo-950/10 dark:border-white/10"
+                    className={`${item.aspect} w-full rounded-xl border border-indigo-100/70 object-cover shadow-lg shadow-indigo-950/10 dark:border-white/10`}
                     loading="lazy"
                   />
                 </div>
