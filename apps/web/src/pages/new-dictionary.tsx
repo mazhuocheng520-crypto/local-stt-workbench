@@ -16,7 +16,7 @@ export function NewDictionaryPage() {
       <section className="panel p-6">
         <h2 className="text-lg font-medium">现在不需要手动新建词典</h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          “通用词汇”会自动创建，你只要在记忆首页批量录入专业词，或导入单列“专业词”CSV。错词本会在 M8 自动生成，项目词典会在 M9 根据项目资料生成。
+          “通用词汇”会自动创建，你可以在记忆中心批量录入专业词，或导入单列“专业词”CSV。错词本和项目词典会跟随校对、资料提取流程自动积累。
         </p>
         <Button asChild className="mt-5">
           <Link to="/app/dictionaries">回到记忆中心</Link>
