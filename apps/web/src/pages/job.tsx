@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -560,11 +561,11 @@ export function JobPage() {
   }, [contextMenu]);
 
   if (jobQuery.isLoading) {
-    return <main className="mx-auto min-h-screen max-w-6xl px-6 py-8 text-sm text-muted-foreground">正在加载任务...</main>;
+    return <LoadingSkeleton variant="detail" />;
   }
 
   if (jobQuery.isError || !jobQuery.data) {
-    return <main className="mx-auto min-h-screen max-w-6xl px-6 py-8 text-sm text-destructive">任务加载失败</main>;
+    return <p className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 text-sm text-destructive">任务加载失败</p>;
   }
 
   const job = jobQuery.data;
@@ -575,9 +576,9 @@ export function JobPage() {
     anyRevisionBusy;
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 border-b bg-background/95 px-6 py-3 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center gap-3">
+    <div className="space-y-4 animate-fade-in">
+      <header className="sticky top-4 z-30 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+        <div className="flex w-full flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{job.mediaName ?? job.mediaFileId}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -662,7 +663,7 @@ export function JobPage() {
             快捷键
           </Button>
           <Button asChild variant="outline">
-            <Link to={job.projectId ? `/projects/${job.projectId}` : "/"}>
+            <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               返回项目
             </Link>
@@ -671,7 +672,7 @@ export function JobPage() {
       </header>
 
       {job.errorMessage && (
-        <div className="mx-auto mt-4 max-w-[1500px] px-6">
+        <div>
           <p className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
             {job.errorMessage}
           </p>
@@ -679,13 +680,13 @@ export function JobPage() {
       )}
 
       {job.status !== "succeeded" && (
-        <div className="mx-auto mt-4 max-w-[1500px] px-6">
+        <div>
           <TranscriptionProgressCard job={job} />
         </div>
       )}
 
       {job.status === "succeeded" && (
-        <div className="mx-auto mt-4 max-w-[1500px] px-6">
+        <div>
           <FrequentTermsPanel
             open={frequentPanelOpen}
             onToggle={() => setFrequentPanelOpen((current) => !current)}
@@ -703,7 +704,7 @@ export function JobPage() {
         </div>
       )}
 
-      <div className="mx-auto grid w-full max-w-[1500px] gap-6 px-6 py-6 lg:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]">
+      <div className="grid w-full gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]">
         <aside className="z-20 h-max lg:sticky lg:top-[92px] lg:col-span-2">
           <section className="rounded-lg border bg-card p-4">
             <audio
@@ -1103,7 +1104,7 @@ export function JobPage() {
           {toast.message}
         </div>
       )}
-    </main>
+    </div>
   );
 }
 
