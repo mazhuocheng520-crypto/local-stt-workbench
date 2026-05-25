@@ -1,6 +1,7 @@
-import { Clock, Filter, RefreshCw } from "lucide-react";
+import { Clock, Download, Filter, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { getAuditLogStats, listAuditLogs, type AuditLog } from "@/lib/api";
+import { exportAuditLogsCsv, getAuditLogStats, listAuditLogs, type AuditAction, type AuditLog, type EntityType } from "@/lib/api";
+import { triggerBrowserDownload } from "@/lib/download";
 import { Button } from "./ui/button";
 
 const actionLabels: Record<string, string> = {
@@ -18,8 +19,13 @@ const entityTypeLabels: Record<string, string> = {
   project: "项目",
   media: "媒体",
   transcript: "转录",
+  revision: "校对版本",
   dictionary: "字典",
   dict_entry: "词条",
+  error_correction: "错词",
+  project_asset: "项目资料",
+  project_term: "项目术语",
+  personal_memory: "个人记忆",
   settings: "设置",
 };
 
@@ -34,6 +40,33 @@ const actionColors: Record<string, string> = {
   settings_update: "bg-slate-100 text-slate-700",
 };
 
+const actionFilterOptions: Array<{ value: "all" | AuditAction; label: string }> = [
+  { value: "all", label: "全部动作" },
+  { value: "create", label: "创建" },
+  { value: "update", label: "更新" },
+  { value: "delete", label: "删除" },
+  { value: "upload", label: "上传" },
+  { value: "transcribe", label: "转录" },
+  { value: "export", label: "导出" },
+  { value: "import", label: "导入" },
+  { value: "settings_update", label: "设置更新" },
+];
+
+const entityFilterOptions: Array<{ value: "all" | EntityType; label: string }> = [
+  { value: "all", label: "全部实体" },
+  { value: "project", label: "项目" },
+  { value: "media", label: "媒体" },
+  { value: "transcript", label: "转录" },
+  { value: "revision", label: "校对版本" },
+  { value: "dictionary", label: "字典" },
+  { value: "dict_entry", label: "词条" },
+  { value: "error_correction", label: "错词" },
+  { value: "project_asset", label: "项目资料" },
+  { value: "project_term", label: "项目术语" },
+  { value: "personal_memory", label: "个人记忆" },
+  { value: "settings", label: "设置" },
+];
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -43,14 +76,21 @@ export function AuditHistory({ open, onClose }: Props) {
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [stats, setStats] = useState<{ total: number; byAction: Record<string, number>; byEntityType: Record<string, number> } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [filter, setFilter] = useState<"all" | "project" | "dictionary" | "dict_entry" | "settings">("all");
+  const [exporting, setExporting] = useState(false);
+  const [entityFilter, setEntityFilter] = useState<"all" | EntityType>("all");
+  const [actionFilter, setActionFilter] = useState<"all" | AuditAction>("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
       const result = await listAuditLogs({
         limit: 50,
-        entityType: filter === "all" ? undefined : filter,
+        entityType: entityFilter === "all" ? undefined : entityFilter,
+        action: actionFilter === "all" ? undefined : actionFilter,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
       });
       setLogs(result.logs);
     } catch (error) {
@@ -58,7 +98,7 @@ export function AuditHistory({ open, onClose }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [actionFilter, dateFrom, dateTo, entityFilter]);
 
   const loadStats = useCallback(async () => {
     try {
@@ -75,6 +115,23 @@ export function AuditHistory({ open, onClose }: Props) {
       void loadStats();
     }
   }, [open, loadLogs, loadStats]);
+
+  async function handleExportCsv() {
+    setExporting(true);
+    try {
+      const result = await exportAuditLogsCsv({
+        entityType: entityFilter === "all" ? undefined : entityFilter,
+        action: actionFilter === "all" ? undefined : actionFilter,
+        from: dateFrom || undefined,
+        to: dateTo || undefined,
+      });
+      triggerBrowserDownload(result.blob, result.filename);
+    } catch (error) {
+      console.error("导出操作历史失败:", error);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   function formatTime(isoString: string) {
     const date = new Date(isoString);
@@ -150,35 +207,52 @@ export function AuditHistory({ open, onClose }: Props) {
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               刷新
             </Button>
+            <Button size="sm" variant="ghost" onClick={handleExportCsv} disabled={exporting} className="gap-1.5">
+              <Download className="h-4 w-4" />
+              导出 CSV
+            </Button>
             <Button size="sm" variant="ghost" onClick={onClose}>
               关闭
             </Button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-6 py-3 border-b border-slate-100 bg-slate-50">
+        <div className="flex flex-wrap items-center gap-2 px-6 py-3 border-b border-slate-100 bg-slate-50">
           <Filter className="h-4 w-4 text-slate-500" />
-          <div className="flex gap-1.5">
-            {[
-              { value: "all", label: "全部" },
-              { value: "project", label: "项目" },
-              { value: "dictionary", label: "字典" },
-              { value: "dict_entry", label: "词条" },
-              { value: "settings", label: "设置" },
-            ].map((f) => (
-              <button
-                key={f.value}
-                onClick={() => setFilter(f.value as typeof filter)}
-                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                  filter === f.value
-                    ? "bg-slate-900 text-white"
-                    : "bg-white text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {f.label}
-              </button>
+          <select
+            value={entityFilter}
+            onChange={(event) => setEntityFilter(event.target.value as typeof entityFilter)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+          >
+            {entityFilterOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
             ))}
-          </div>
+          </select>
+          <select
+            value={actionFilter}
+            onChange={(event) => setActionFilter(event.target.value as typeof actionFilter)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+          >
+            {actionFilterOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(event) => setDateFrom(event.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+          />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(event) => setDateTo(event.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+          />
         </div>
 
         <div className="overflow-y-auto max-h-[60vh] p-4">

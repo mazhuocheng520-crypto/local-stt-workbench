@@ -279,6 +279,15 @@ describe("api routes", () => {
   });
 
   it("covers audit route output after mutations", async () => {
+    const auditModule = await import("../src/services/audit.js");
+    await auditModule.createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: randomUUID(),
+      entityName: "审计测试",
+      changes: { name: "审计测试" },
+    });
+
     const logs = await app.inject({ method: "GET", url: "/api/audit-logs?limit=20" });
     expect(logs.statusCode).toBe(200);
     expect(logs.json<{ logs: unknown[]; total: number }>()).toMatchObject({ limit: 20, offset: 0 });
@@ -288,7 +297,16 @@ describe("api routes", () => {
     expect(stats.statusCode).toBe(200);
     expect(stats.json()).toHaveProperty("byAction");
 
-    const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=revision" });
+    const filteredLogs = await app.inject({ method: "GET", url: "/api/audit-logs?action=update&entityType=transcript&limit=10" });
+    expect(filteredLogs.statusCode).toBe(200);
+    expect(filteredLogs.json()).toMatchObject({ limit: 10, offset: 0 });
+
+    const exportCsv = await app.inject({ method: "GET", url: "/api/audit-logs/export?action=update" });
+    expect(exportCsv.statusCode).toBe(200);
+    expect(exportCsv.headers["content-type"]).toContain("text/csv");
+    expect(exportCsv.body).toContain("动作");
+
+    const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=bad" });
     expect(invalidAuditFilter.statusCode).toBe(400);
   });
 

@@ -784,15 +784,47 @@ export type AuditLogStats = {
   }>;
 };
 
-export async function listAuditLogs(options: { limit?: number; offset?: number; entityType?: string } = {}): Promise<AuditLogListResponse> {
-  const params = new URLSearchParams();
+export type AuditLogFilterOptions = {
+  limit?: number;
+  offset?: number;
+  action?: string;
+  entityType?: string;
+  from?: string;
+  to?: string;
+};
+
+function appendAuditLogFilters(params: URLSearchParams, options: AuditLogFilterOptions) {
   if (options.limit) params.set("limit", String(options.limit));
-  if (options.offset) params.set("offset", String(options.offset));
+  if (typeof options.offset === "number") params.set("offset", String(options.offset));
+  if (options.action) params.set("action", options.action);
   if (options.entityType) params.set("entityType", options.entityType);
+  if (options.from) params.set("from", options.from);
+  if (options.to) params.set("to", options.to);
+}
+
+export async function listAuditLogs(options: AuditLogFilterOptions = {}): Promise<AuditLogListResponse> {
+  const params = new URLSearchParams();
+  appendAuditLogFilters(params, options);
   const query = params.toString();
   return requestJson(`/api/audit-logs${query ? `?${query}` : ""}`);
 }
 
 export async function getAuditLogStats(): Promise<AuditLogStats> {
   return requestJson("/api/audit-logs/stats");
+}
+
+export async function exportAuditLogsCsv(options: AuditLogFilterOptions = {}): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams();
+  appendAuditLogFilters(params, options);
+  params.delete("limit");
+  params.delete("offset");
+  const query = params.toString();
+  const response = await safeFetch(`/api/audit-logs/export${query ? `?${query}` : ""}`);
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return {
+    blob: await response.blob(),
+    filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? "audit-logs.csv",
+  };
 }
