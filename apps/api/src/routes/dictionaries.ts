@@ -11,6 +11,7 @@ import {
   dryRunEntries,
   exportEntriesCsv,
   getDictionary,
+  getEntry,
   listDictionaries,
   listEntries,
   parseEntriesCsv,
@@ -157,8 +158,7 @@ export async function registerDictionaryRoutes(app: FastifyInstance) {
   app.delete("/api/entries/:id", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
 
-    const entries = listEntries(params.id, {}).data;
-    const entry = entries.find((e) => e.id === params.id);
+    const entry = getEntry(params.id);
 
     createAuditLog({
       action: "delete",

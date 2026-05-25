@@ -69,7 +69,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { appTitle, useDocumentTitle, toFirstUserErrorMessage } from "./pages/_shared";
-import { SimpleConfirmDialog, StrongNumberConfirmDialog, ImportConflictDialog } from "@/components/shared-dialogs";
+import { SimpleConfirmDialog, ImportConflictDialog } from "@/components/shared-dialogs";
 import { triggerBrowserDownload } from "@/lib/download";
 import {
   applyRevision,
@@ -4293,4 +4293,3 @@ function formatDuration(value: number) {
   }
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
-

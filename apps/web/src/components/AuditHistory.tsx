@@ -1,4 +1,4 @@
-import { Clock, Filter, RefreshCw, Trash2 } from "lucide-react";
+import { Clock, Filter, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getAuditLogStats, listAuditLogs, type AuditLog } from "@/lib/api";
 import { Button } from "./ui/button";

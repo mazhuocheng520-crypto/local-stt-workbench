@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { auditLogs } from "../db/schema.js";
 import { nowIso } from "../utils/time.js";
@@ -58,8 +58,7 @@ export async function getLogsForEntity(entityType: EntityType, entityId: string,
   return db
     .select()
     .from(auditLogs)
-    .where(eq(auditLogs.entityType, entityType))
-    .where(eq(auditLogs.entityId, entityId))
+    .where(and(eq(auditLogs.entityType, entityType), eq(auditLogs.entityId, entityId)))
     .orderBy(desc(auditLogs.createdAt))
     .limit(limit)
     .all();

@@ -378,7 +378,7 @@ export function toProfessionalWordEntry(word: string, enabled = true): EntryInpu
   };
 }
 
-function getEntry(id: string) {
+export function getEntry(id: string) {
   const row = db.select().from(dictEntries).where(eq(dictEntries.id, id)).get();
   if (!row) {
     throw notFound("词库条目不存在");

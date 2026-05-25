@@ -633,6 +633,10 @@ function readDownloadFilename(contentDisposition: string | null) {
   return fallbackMatch?.[1] ?? null;
 }
 
+export type AuditAction = "create" | "update" | "delete" | "upload" | "transcribe" | "export" | "import" | "settings_update";
+
+export type EntityType = "project" | "media" | "transcript" | "dictionary" | "dict_entry" | "settings";
+
 export type AuditLog = {
   id: string;
   userId: string;
