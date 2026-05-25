@@ -14,6 +14,7 @@ import {
 } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
+import { recordErrorCorrection } from "./error-corrections.js";
 import { getActiveTranscriptProvider } from "./providers.js";
 import { collectProjectTermHotwords } from "./project-assets.js";
 import {
@@ -189,6 +190,12 @@ export function updateTranscriptSegment(segmentId: string, editedText: string | 
     })
     .where(eq(transcriptSegments.id, segmentId))
     .run();
+
+  try {
+    recordErrorCorrection(segment, editedText);
+  } catch (error) {
+    console.error("Failed to record error correction:", error);
+  }
 
   return db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
 }

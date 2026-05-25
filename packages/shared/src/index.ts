@@ -26,6 +26,7 @@ export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "fluent", "summary", "doubts"]);
 export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
+export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 
 export const transcriptJobSchema = z.object({
   id: z.string().uuid(),
@@ -302,6 +303,27 @@ export const dictEntrySchema = z.object({
   updatedAt: z.string(),
 });
 
+export const errorCorrectionSchema = z.object({
+  id: z.string().uuid(),
+  segmentId: z.string().uuid(),
+  jobId: z.string().uuid(),
+  projectId: z.string().uuid().nullable(),
+  mediaFileId: z.string().uuid().nullable(),
+  projectName: z.string().nullable().optional(),
+  mediaName: z.string().nullable().optional(),
+  originalText: z.string(),
+  editedText: z.string(),
+  status: errorCorrectionStatusSchema,
+  dictEntryId: z.string().uuid().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const errorCorrectionListResponseSchema = z.object({
+  items: z.array(errorCorrectionSchema),
+  total: z.number().int().nonnegative(),
+});
+
 export const dictEntryListResponseSchema = z.object({
   items: z.array(dictEntrySchema),
   total: z.number().int().nonnegative(),
@@ -326,6 +348,11 @@ export const createDictEntryRequestSchema = z.object({
   priority: z.number().int().optional(),
   enabled: z.boolean().optional(),
   note: z.string().trim().max(1000).nullable().optional(),
+});
+
+export const addErrorCorrectionToDictRequestSchema = z.object({
+  dictId: z.string().uuid(),
+  word: z.string().trim().min(1).max(10),
 });
 
 export type Project = z.infer<typeof projectSchema>;
@@ -356,9 +383,13 @@ export type DictionaryScope = z.infer<typeof dictionaryScopeSchema>;
 export type DictMatchType = z.infer<typeof dictMatchTypeSchema>;
 export type Dictionary = z.infer<typeof dictionarySchema>;
 export type DictEntry = z.infer<typeof dictEntrySchema>;
+export type ErrorCorrection = z.infer<typeof errorCorrectionSchema>;
+export type ErrorCorrectionStatus = z.infer<typeof errorCorrectionStatusSchema>;
+export type ErrorCorrectionListResponse = z.infer<typeof errorCorrectionListResponseSchema>;
 export type DictEntryListResponse = z.infer<typeof dictEntryListResponseSchema>;
 export type CreateDictionaryRequest = z.infer<typeof createDictionaryRequestSchema>;
 export type CreateDictEntryRequest = z.infer<typeof createDictEntryRequestSchema>;
+export type AddErrorCorrectionToDictRequest = z.infer<typeof addErrorCorrectionToDictRequestSchema>;
 export type ProjectAsset = z.infer<typeof projectAssetSchema>;
 export type ProjectTerm = z.infer<typeof projectTermSchema>;
 export type ProjectTermListResponse = z.infer<typeof projectTermListResponseSchema>;

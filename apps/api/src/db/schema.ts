@@ -183,6 +183,37 @@ export const dictEntries = sqliteTable(
   })
 );
 
+export const errorCorrections = sqliteTable(
+  "error_corrections",
+  {
+    id: text("id").primaryKey(),
+    segmentId: text("segment_id")
+      .notNull()
+      .references(() => transcriptSegments.id, { onDelete: "cascade" }),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    mediaFileId: text("media_file_id").references(() => mediaFiles.id, { onDelete: "cascade" }),
+    originalText: text("original_text").notNull(),
+    editedText: text("edited_text").notNull(),
+    status: text("status", { enum: ["pending", "ignored", "added"] }).notNull().default("pending"),
+    dictEntryId: text("dict_entry_id").references(() => dictEntries.id, { onDelete: "set null" }),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    segmentIdx: index("error_corrections_segment_id_idx").on(table.segmentId),
+    statusIdx: index("error_corrections_status_idx").on(table.status),
+    projectIdx: index("error_corrections_project_id_idx").on(table.projectId),
+    uniqueCorrection: uniqueIndex("error_corrections_segment_text_unique").on(
+      table.segmentId,
+      table.originalText,
+      table.editedText
+    ),
+  })
+);
+
 export const projectsRelations = relations(projects, ({ many }) => ({
   mediaFiles: many(mediaFiles),
   projectAssets: many(projectAssets),
@@ -257,6 +288,29 @@ export const dictEntriesRelations = relations(dictEntries, ({ one }) => ({
   }),
 }));
 
+export const errorCorrectionsRelations = relations(errorCorrections, ({ one }) => ({
+  segment: one(transcriptSegments, {
+    fields: [errorCorrections.segmentId],
+    references: [transcriptSegments.id],
+  }),
+  job: one(transcriptJobs, {
+    fields: [errorCorrections.jobId],
+    references: [transcriptJobs.id],
+  }),
+  project: one(projects, {
+    fields: [errorCorrections.projectId],
+    references: [projects.id],
+  }),
+  mediaFile: one(mediaFiles, {
+    fields: [errorCorrections.mediaFileId],
+    references: [mediaFiles.id],
+  }),
+  dictEntry: one(dictEntries, {
+    fields: [errorCorrections.dictEntryId],
+    references: [dictEntries.id],
+  }),
+}));
+
 export const auditLogs = sqliteTable(
   "audit_logs",
   {
@@ -283,7 +337,9 @@ export type MediaFileRow = typeof mediaFiles.$inferSelect;
 export type ProjectAssetRow = typeof projectAssets.$inferSelect;
 export type ProjectTermRow = typeof projectTerms.$inferSelect;
 export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
+export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
 export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
 export type DictionaryRow = typeof dictionaries.$inferSelect;
 export type DictEntryRow = typeof dictEntries.$inferSelect;
+export type ErrorCorrectionRow = typeof errorCorrections.$inferSelect;

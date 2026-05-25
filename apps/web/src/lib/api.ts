@@ -5,6 +5,8 @@ import {
   dictEntryListResponseSchema,
   dictEntrySchema,
   dictionarySchema,
+  errorCorrectionListResponseSchema,
+  errorCorrectionSchema,
   frequentTermSchema,
   mediaFileSchema,
   projectDetailSchema,
@@ -27,6 +29,8 @@ import {
   type DictEntryListResponse,
   type Dictionary,
   type DictionaryScope,
+  type ErrorCorrection,
+  type ErrorCorrectionListResponse,
   type FrequentTerm,
   type MediaFile,
   type PersonalMemory,
@@ -277,6 +281,25 @@ export async function exportDictionaryCsv(dictionaryId: string): Promise<{ blob:
     blob: await response.blob(),
     filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? "dictionary.csv",
   };
+}
+
+export async function listErrorCorrections(status: "pending" | "ignored" | "added" = "pending"): Promise<ErrorCorrectionListResponse> {
+  const params = new URLSearchParams({ status });
+  const data = await requestJson<unknown>(`/api/error-corrections?${params.toString()}`);
+  return errorCorrectionListResponseSchema.parse(data);
+}
+
+export async function ignoreErrorCorrection(id: string): Promise<ErrorCorrection> {
+  const data = await requestJson<unknown>(`/api/error-corrections/${id}/ignore`, { method: "POST" });
+  return errorCorrectionSchema.parse(data);
+}
+
+export async function addErrorCorrectionToDictionary(id: string, dictId: string, word: string): Promise<ErrorCorrection> {
+  const data = await requestJson<unknown>(`/api/error-corrections/${id}/add-to-dictionary`, {
+    method: "POST",
+    body: JSON.stringify({ dictId, word }),
+  });
+  return errorCorrectionSchema.parse(data);
 }
 
 export async function getMedia(id: string): Promise<MediaFile> {
@@ -635,7 +658,7 @@ function readDownloadFilename(contentDisposition: string | null) {
 
 export type AuditAction = "create" | "update" | "delete" | "upload" | "transcribe" | "export" | "import" | "settings_update";
 
-export type EntityType = "project" | "media" | "transcript" | "dictionary" | "dict_entry" | "settings";
+export type EntityType = "project" | "media" | "transcript" | "dictionary" | "dict_entry" | "error_correction" | "settings";
 
 export type AuditLog = {
   id: string;

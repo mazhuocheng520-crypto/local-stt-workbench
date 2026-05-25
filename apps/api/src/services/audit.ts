@@ -20,6 +20,7 @@ export type EntityType =
   | "transcript"
   | "dictionary"
   | "dict_entry"
+  | "error_correction"
   | "settings";
 
 export interface AuditLogOptions {

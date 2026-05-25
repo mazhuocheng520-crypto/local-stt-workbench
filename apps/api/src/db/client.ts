@@ -67,6 +67,32 @@ function applyCompatMigrations() {
     CREATE UNIQUE INDEX IF NOT EXISTS dict_entries_dict_pattern_match_unique
       ON dict_entries(dict_id, pattern, match_type);
 
+    CREATE TABLE IF NOT EXISTS error_corrections (
+      id text PRIMARY KEY NOT NULL,
+      segment_id text NOT NULL REFERENCES transcript_segments(id) ON DELETE CASCADE,
+      job_id text NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
+      project_id text REFERENCES projects(id) ON DELETE CASCADE,
+      media_file_id text REFERENCES media_files(id) ON DELETE CASCADE,
+      original_text text NOT NULL,
+      edited_text text NOT NULL,
+      status text NOT NULL DEFAULT 'pending',
+      dict_entry_id text REFERENCES dict_entries(id) ON DELETE SET NULL,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS error_corrections_segment_id_idx
+      ON error_corrections(segment_id);
+
+    CREATE INDEX IF NOT EXISTS error_corrections_status_idx
+      ON error_corrections(status);
+
+    CREATE INDEX IF NOT EXISTS error_corrections_project_id_idx
+      ON error_corrections(project_id);
+
+    CREATE UNIQUE INDEX IF NOT EXISTS error_corrections_segment_text_unique
+      ON error_corrections(segment_id, original_text, edited_text);
+
     CREATE TABLE IF NOT EXISTS transcript_revisions (
       id text PRIMARY KEY NOT NULL,
       job_id text NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
