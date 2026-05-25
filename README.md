@@ -42,7 +42,7 @@ pnpm dev
 6. 分别点击「测试 ASR」和「测试 TOS」，确认都能通过。
 7. 保存设置。刷新页面后，敏感字段会脱敏显示。
 
-截图位置占位（截图操作步骤见 [`docs/SCREENSHOTS_GUIDE.md`](docs/SCREENSHOTS_GUIDE.md)）：
+截图待补（操作步骤见 [`docs/SCREENSHOTS_TODO.md`](docs/SCREENSHOTS_TODO.md)）：
 
 - 设置页截图：`docs/screenshots/settings.png`
 - 项目详情页截图：`docs/screenshots/project-detail.png`
