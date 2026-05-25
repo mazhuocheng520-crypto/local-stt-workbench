@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { SearchDialog } from "./components/SearchDialog";
+import { CommandPalette } from "./components/command-palette";
 import { AuditHistory } from "./components/AuditHistory";
 import { AppLayout } from "./components/app-layout";
 
@@ -22,7 +22,7 @@ function PageFallback() {
         <div className="flex justify-center">
           <div className="h-8 w-8 animate-spin rounded-full border-3 border-slate-200 border-t-slate-900" />
         </div>
-        <p className="mt-4 text-sm text-slate-600">正在加载页面...</p>
+        <p className="mt-4 text-sm text-slate-600 dark:text-zinc-400">正在加载页面...</p>
       </div>
     </main>
   );
@@ -44,17 +44,17 @@ function LegacyJobRedirect() {
 }
 
 export default function AppShell() {
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        setSearchOpen(true);
+        setCommandOpen(true);
       }
       if (e.key === "Escape") {
-        setSearchOpen(false);
+        setCommandOpen(false);
         setHistoryOpen(false);
       }
     };
@@ -71,7 +71,7 @@ export default function AppShell() {
 
   return (
     <ErrorBoundary>
-      <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
       <AuditHistory open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <Suspense fallback={<PageFallback />}>
         <Routes>

@@ -41,6 +41,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { useToast } from "@/components/toast";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -137,7 +138,7 @@ export function JobPage() {
   const [focusedSegmentId, setFocusedSegmentId] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
-  const [toast, setToast] = useState<{ message: string; tone: "info" | "error" } | null>(null);
+  const { toast } = useToast();
   const [estimateOpen, setEstimateOpen] = useState(false);
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("fluent");
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("fluent");
@@ -248,10 +249,10 @@ export function JobPage() {
       updateSegmentCaches(result.segments);
       setBatchReplacePrompt(null);
       setActiveFrequentTerm(null);
-      setToast({ tone: "info", message: `已批量替换 ${result.updatedCount} 段` });
+      toast({ tone: "success", message: `已批量替换 ${result.updatedCount} 段` });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "批量替换失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "批量替换失败") }),
   });
 
   const singleTermReplaceMutation = useMutation({
@@ -284,7 +285,7 @@ export function JobPage() {
         }
       }
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "修改高频词失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "修改高频词失败") }),
   });
 
   const handleSegmentSaved = useCallback(
@@ -316,76 +317,66 @@ export function JobPage() {
     mutationFn: (format: "md" | "txt") => exportJobFile(id!, format),
     onSuccess: ({ blob, filename }) => {
       triggerBrowserDownload(blob, filename);
-      setToast(null);
+      toast({ tone: "success", message: "导出文件已开始下载" });
     },
     onError: (error) => {
-      setToast({ tone: "error", message: toUserErrorMessage(error, "导出失败") });
+      toast({ tone: "error", message: toUserErrorMessage(error, "导出失败") });
     },
   });
 
   const estimateMutation = useMutation({
     mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode),
-    onMutate: () => setToast({ tone: "info", message: "正在估算 AI 校对费用..." }),
+    onMutate: () => toast({ tone: "info", message: "正在估算 AI 校对费用..." }),
     onSuccess: (_estimate, request) => {
       if (request.confirm) {
         setEstimateOpen(true);
-        setToast({ tone: "info", message: "费用估算完成，请确认是否开始。" });
-      } else {
-        setToast(null);
+        toast({ tone: "success", message: "费用估算完成，请确认是否开始。" });
       }
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "AI 校对估算失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 校对估算失败") }),
   });
 
   const fullRevisionMutation = useMutation({
     mutationFn: (mode: TranscriptRevisionMode) => createFullRevision(id!, mode),
-    onMutate: () => setToast({ tone: "info", message: "正在创建 AI 校对任务..." }),
+    onMutate: () => toast({ tone: "info", message: "正在创建 AI 校对任务..." }),
     onSuccess: async () => {
       setEstimateOpen(false);
-      setToast({ tone: "info", message: "AI 校对中，请稍等。完成后会自动显示修订对比。" });
+      toast({ tone: "info", message: "AI 校对中，请稍等。完成后会自动显示修订对比。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "AI 校对创建失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 校对创建失败") }),
   });
 
   const segmentRevisionMutation = useMutation({
     mutationFn: (input: { segmentId: string; mode: Exclude<TranscriptRevisionMode, "summary"> }) =>
       createSegmentRevision(input.segmentId, input.mode),
-    onMutate: () => setToast({ tone: "info", message: "正在校对此段..." }),
+    onMutate: () => toast({ tone: "info", message: "正在校对此段..." }),
     onSuccess: async () => {
       setSegmentRevisionTarget(null);
-      setToast({ tone: "info", message: "单段校对中，请稍等。" });
+      toast({ tone: "info", message: "单段校对中，请稍等。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "单段校对失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "单段校对失败") }),
   });
 
   const revisionDiffMutation = useMutation({
     mutationFn: (input: { revisionId: string; items: Array<Pick<TranscriptRevisionDiffItem, "segmentId" | "accepted">> }) =>
       updateRevisionDiff(input.revisionId, input.items),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] }),
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "修订状态保存失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "修订状态保存失败") }),
   });
 
   const applyRevisionMutation = useMutation({
     mutationFn: (revisionId: string) => applyRevision(revisionId),
     onSuccess: async (result) => {
-      setToast({ tone: "info", message: `已应用 ${result.applied} 条修订` });
+      toast({ tone: "success", message: `已应用 ${result.applied} 条修订` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] }),
         queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] }),
       ]);
     },
-    onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "应用修订失败") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "应用修订失败") }),
   });
-
-  useEffect(() => {
-    if (!toast || toast.tone !== "error") {
-      return;
-    }
-    const timer = window.setTimeout(() => setToast(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   const selectedRevisionCanApply = selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "fluent";
   const anyRevisionBusy = (revisionsQuery.data ?? []).some(
@@ -1091,18 +1082,6 @@ export function JobPage() {
           onClose={() => setSegmentRevisionTarget(null)}
           onSelect={(mode) => segmentRevisionMutation.mutate({ segmentId: segmentRevisionTarget, mode })}
         />
-      )}
-      {toast && (
-        <div
-          className={cn(
-            "fixed bottom-5 right-5 z-50 max-w-sm rounded-md border bg-background px-4 py-3 text-sm shadow-lg",
-            toast.tone === "error"
-              ? "border-destructive/30 text-destructive"
-              : "border-primary/30 text-foreground"
-          )}
-        >
-          {toast.message}
-        </div>
       )}
     </div>
   );
