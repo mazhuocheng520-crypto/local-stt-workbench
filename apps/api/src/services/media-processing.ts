@@ -84,11 +84,7 @@ async function convertMedia(mediaId: string, abortController: AbortController) {
 
 function runFfprobe(inputPath: string, signal: AbortSignal) {
   return new Promise<number>((resolve, reject) => {
-    const child = spawn(
-      "ffprobe",
-      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", inputPath],
-      { signal }
-    );
+    const child = spawn("ffprobe", buildFfprobeArgs(inputPath), { signal });
 
     let stdout = "";
     let stderr = "";
@@ -122,11 +118,7 @@ function runFfprobe(inputPath: string, signal: AbortSignal) {
 
 function runFfmpeg(inputPath: string, outputPath: string, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      "ffmpeg",
-      ["-i", inputPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", "-y", outputPath],
-      { signal }
-    );
+    const child = spawn("ffmpeg", buildFfmpegArgs(inputPath, outputPath), { signal });
 
     let stderr = "";
 
@@ -147,7 +139,15 @@ function runFfmpeg(inputPath: string, outputPath: string, signal: AbortSignal) {
   });
 }
 
-function lastLines(value: string, count = 8) {
+export function buildFfprobeArgs(inputPath: string) {
+  return ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", inputPath];
+}
+
+export function buildFfmpegArgs(inputPath: string, outputPath: string) {
+  return ["-i", inputPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", "-y", outputPath];
+}
+
+export function lastLines(value: string, count = 8) {
   return value
     .split(/\r?\n/)
     .filter(Boolean)

@@ -8,7 +8,14 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "html"],
       reportsDirectory: "./coverage",
-      exclude: ["dist/**", "drizzle/**", "vitest.config.ts"],
+      exclude: [
+        "dist/**",
+        "drizzle/**",
+        "vitest.config.ts",
+        "src/db/schema.ts",
+        "src/services/*provider.ts",
+        "src/services/providers.ts",
+      ],
     },
   },
 });
