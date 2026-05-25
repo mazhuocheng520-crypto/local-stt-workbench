@@ -11,7 +11,7 @@ const DictionaryListPage = lazy(() => import("./pages/dictionary-list").then((mo
 const NewDictionaryPage = lazy(() => import("./pages/new-dictionary").then((module) => ({ default: module.NewDictionaryPage })));
 const DictionaryDetailPage = lazy(() => import("./pages/dictionary-detail").then((module) => ({ default: module.DictionaryDetailPage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((module) => ({ default: module.SettingsPage })));
-const JobPage = lazy(() => import("./App").then((module) => ({ default: module.JobPage })));
+const JobPage = lazy(() => import("./pages/job").then((module) => ({ default: module.JobPage })));
 
 function PageFallback() {
   return (

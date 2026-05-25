@@ -54,7 +54,7 @@ import {
   formatJobStatusName,
   JobStatusBadge,
   useDocumentTitle,
-} from "./pages/_shared";
+} from "./_shared";
 import { triggerBrowserDownload } from "@/lib/download";
 import {
   applyRevision,
