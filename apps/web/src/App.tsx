@@ -36,7 +36,7 @@ import type {
   TranscriptSummaryResult,
   TranscriptTransport,
 } from "@local-stt/shared";
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -70,8 +70,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { appTitle, useDocumentTitle, toFirstUserErrorMessage } from "./pages/_shared";
 import {
-  createProject,
   createDictionary,
   applyRevision,
   bulkProjectTermsToDictionary,
@@ -128,7 +128,6 @@ import { toUserErrorMessage } from "@/lib/error-messages";
 const flashMaxDurationSec = 90 * 60;
 const flashMaxBytes = 80 * 1024 * 1024;
 const flashTooltip = "极速转写返回更快，仅支持 ≤90分钟 且 ≤80MB 的 MP3；重要内容建议使用标准转写。";
-const appTitle = "录音转写工作台";
 const professionalWordLimit = 5000;
 const professionalWordMaxLength = 10;
 const professionalWordPunctuationPattern = /[\p{P}\p{S}]/u;
@@ -144,17 +143,6 @@ const personalMemorySections = [
 ] as const;
 type PersonalMemorySectionKey = (typeof personalMemorySections)[number]["key"];
 type PersonalMemoryForm = Record<PersonalMemorySectionKey, string>;
-
-function useDocumentTitle(title: string) {
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
-}
-
-function toFirstUserErrorMessage(errors: unknown[], fallback = "") {
-  const first = errors.find(Boolean);
-  return first ? toUserErrorMessage(first, fallback || "操作失败，请稍后重试") : fallback;
-}
 
 const RevisionCompareView = lazy(() =>
   import("@/components/revision-ui").then((module) => ({ default: module.RevisionCompareView }))
@@ -842,115 +830,6 @@ function buildSystemStatusItems(settings: Record<string, string>) {
     { label: "TOS 对象存储", ok: tosOk },
     { label: "AI 校对整理", ok: llmOk },
   ];
-}
-
-export function NewProjectPage() {
-  useDocumentTitle(`新建项目 · ${appTitle}`);
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [nameError, setNameError] = useState("");
-  const [description, setDescription] = useState("");
-  const [projectType, setProjectType] = useState("");
-  const [speaker, setSpeaker] = useState("");
-
-  const createMutation = useMutation({
-    mutationFn: createProject,
-    onSuccess: async (project) => {
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      navigate(`/projects/${project.id}`);
-    },
-  });
-
-  return (
-    <main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 px-6 py-8">
-      <header className="border-b pb-5">
-        <Link to="/" className="text-sm text-muted-foreground hover:underline">
-          返回项目列表
-        </Link>
-        <h1 className="mt-2 text-3xl font-semibold tracking-normal">新建项目</h1>
-      </header>
-
-      <form
-        className="space-y-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmedName = name.trim();
-          if (!trimmedName) {
-            setNameError("请填写项目名称");
-            return;
-          }
-          setNameError("");
-          createMutation.mutate({
-            name: trimmedName,
-            description: description.trim() || undefined,
-            projectType: projectType.trim() || undefined,
-            speaker: speaker.trim() || undefined,
-          });
-        }}
-      >
-        <label className="block">
-          <span className="text-sm font-medium">项目名称</span>
-          <input
-            className={cn(
-              "mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring",
-              nameError && "border-destructive focus:ring-destructive"
-            )}
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              if (nameError) {
-                setNameError("");
-              }
-            }}
-            placeholder="例如：五月课程录音整理"
-            aria-invalid={Boolean(nameError)}
-          />
-          {nameError && <p className="mt-2 text-sm text-destructive">请填写项目名称</p>}
-        </label>
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="block">
-            <span className="text-sm font-medium">项目类型</span>
-            <input
-              className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-              value={projectType}
-              onChange={(event) => setProjectType(event.target.value)}
-              placeholder="例如：课程、直播复盘、会议、访谈"
-            />
-          </label>
-          <label className="block">
-            <span className="text-sm font-medium">主讲人</span>
-            <input
-              className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-              value={speaker}
-              onChange={(event) => setSpeaker(event.target.value)}
-              placeholder="例如：王老师、马卓成"
-            />
-          </label>
-        </div>
-        <label className="block">
-          <span className="text-sm font-medium">项目描述</span>
-          <textarea
-            className="mt-2 min-h-28 w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder="可选，记录课程主题、讲师、用途等信息"
-          />
-        </label>
-        {createMutation.isError && (
-          <p className="text-sm text-destructive">{toUserErrorMessage(createMutation.error, "创建项目失败，请稍后重试")}</p>
-        )}
-        <div className="flex gap-3">
-          <Button type="submit" disabled={createMutation.isPending}>
-            {createMutation.isPending ? "正在创建..." : "创建项目"}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => navigate("/")}>
-            返回
-          </Button>
-        </div>
-      </form>
-    </main>
-  );
 }
 
 export function SettingsPage() {
@@ -1959,30 +1838,6 @@ export function DictionaryListPage() {
           onOverwrite={() => importMutation.mutate({ file: pendingCsvImport.file, mode: "overwrite" })}
         />
       )}
-    </main>
-  );
-}
-
-export function NewDictionaryPage() {
-  useDocumentTitle(`记忆 · ${appTitle}`);
-  return (
-    <main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 px-6 py-8">
-      <header className="border-b pb-5">
-        <Link to="/dictionaries" className="text-sm text-muted-foreground hover:underline">
-          返回记忆
-        </Link>
-        <h1 className="mt-2 text-3xl font-semibold tracking-normal">新建词典</h1>
-      </header>
-
-      <section className="rounded-lg border p-6">
-        <h2 className="text-lg font-medium">现在不需要手动新建词典</h2>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          “通用词汇”会自动创建，你只要在记忆首页批量录入专业词，或导入单列“专业词”CSV。错词本会在 M8 自动生成，项目词典会在 M9 根据项目资料生成。
-        </p>
-        <Button asChild className="mt-5">
-          <Link to="/dictionaries">回到记忆</Link>
-        </Button>
-      </section>
     </main>
   );
 }
@@ -5613,17 +5468,3 @@ function formatDuration(value: number) {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-export default function App() {
-  return (
-    <Routes>
-      <Route path="/" element={<ProjectListPage />} />
-      <Route path="/projects/new" element={<NewProjectPage />} />
-      <Route path="/projects/:id" element={<ProjectDetailPage />} />
-      <Route path="/dictionaries" element={<DictionaryListPage />} />
-      <Route path="/dictionaries/new" element={<NewDictionaryPage />} />
-      <Route path="/dictionaries/:id" element={<DictionaryDetailPage />} />
-      <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/jobs/:id" element={<JobPage />} />
-    </Routes>
-  );
-}

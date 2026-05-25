@@ -5,10 +5,10 @@ import { SearchDialog } from "./components/SearchDialog";
 import { AuditHistory } from "./components/AuditHistory";
 
 const ProjectListPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectListPage })));
-const NewProjectPage = lazy(() => import("./App").then((module) => ({ default: module.NewProjectPage })));
+const NewProjectPage = lazy(() => import("./pages/new-project").then((module) => ({ default: module.NewProjectPage })));
 const ProjectDetailPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectDetailPage })));
 const DictionaryListPage = lazy(() => import("./App").then((module) => ({ default: module.DictionaryListPage })));
-const NewDictionaryPage = lazy(() => import("./App").then((module) => ({ default: module.NewDictionaryPage })));
+const NewDictionaryPage = lazy(() => import("./pages/new-dictionary").then((module) => ({ default: module.NewDictionaryPage })));
 const DictionaryDetailPage = lazy(() => import("./App").then((module) => ({ default: module.DictionaryDetailPage })));
 const SettingsPage = lazy(() => import("./App").then((module) => ({ default: module.SettingsPage })));
 const JobPage = lazy(() => import("./App").then((module) => ({ default: module.JobPage })));
