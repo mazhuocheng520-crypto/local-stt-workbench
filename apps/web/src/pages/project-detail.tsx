@@ -5,6 +5,8 @@ import { BookOpen, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Se
 import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptTransport } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { PageHeader } from "@/components/page-header";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,45 +79,42 @@ export function ProjectDetailPage() {
   const projectTermCount = projectTermsQuery.data?.total ?? 0;
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-6 px-6 py-8">
-      <header className="flex flex-col gap-3 border-b pb-5 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <Link to="/" className="text-sm text-muted-foreground hover:underline">
-            返回项目列表
-          </Link>
-          <h1 className="mt-2 text-3xl font-semibold tracking-normal">{projectQuery.data?.name ?? "项目详情"}</h1>
-          {(projectQuery.data?.projectType || projectQuery.data?.speaker) && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {projectQuery.data.projectType && <Badge variant="outline">{projectQuery.data.projectType}</Badge>}
-              {projectQuery.data.speaker && <Badge variant="outline">主讲人：{projectQuery.data.speaker}</Badge>}
-            </div>
-          )}
-          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            {projectQuery.data?.description || "暂无描述"}
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button asChild variant="ghost" size="sm">
-            <Link to="/dictionaries" title="管理词典和个人记忆">
-              <BookOpen className="mr-2 h-4 w-4" />
-              记忆
-            </Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm">
-            <Link to="/settings">
-              <Settings className="mr-2 h-4 w-4" />
-              设置
-            </Link>
-          </Button>
-        </div>
-      </header>
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader
+        eyebrow={[{ label: "项目", to: "/app" }, { label: projectQuery.data?.name ?? "项目详情" }]}
+        title={projectQuery.data?.name ?? "项目详情"}
+        description={projectQuery.data?.description || "管理媒体文件、参考资料、项目词典和转写任务。"}
+        actions={
+          <>
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/app/dictionaries" title="管理词典和个人记忆">
+                <BookOpen className="h-4 w-4" />
+                记忆
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/app/settings">
+                <Settings className="h-4 w-4" />
+                设置
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
-      {projectQuery.isLoading && <p className="text-sm text-muted-foreground">正在加载项目...</p>}
+      {(projectQuery.data?.projectType || projectQuery.data?.speaker) && (
+        <div className="flex flex-wrap gap-2">
+          {projectQuery.data.projectType && <Badge variant="outline">{projectQuery.data.projectType}</Badge>}
+          {projectQuery.data.speaker && <Badge variant="outline">主讲人：{projectQuery.data.speaker}</Badge>}
+        </div>
+      )}
+
+      {projectQuery.isLoading && <LoadingSkeleton variant="detail" />}
       {projectQuery.isError && <p className="text-sm text-destructive">项目加载失败</p>}
 
       {projectQuery.data && (
         <>
-          <div className="flex w-fit rounded-lg border bg-muted/30 p-1">
+          <div className="panel flex w-fit p-1">
             <button
               className={cn("rounded-md px-4 py-2 text-sm", projectTab === "media" ? "bg-background shadow-sm" : "text-muted-foreground")}
               onClick={() => setProjectTab("media")}
@@ -141,14 +140,14 @@ export function ProjectDetailPage() {
             <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传失败，请稍后重试")}</p>
           )}
 
-          <section className="rounded-lg border">
+          <section className="panel overflow-hidden">
             <div className="border-b px-5 py-4">
               <h2 className="text-lg font-medium">媒体文件</h2>
             </div>
             {mediaFiles.length === 0 ? (
               <p className="px-5 py-6 text-sm text-muted-foreground">还没有上传媒体文件。</p>
             ) : (
-              <div className="divide-y">
+              <div className="divide-y divide-border">
                 {mediaFiles.map((media) => (
                   <MediaRow
                     key={media.id}
@@ -168,7 +167,7 @@ export function ProjectDetailPage() {
           )}
         </>
       )}
-    </main>
+    </div>
   );
 }
 
@@ -713,7 +712,7 @@ function MediaRow({
         queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
         queryClient.invalidateQueries({ queryKey: ["media", liveMedia.id] }),
       ]);
-      navigate(`/jobs/${job.id}`);
+      navigate(`/app/jobs/${job.id}`);
     },
   });
 
@@ -748,7 +747,7 @@ function MediaRow({
           {latestJob && (
             <p className="mt-1 text-sm text-muted-foreground">
               最近任务：
-              <Link className="ml-1 underline" to={`/jobs/${latestJob.id}`}>
+              <Link className="ml-1 underline" to={`/app/jobs/${latestJob.id}`}>
                 {formatTransportName(latestJob.transport)} / {formatJobStatusName(latestJob.status)}
               </Link>
               {latestJob.errorMessage ? ` · ${latestJob.errorMessage}` : ""}
@@ -761,7 +760,7 @@ function MediaRow({
         </Button>
         {latestJobIsFinished ? (
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" onClick={() => navigate(`/jobs/${latestJob.id}`)}>
+            <Button type="button" onClick={() => navigate(`/app/jobs/${latestJob.id}`)}>
               进入工作台
             </Button>
             <DropdownMenu>
@@ -782,7 +781,7 @@ function MediaRow({
             </DropdownMenu>
           </div>
         ) : latestJobIsActive ? (
-          <Button type="button" variant="outline" onClick={() => navigate(`/jobs/${latestJob.id}`)}>
+          <Button type="button" variant="outline" onClick={() => navigate(`/app/jobs/${latestJob.id}`)}>
             查看转写进度
           </Button>
         ) : (
