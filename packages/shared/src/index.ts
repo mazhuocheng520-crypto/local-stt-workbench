@@ -74,6 +74,10 @@ export const healthResponseSchema = z.object({
   service: z.literal("api"),
   message: z.string(),
   timestamp: z.string(),
+  db: z.enum(["ok", "error"]),
+  ffmpegAvailable: z.boolean(),
+  asrConfigured: z.boolean(),
+  tosConfigured: z.boolean(),
 });
 
 export const transcriptSegmentSchema = z.object({

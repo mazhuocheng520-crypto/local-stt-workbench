@@ -2,11 +2,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, BookOpen, LayoutGrid, List, Plus, Settings, Trash2 } from "lucide-react";
-import type { ProjectListItem, RecentTranscriptJob } from "@local-stt/shared";
+import type { HealthResponse, ProjectListItem, RecentTranscriptJob } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { deleteProject, getSettings, listProjects, listRecentTranscriptJobs } from "@/lib/api";
+import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import {
   appTitle,
@@ -36,7 +36,7 @@ export function ProjectListPage() {
     queryKey: ["recent-transcript-jobs"],
     queryFn: listRecentTranscriptJobs,
   });
-  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
 
   const deleteMutation = useMutation({
     mutationFn: (project: ProjectListItem) => deleteProject(project.id),
@@ -55,10 +55,9 @@ export function ProjectListPage() {
   const projects = projectsQuery.data ?? [];
   const recentJobs = recentJobsQuery.data ?? [];
   const visibleRecentJobs = recentJobs.slice(0, 3);
-  const settings = settingsQuery.data?.settings ?? {};
-  const systemItems = buildSystemStatusItems(settings);
+  const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);
-  const hasIncompleteSettings = incompleteItems.length > 0;
+  const hasIncompleteSettings = healthQuery.isError || incompleteItems.length > 0;
 
   const changeProjectViewMode = (mode: "list" | "card") => {
     setProjectViewMode(mode);
@@ -147,7 +146,9 @@ export function ProjectListPage() {
           >
             <span className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4" />
-              部分配置未完成：{incompleteItems.map((item) => item.label).join("、")}。点击前往设置。
+              {healthQuery.isError
+                ? "系统状态读取失败。点击前往设置。"
+                : `部分配置未完成：${incompleteItems.map((item) => item.label).join("、")}。点击前往设置。`}
             </span>
             <Settings className="h-4 w-4 text-amber-700" />
           </Link>
@@ -529,23 +530,15 @@ function getProjectAction(project: ProjectListItem) {
   return { label: "查看进度", to: `/projects/${project.id}` };
 }
 
-function buildSystemStatusItems(settings: Record<string, string>) {
-  const asrOk = Boolean(
-    settings["volcengine.asr.flashApiKey"] ||
-      (settings["volcengine.asr.appKey"] && settings["volcengine.asr.accessKey"] && settings["volcengine.asr.resourceId"])
-  );
-  const tosOk = Boolean(
-    settings["volcengine.tos.accessKey"] &&
-      settings["volcengine.tos.secretKey"] &&
-      settings["volcengine.tos.region"] &&
-      settings["volcengine.tos.bucket"]
-  );
-  const llmOk = Boolean(
-    settings["volcengine.llm.apiKey"] && settings["volcengine.llm.model"] && settings["volcengine.llm.endpoint"]
-  );
+function buildSystemStatusItems(health: HealthResponse | undefined) {
+  if (!health) {
+    return [];
+  }
+
   return [
-    { label: "豆包语音 ASR", ok: asrOk },
-    { label: "TOS 对象存储", ok: tosOk },
-    { label: "AI 校对整理", ok: llmOk },
+    { label: "本地数据库", ok: health.db === "ok" },
+    { label: "FFmpeg", ok: health.ffmpegAvailable },
+    { label: "豆包语音 ASR", ok: health.asrConfigured },
+    { label: "TOS 对象存储", ok: health.tosConfigured },
   ];
 }

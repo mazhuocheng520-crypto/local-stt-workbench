@@ -22,6 +22,7 @@ import { registerRevisionRoutes } from "./routes/revisions.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTranscriptionRoutes } from "./routes/transcription.js";
+import { buildHealthResponse } from "./services/health.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 import { dataDir } from "./config/paths.js";
@@ -52,12 +53,7 @@ await app.register(multipart, {
 });
 
 app.get("/api/health", async () => {
-  return healthResponseSchema.parse({
-    ok: true,
-    service: "api",
-    message: "后端服务运行正常",
-    timestamp: new Date().toISOString(),
-  });
+  return healthResponseSchema.parse(await buildHealthResponse());
 });
 
 await registerProjectRoutes(app);

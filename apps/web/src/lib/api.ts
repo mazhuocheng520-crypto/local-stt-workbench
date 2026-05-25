@@ -8,6 +8,7 @@ import {
   errorCorrectionListResponseSchema,
   errorCorrectionSchema,
   frequentTermSchema,
+  healthResponseSchema,
   mediaFileSchema,
   projectDetailSchema,
   projectAssetSchema,
@@ -32,6 +33,7 @@ import {
   type ErrorCorrection,
   type ErrorCorrectionListResponse,
   type FrequentTerm,
+  type HealthResponse,
   type MediaFile,
   type PersonalMemory,
   type Project,
@@ -82,6 +84,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export async function listProjects(): Promise<ProjectListItem[]> {
   const data = await requestJson<unknown>("/api/projects");
   return projectListItemSchema.array().parse(data);
+}
+
+export async function getHealth(): Promise<HealthResponse> {
+  const data = await requestJson<unknown>("/api/health");
+  return healthResponseSchema.parse(data);
 }
 
 export async function listRecentTranscriptJobs(): Promise<RecentTranscriptJob[]> {
