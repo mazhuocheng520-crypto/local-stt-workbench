@@ -49,12 +49,13 @@ describe("shared schemas", () => {
     expect(() => createProjectTermsRequestSchema.parse({ terms: [] })).toThrow("请填写术语");
   });
 
-  it("校验健康检查响应结构", () => {
+  it("校验健康检查响应结果", () => {
     const response = healthResponseSchema.parse({
       ok: true,
       service: "api",
       message: "后端服务运行正常",
       timestamp: "2026-05-26T00:00:00.000Z",
+      version: "0.1.0",
       db: "ok",
       ffmpegAvailable: true,
       asrConfigured: false,
