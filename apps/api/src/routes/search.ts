@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import { or, ilike, eq } from "drizzle-orm";
+import { or, like, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
 import { projects, mediaFiles, transcriptJobs, dictionaries, dictEntries } from "../db/schema.js";
 
 const searchQuerySchema = z.object({
   q: z.string().trim().min(1),
-  type: z.enum(["all", "projects", "transcripts", "dictionaries"]).optional(),
+  type: z.enum(["all", "projects", "transcripts", "dictionaries"]).optional().default("all"),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
 });
 
@@ -26,7 +26,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
       const projectResults = db
         .select()
         .from(projects)
-        .where(or(ilike(projects.name, searchPattern), ilike(projects.description, searchPattern)))
+        .where(or(like(projects.name, searchPattern), like(projects.description, searchPattern)))
         .limit(query.limit)
         .all();
       results.projects = projectResults.map((p) => ({
@@ -51,7 +51,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         .from(transcriptJobs)
         .innerJoin(mediaFiles, eq(transcriptJobs.mediaFileId, mediaFiles.id))
         .innerJoin(projects, eq(mediaFiles.projectId, projects.id))
-        .where(ilike(mediaFiles.originalName, searchPattern))
+        .where(like(mediaFiles.originalName, searchPattern))
         .limit(query.limit)
         .all();
 
@@ -71,7 +71,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
       const dictResults = db
         .select()
         .from(dictionaries)
-        .where(ilike(dictionaries.name, searchPattern))
+        .where(like(dictionaries.name, searchPattern))
         .limit(query.limit)
         .all();
 
