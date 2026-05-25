@@ -70,7 +70,17 @@ export async function registerDictionaryRoutes(app: FastifyInstance) {
 
   app.patch("/api/dictionaries/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    return updateDictionary(params.id, request.body as never);
+    const dictionary = updateDictionary(params.id, request.body as never);
+
+    createAuditLog({
+      action: "update",
+      entityType: "dictionary",
+      entityId: dictionary.id,
+      entityName: dictionary.name,
+      changes: request.body as Record<string, unknown>,
+    });
+
+    return dictionary;
   });
 
   app.delete("/api/dictionaries/:id", async (request, reply) => {
@@ -117,7 +127,14 @@ export async function registerDictionaryRoutes(app: FastifyInstance) {
     if (query.dryRun) {
       return dryRunEntries(params.id, body.entries as never);
     }
-    return bulkUpsertEntries(params.id, body.entries as never, query.onConflict);
+    const result = bulkUpsertEntries(params.id, body.entries as never, query.onConflict);
+    createAuditLog({
+      action: "import",
+      entityType: "dictionary",
+      entityId: params.id,
+      changes: { ...result, mode: query.onConflict },
+    });
+    return result;
   });
 
   app.get("/api/dictionaries/:id/export", async (request, reply) => {
@@ -147,12 +164,29 @@ export async function registerDictionaryRoutes(app: FastifyInstance) {
     if (query.dryRun) {
       return dryRunEntries(params.id, entries);
     }
-    return bulkUpsertEntries(params.id, entries, query.onConflict);
+    const result = bulkUpsertEntries(params.id, entries, query.onConflict);
+    createAuditLog({
+      action: "import",
+      entityType: "dictionary",
+      entityId: params.id,
+      changes: { ...result, filename: file.filename, mode: query.onConflict },
+    });
+    return result;
   });
 
   app.patch("/api/entries/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    return updateEntry(params.id, request.body as never);
+    const entry = updateEntry(params.id, request.body as never);
+
+    createAuditLog({
+      action: "update",
+      entityType: "dict_entry",
+      entityId: entry.id,
+      entityName: `${entry.pattern} → ${entry.replacement}`,
+      changes: request.body as Record<string, unknown>,
+    });
+
+    return entry;
   });
 
   app.delete("/api/entries/:id", async (request, reply) => {

@@ -204,7 +204,14 @@ function runWALCheckpoint() {
 }
 
 // 启动后先执行一次
-setTimeout(() => runWALCheckpoint(), 1000);
+const initialCheckpointTimer = setTimeout(() => runWALCheckpoint(), 1000);
+initialCheckpointTimer.unref();
 
 // 定期执行
-setInterval(() => runWALCheckpoint(), checkpointIntervalMs);
+const checkpointTimer = setInterval(() => runWALCheckpoint(), checkpointIntervalMs);
+checkpointTimer.unref();
+
+export function closeDatabaseTimers() {
+  clearTimeout(initialCheckpointTimer);
+  clearInterval(checkpointTimer);
+}

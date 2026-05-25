@@ -9,6 +9,7 @@ import {
   getJobSegments,
   updateTranscriptSegment,
 } from "../services/transcription.js";
+import { createAuditLog } from "../services/audit.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
@@ -52,6 +53,13 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
       dictionaryIds: body?.dictionaryIds,
       includeProjectTerms: body?.includeProjectTerms,
     });
+    createAuditLog({
+      action: "transcribe",
+      entityType: "transcript",
+      entityId: job.id,
+      entityName: job.mediaName,
+      changes: { mediaFileId: job.mediaFileId, transport: job.transport, status: job.status },
+    });
     return reply.code(201).send(job);
   });
 
@@ -75,19 +83,39 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/segments/batch-replace", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = batchReplaceBodySchema.parse(request.body);
-    return batchReplaceTranscriptTerm(params.id, body.from, body.to);
+    const result = batchReplaceTranscriptTerm(params.id, body.from, body.to);
+    createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: { from: body.from, to: body.to, updatedCount: result.updatedCount },
+    });
+    return result;
   });
 
   app.patch("/api/segments/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = updateSegmentBodySchema.parse(request.body);
-    return updateTranscriptSegment(params.id, body.editedText);
+    const segment = updateTranscriptSegment(params.id, body.editedText);
+    createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: { edited: body.editedText !== null, editedTextLength: body.editedText?.length ?? 0 },
+    });
+    return segment;
   });
 
   app.post("/api/jobs/:id/export", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = exportBodySchema.parse(request.body);
     const result = exportTranscriptJob(params.id, body.format);
+    createAuditLog({
+      action: "export",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: { format: body.format, filename: result.filename },
+    });
     return reply
       .type(result.contentType)
       .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`)

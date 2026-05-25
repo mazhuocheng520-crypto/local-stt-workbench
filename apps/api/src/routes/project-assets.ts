@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getProjectAssetsDir } from "../config/paths.js";
 import { badRequest } from "../http/errors.js";
+import { createAuditLog } from "../services/audit.js";
 import {
   assertProjectExists,
   assertSupportedProjectAsset,
@@ -17,6 +18,7 @@ import {
   deleteProjectTerm,
   extractProjectAsset,
   getAssetDetail,
+  getProjectTerm,
   listProjectAssets,
   listProjectTerms,
   projectAssetMaxBytes,
@@ -90,6 +92,13 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
       sizeBytes: fileStat.size,
     });
     const result = await extractProjectAsset(asset.id);
+    createAuditLog({
+      action: "upload",
+      entityType: "project_asset",
+      entityId: result.id,
+      entityName: result.originalName,
+      changes: { projectId: params.id, sizeBytes: result.sizeBytes, status: result.status },
+    });
     return reply.code(201).send(result);
   });
 
@@ -105,13 +114,29 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
 
   app.delete("/api/assets/:id", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
+    const asset = getAssetDetail(params.id);
     await deleteProjectAsset(params.id);
+    createAuditLog({
+      action: "delete",
+      entityType: "project_asset",
+      entityId: asset.id,
+      entityName: asset.originalName,
+      changes: { deleted: { projectId: asset.projectId, sizeBytes: asset.sizeBytes } },
+    });
     return reply.code(204).send();
   });
 
   app.post("/api/assets/:id/reextract", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    return reextractProjectAsset(params.id);
+    const asset = await reextractProjectAsset(params.id);
+    createAuditLog({
+      action: "update",
+      entityType: "project_asset",
+      entityId: asset.id,
+      entityName: asset.originalName,
+      changes: { reextract: true, termCount: asset.termCount },
+    });
+    return asset;
   });
 
   app.get("/api/projects/:id/terms", async (request) => {
@@ -123,25 +148,55 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
   app.post("/api/projects/:id/terms", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = createTermsBodySchema.parse(request.body);
-    return reply.code(201).send(createProjectTerms(params.id, body));
+    const result = createProjectTerms(params.id, body);
+    createAuditLog({
+      action: "create",
+      entityType: "project_term",
+      entityId: params.id,
+      changes: { projectId: params.id, terms: body.terms ?? (body.term ? [body.term] : []) },
+    });
+    return reply.code(201).send(result);
   });
 
   app.patch("/api/terms/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = updateTermBodySchema.parse(request.body);
-    return updateProjectTerm(params.id, body);
+    const term = updateProjectTerm(params.id, body);
+    createAuditLog({
+      action: "update",
+      entityType: "project_term",
+      entityId: term.id,
+      entityName: term.term,
+      changes: body,
+    });
+    return term;
   });
 
   app.delete("/api/terms/:id", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
+    const term = getProjectTerm(params.id);
     deleteProjectTerm(params.id);
+    createAuditLog({
+      action: "delete",
+      entityType: "project_term",
+      entityId: term.id,
+      entityName: term.term,
+      changes: { deleted: { projectId: term.projectId, term: term.term } },
+    });
     return reply.code(204).send();
   });
 
   app.post("/api/projects/:id/terms/bulk-to-dict", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = bulkToDictBodySchema.parse(request.body);
-    return bulkProjectTermsToDictionary(params.id, body.termIds, body.targetDictId);
+    const result = bulkProjectTermsToDictionary(params.id, body.termIds, body.targetDictId);
+    createAuditLog({
+      action: "import",
+      entityType: "project_term",
+      entityId: params.id,
+      changes: { ...result, targetDictId: body.targetDictId },
+    });
+    return result;
   });
 }
 

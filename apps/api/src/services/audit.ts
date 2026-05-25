@@ -18,9 +18,13 @@ export type EntityType =
   | "project"
   | "media"
   | "transcript"
+  | "revision"
   | "dictionary"
   | "dict_entry"
   | "error_correction"
+  | "project_asset"
+  | "project_term"
+  | "personal_memory"
   | "settings";
 
 export interface AuditLogOptions {

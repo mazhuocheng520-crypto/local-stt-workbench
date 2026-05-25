@@ -9,6 +9,7 @@ import {
   listRevisions,
   updateRevisionDiff,
 } from "../services/revisions.js";
+import { createAuditLog } from "../services/audit.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
@@ -51,13 +52,27 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/revisions/full", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    return reply.code(201).send(createFullRevision(params.id, body.mode));
+    const revision = createFullRevision(params.id, body.mode);
+    createAuditLog({
+      action: "create",
+      entityType: "revision",
+      entityId: revision.id,
+      changes: { jobId: params.id, scope: revision.scope, mode: revision.mode, status: revision.status },
+    });
+    return reply.code(201).send(revision);
   });
 
   app.post("/api/segments/:id/revisions", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    return reply.code(201).send(createSegmentRevision(params.id, body.mode));
+    const revision = createSegmentRevision(params.id, body.mode);
+    createAuditLog({
+      action: "create",
+      entityType: "revision",
+      entityId: revision.id,
+      changes: { segmentId: params.id, scope: revision.scope, mode: revision.mode, status: revision.status },
+    });
+    return reply.code(201).send(revision);
   });
 
   app.get("/api/jobs/:id/revisions", async (request) => {
@@ -73,11 +88,25 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.patch("/api/revisions/:id/diff", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = diffUpdateSchema.parse(request.body);
-    return updateRevisionDiff(params.id, body.items);
+    const revision = updateRevisionDiff(params.id, body.items);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: revision.id,
+      changes: { diffItems: body.items.length },
+    });
+    return revision;
   });
 
   app.post("/api/revisions/:id/apply", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    return applyRevision(params.id);
+    const result = applyRevision(params.id);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: params.id,
+      changes: { applied: result.applied },
+    });
+    return result;
   });
 }

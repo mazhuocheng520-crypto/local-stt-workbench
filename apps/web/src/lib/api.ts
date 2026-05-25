@@ -665,7 +665,18 @@ function readDownloadFilename(contentDisposition: string | null) {
 
 export type AuditAction = "create" | "update" | "delete" | "upload" | "transcribe" | "export" | "import" | "settings_update";
 
-export type EntityType = "project" | "media" | "transcript" | "dictionary" | "dict_entry" | "error_correction" | "settings";
+export type EntityType =
+  | "project"
+  | "media"
+  | "transcript"
+  | "revision"
+  | "dictionary"
+  | "dict_entry"
+  | "error_correction"
+  | "project_asset"
+  | "project_term"
+  | "personal_memory"
+  | "settings";
 
 export type AuditLog = {
   id: string;

@@ -552,6 +552,7 @@ export function startTranscriptJobPoller(logger: Logger) {
   poll();
   const timer = setInterval(poll, 10_000);
   timer.unref();
+  return timer;
 }
 
 async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {

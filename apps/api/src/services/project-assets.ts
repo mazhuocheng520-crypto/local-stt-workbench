@@ -257,6 +257,10 @@ export function updateProjectTerm(termId: string, input: { enabled?: boolean; te
   return getProjectTermRow(row.id);
 }
 
+export function getProjectTerm(termId: string) {
+  return getProjectTermRow(termId);
+}
+
 export function deleteProjectTerm(termId: string) {
   getProjectTermRow(termId);
   db.delete(projectTerms).where(eq(projectTerms.id, termId)).run();

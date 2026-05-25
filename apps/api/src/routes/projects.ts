@@ -247,6 +247,14 @@ export async function registerProjectRoutes(app: FastifyInstance) {
 
     db.insert(mediaFiles).values(mediaFile).run();
 
+    createAuditLog({
+      action: "upload",
+      entityType: "media",
+      entityId: mediaFile.id,
+      entityName: mediaFile.originalName,
+      changes: { projectId: mediaFile.projectId, sizeBytes: mediaFile.sizeBytes, mimeType: mediaFile.mimeType },
+    });
+
     setImmediate(() => {
       enqueueMediaConversion(id);
     });

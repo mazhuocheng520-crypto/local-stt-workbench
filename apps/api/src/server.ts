@@ -10,7 +10,7 @@ import { healthResponseSchema } from "@local-stt/shared";
 import { config } from "dotenv";
 import Fastify from "fastify";
 import { ZodError } from "zod";
-import { applyMigrations } from "./db/client.js";
+import { applyMigrations, closeDatabaseTimers } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
@@ -67,7 +67,7 @@ await registerProjectAssetRoutes(app);
 await registerPersonalMemoryRoutes(app);
 await registerRevisionRoutes(app);
 
-startTranscriptJobPoller(app.log);
+const transcriptPollerTimer = startTranscriptJobPoller(app.log);
 
 app.setErrorHandler((error, _request, reply) => {
   app.log.error(error);
@@ -99,13 +99,6 @@ app.setErrorHandler((error, _request, reply) => {
   });
 });
 
-try {
-  await app.listen({ port, host });
-} catch (error) {
-  app.log.error(error);
-  process.exit(1);
-}
-
 // 日志清理：定期删除超过 7 天的旧日志文件
 async function cleanOldLogs() {
   const { readdir, stat, unlink } = await import("node:fs/promises");
@@ -126,14 +119,30 @@ async function cleanOldLogs() {
 
       if (age > maxAge) {
         await unlink(filePath);
-        console.log(`已删除旧日志: ${file}`);
+        app.log.info({ file }, "已删除旧日志");
       }
     }
   } catch (error) {
-    console.error("日志清理失败:", error);
+    app.log.error(error, "日志清理失败");
   }
 }
 
 // 启动后清理一次，然后每天清理一次
-setTimeout(() => cleanOldLogs(), 10 * 1000);
-setInterval(() => cleanOldLogs(), 24 * 60 * 60 * 1000);
+const logCleanupInitialTimer = setTimeout(() => cleanOldLogs(), 10 * 1000);
+const logCleanupIntervalTimer = setInterval(() => cleanOldLogs(), 24 * 60 * 60 * 1000);
+logCleanupInitialTimer.unref();
+logCleanupIntervalTimer.unref();
+
+app.addHook("onClose", async () => {
+  clearInterval(transcriptPollerTimer);
+  clearTimeout(logCleanupInitialTimer);
+  clearInterval(logCleanupIntervalTimer);
+  closeDatabaseTimers();
+});
+
+try {
+  await app.listen({ port, host });
+} catch (error) {
+  app.log.error(error);
+  process.exit(1);
+}
