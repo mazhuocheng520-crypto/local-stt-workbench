@@ -459,11 +459,11 @@ function collectXmlTextNodes(value: unknown, output: string[]) {
   }
 }
 
-function normalizeExtractedText(text: string) {
+export function normalizeExtractedText(text: string) {
   return text.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function normalizeProjectTerm(term: string) {
+export function normalizeProjectTerm(term: string) {
   return term.replace(/\s+/g, " ").trim();
 }
 
@@ -473,12 +473,12 @@ function ensureValidProjectTerm(term: string) {
   }
 }
 
-function isValidProjectTerm(term: string) {
+export function isValidProjectTerm(term: string) {
   const length = Array.from(term).length;
   return length >= 1 && length <= 10 && !termPunctuationPattern.test(term);
 }
 
-function toFriendlyExtractionError(error: unknown) {
+export function toFriendlyExtractionError(error: unknown) {
   if (error instanceof Error && error.message) {
     if (/password|encrypted/i.test(error.message)) {
       return "文件可能已加密或受密码保护，暂时无法解析";
