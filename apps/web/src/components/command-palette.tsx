@@ -107,6 +107,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       return;
     }
     const trimmed = query.trim();
+    const abortController = new AbortController();
     const timer = window.setTimeout(async () => {
       if (trimmed.length < 2) {
         setResults(null);
@@ -115,20 +116,30 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       }
       setLoading(true);
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}&limit=8`);
+        const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}&limit=8`, {
+          signal: abortController.signal,
+        });
         if (!response.ok) {
           setResults(null);
           return;
         }
         setResults((await response.json()) as SearchResponse);
         setSelectedIndex(0);
-      } catch {
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
         setResults(null);
       } finally {
-        setLoading(false);
+        if (!abortController.signal.aborted) {
+          setLoading(false);
+        }
       }
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      abortController.abort();
+    };
   }, [open, query]);
 
   const close = () => {

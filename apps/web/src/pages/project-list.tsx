@@ -11,6 +11,7 @@ import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { StatusPill } from "@/components/status-pill";
 import { useToast } from "@/lib/toast";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { cn } from "@/lib/utils";
 import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
@@ -34,7 +35,7 @@ export function ProjectListPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [projectViewMode, setProjectViewMode] = useState<ProjectViewMode>(
-    () => (localStorage.getItem("projectList.viewMode") === "card" ? "card" : "list")
+    () => (safeReadStorage("projectList.viewMode") === "card" ? "card" : "list")
   );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("activity");
@@ -97,7 +98,7 @@ export function ProjectListPage() {
 
   const changeProjectViewMode = (mode: ProjectViewMode) => {
     setProjectViewMode(mode);
-    localStorage.setItem("projectList.viewMode", mode);
+    safeWriteStorage("projectList.viewMode", mode);
   };
 
   return (

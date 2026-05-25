@@ -42,6 +42,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { useToast } from "@/lib/toast";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -144,17 +145,17 @@ export function JobPage() {
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("fluent");
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
-  const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => localStorage.getItem("workbench.frequentPanelOpen") !== "false");
+  const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
   const [frequentThreshold, setFrequentThreshold] = useState(5);
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [audioCollapsed, setAudioCollapsed] = useState(false);
   const [transcriptViewMode, setTranscriptViewMode] = useState<"segments" | "continuous">(
-    () => (localStorage.getItem("workbench.transcriptViewMode") === "continuous" ? "continuous" : "segments")
+    () => (safeReadStorage("workbench.transcriptViewMode") === "continuous" ? "continuous" : "segments")
   );
   const [showProjectTermMarks, setShowProjectTermMarks] = useState(
-    () => localStorage.getItem("workbench.showProjectTermMarks") !== "false"
+    () => safeReadStorage("workbench.showProjectTermMarks") !== "false"
   );
 
   const jobQuery = useQuery({
@@ -467,7 +468,7 @@ export function JobPage() {
   const locateFrequentOccurrence = useCallback(
     (term: FrequentTerm, occurrence: FrequentTermOccurrence) => {
       setTranscriptViewMode("segments");
-      localStorage.setItem("workbench.transcriptViewMode", "segments");
+      safeWriteStorage("workbench.transcriptViewMode", "segments");
       setActiveFrequentTerm(term);
       const index = deferredSegments.findIndex((segment) => segment.id === occurrence.segmentId);
       if (index >= 0) {
@@ -497,15 +498,15 @@ export function JobPage() {
   }, [activeSegmentIndex, focusedSegmentId, rowVirtualizer]);
 
   useEffect(() => {
-    localStorage.setItem("workbench.frequentPanelOpen", frequentPanelOpen ? "true" : "false");
+    safeWriteStorage("workbench.frequentPanelOpen", frequentPanelOpen ? "true" : "false");
   }, [frequentPanelOpen]);
 
   useEffect(() => {
-    localStorage.setItem("workbench.transcriptViewMode", transcriptViewMode);
+    safeWriteStorage("workbench.transcriptViewMode", transcriptViewMode);
   }, [transcriptViewMode]);
 
   useEffect(() => {
-    localStorage.setItem("workbench.showProjectTermMarks", showProjectTermMarks ? "true" : "false");
+    safeWriteStorage("workbench.showProjectTermMarks", showProjectTermMarks ? "true" : "false");
   }, [showProjectTermMarks]);
 
   useEffect(() => {

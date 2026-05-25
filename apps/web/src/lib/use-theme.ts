@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -22,7 +23,7 @@ export function useTheme() {
     if (typeof window === "undefined") {
       return "system";
     }
-    const stored = window.localStorage.getItem(storageKey);
+    const stored = safeReadStorage(storageKey);
     return stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
   });
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
@@ -41,7 +42,7 @@ export function useTheme() {
   }, [theme]);
 
   const setTheme = useCallback((nextTheme: ThemeMode) => {
-    window.localStorage.setItem(storageKey, nextTheme);
+    safeWriteStorage(storageKey, nextTheme);
     setThemeState(nextTheme);
   }, []);
 
@@ -49,7 +50,7 @@ export function useTheme() {
 }
 
 export function initializeTheme() {
-  const stored = window.localStorage.getItem(storageKey);
+  const stored = safeReadStorage(storageKey);
   const theme: ThemeMode = stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
   applyTheme(theme);
 }
