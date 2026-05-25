@@ -11,7 +11,6 @@ type SchemaModule = typeof import("../src/db/schema.js");
 let app: FastifyInstance;
 let tempDataDir: string;
 let db: DbModule["db"];
-let closeDatabase: DbModule["closeDatabase"];
 let schema: SchemaModule;
 
 const ids = {
@@ -35,16 +34,14 @@ describe("api routes", () => {
     const dbModule = await import("../src/db/client.js");
     schema = await import("../src/db/schema.js");
     db = dbModule.db;
-    closeDatabase = dbModule.closeDatabase;
     app = await appModule.createApp({ cleanLogs: false, logger: false, startPoller: false });
     await app.ready();
   });
 
   afterAll(async () => {
     await app.close();
-    closeDatabase();
     delete process.env.DATA_DIR;
-    await rm(tempDataDir, { recursive: true, force: true });
+    await removeTempDataDir();
   });
 
   it("covers health, projects and settings happy paths", async () => {
@@ -118,7 +115,7 @@ describe("api routes", () => {
     expect(createEntry.statusCode).toBe(201);
     ids.entryId = createEntry.json<{ id: string }>().id;
 
-    const listEntries = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/entries?q=豆` });
+    const listEntries = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/entries?q=豆包` });
     expect(listEntries.statusCode).toBe(200);
     expect(listEntries.json()).toMatchObject({ total: 1 });
 
@@ -382,4 +379,27 @@ function seedTranscriptFixture() {
       finishedAt: timestamp,
     })
     .run();
+}
+
+async function removeTempDataDir() {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await rm(tempDataDir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!isBusyFileError(error) || attempt === 7) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
+
+function isBusyFileError(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    ((error as { code?: string }).code === "EBUSY" || (error as { code?: string }).code === "EPERM")
+  );
 }

@@ -5,7 +5,7 @@ import { config } from "dotenv";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { dataDir } from "./config/paths.js";
-import { applyMigrations, closeDatabaseTimers } from "./db/client.js";
+import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
@@ -111,7 +111,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     for (const timer of logCleanupTimers) {
       clearTimeout(timer);
     }
-    closeDatabaseTimers();
+    closeDatabase();
   });
 
   return app;
