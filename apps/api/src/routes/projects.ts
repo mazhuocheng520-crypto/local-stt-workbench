@@ -35,6 +35,8 @@ const mediaTypeWhitelist = new Set([
   "audio/x-m4a",
   "video/mp4",
   "video/quicktime",
+  "video/x-matroska",
+  "audio/x-matroska",
 ]);
 
 export async function registerProjectRoutes(app: FastifyInstance) {
@@ -220,7 +222,12 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const safeName = buildSafeFileName(id, originalName);
     const originalPath = join(getProjectRawDir(params.id), safeName);
 
-    await pipeline(uploadedFile.file, createWriteStream(originalPath));
+    try {
+      await pipeline(uploadedFile.file, createWriteStream(originalPath));
+    } catch (error) {
+      await rm(originalPath, { force: true });
+      throw error;
+    }
 
     if (uploadedFile.file.truncated) {
       await rm(originalPath, { force: true });

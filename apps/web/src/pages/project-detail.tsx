@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { BookOpen, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Settings, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Upload } from "lucide-react";
 import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptTransport } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/empty-state";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import {
@@ -77,6 +78,9 @@ export function ProjectDetailPage() {
     [dictionariesQuery.data]
   );
   const projectTermCount = projectTermsQuery.data?.total ?? 0;
+  const hasConvertedMedia = mediaFiles.some((media) => media.status === "converted");
+  const hasTranscriptJob = mediaFiles.some((media) => Boolean(media.latestJob));
+  const hasFinishedTranscript = mediaFiles.some((media) => media.latestJob?.status === "succeeded");
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -84,22 +88,6 @@ export function ProjectDetailPage() {
         eyebrow={[{ label: "项目", to: "/app" }, { label: projectQuery.data?.name ?? "项目详情" }]}
         title={projectQuery.data?.name ?? "项目详情"}
         description={projectQuery.data?.description || "管理媒体文件、参考资料、项目词典和转写任务。"}
-        actions={
-          <>
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/app/dictionaries" title="管理词典和个人记忆">
-                <BookOpen className="h-4 w-4" />
-                记忆
-              </Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/app/settings">
-                <Settings className="h-4 w-4" />
-                设置
-              </Link>
-            </Button>
-          </>
-        }
       />
 
       {(projectQuery.data?.projectType || projectQuery.data?.speaker) && (
@@ -114,6 +102,14 @@ export function ProjectDetailPage() {
 
       {projectQuery.data && (
         <>
+          <ProjectFlowTrail
+            hasProject
+            hasMedia={mediaFiles.length > 0}
+            hasConvertedMedia={hasConvertedMedia}
+            hasTranscriptJob={hasTranscriptJob}
+            hasFinishedTranscript={hasFinishedTranscript}
+          />
+
           <div className="panel flex w-fit p-1">
             <button
               className={cn("rounded-md px-4 py-2 text-sm", projectTab === "media" ? "bg-background shadow-sm" : "text-muted-foreground")}
@@ -131,43 +127,102 @@ export function ProjectDetailPage() {
           {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={referenceDictionaries} />}
           {projectTab === "media" && (
             <>
-          <MediaUploadArea
-            disabled={uploadMutation.isPending}
-            progress={uploadProgress}
-            onUpload={(file) => uploadMutation.mutate(file)}
-          />
-          {uploadMutation.isError && (
-            <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传失败，请稍后重试")}</p>
-          )}
+              <MediaUploadArea
+                disabled={uploadMutation.isPending}
+                progress={uploadProgress}
+                onUpload={(file) => uploadMutation.mutate(file)}
+              />
+              {uploadMutation.isError && (
+                <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传失败，请稍后重试")}</p>
+              )}
 
-          <section className="panel overflow-hidden">
-            <div className="border-b px-5 py-4">
-              <h2 className="text-lg font-medium">媒体文件</h2>
-            </div>
-            {mediaFiles.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-muted-foreground">还没有上传媒体文件。</p>
-            ) : (
-              <div className="divide-y divide-border">
-                {mediaFiles.map((media) => (
-                  <MediaRow
-                    key={media.id}
-                    media={media}
-                    projectId={id!}
-                    standardReady={standardReady}
-                    referenceDictionaries={referenceDictionaries}
-                    projectTermCount={projectTermCount}
-                    expanded={expandedMediaId === media.id}
-                    onTogglePreview={() => setExpandedMediaId((current) => (current === media.id ? null : media.id))}
+              {!standardReady && (
+                <Link
+                  to="/app/settings"
+                  className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    ASR 或 TOS 配置还不完整。文件可以先上传，但开始转写前需要先去设置页补齐并测试连接。
+                  </span>
+                </Link>
+              )}
+
+              <section className="panel overflow-hidden">
+                <div className="border-b px-5 py-4">
+                  <h2 className="text-lg font-medium">媒体文件</h2>
+                </div>
+                {mediaFiles.length === 0 ? (
+                  <EmptyState
+                    icon={<Upload className="h-5 w-5" />}
+                    title="还没有上传媒体文件"
+                    description="把 MP3、WAV、M4A、MP4、MOV 或 MKV 拖到上方上传区。上传完成后系统会自动转成 MP3，再显示转写按钮。"
                   />
-                ))}
-              </div>
-            )}
-          </section>
+                ) : (
+                  <div className="divide-y divide-border">
+                    {mediaFiles.map((media) => (
+                      <MediaRow
+                        key={media.id}
+                        media={media}
+                        projectId={id!}
+                        standardReady={standardReady}
+                        referenceDictionaries={referenceDictionaries}
+                        projectTermCount={projectTermCount}
+                        expanded={expandedMediaId === media.id}
+                        onTogglePreview={() => setExpandedMediaId((current) => (current === media.id ? null : media.id))}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
             </>
           )}
         </>
       )}
     </div>
+  );
+}
+
+function ProjectFlowTrail({
+  hasProject,
+  hasMedia,
+  hasConvertedMedia,
+  hasTranscriptJob,
+  hasFinishedTranscript,
+}: {
+  hasProject: boolean;
+  hasMedia: boolean;
+  hasConvertedMedia: boolean;
+  hasTranscriptJob: boolean;
+  hasFinishedTranscript: boolean;
+}) {
+  const steps = [
+    { label: "创建项目", done: hasProject },
+    { label: "上传文件", done: hasMedia },
+    { label: "转码完成", done: hasConvertedMedia },
+    { label: "开始转写", done: hasTranscriptJob },
+    { label: "进入校对", done: hasFinishedTranscript },
+  ];
+
+  return (
+    <section className="panel p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        {steps.map((step, index) => (
+          <div key={step.label} className="flex items-center gap-3">
+            <span
+              className={cn(
+                "inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs font-semibold",
+                step.done ? "border-emerald-500 bg-emerald-500 text-white" : "border-border bg-muted text-muted-foreground"
+              )}
+            >
+              {step.done ? <CheckCircle2 className="h-4 w-4" /> : index + 1}
+            </span>
+            <span className={cn("text-sm", step.done ? "text-foreground" : "text-muted-foreground")}>{step.label}</span>
+            {index < steps.length - 1 && <span className="hidden h-px w-8 bg-border sm:block" />}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -631,12 +686,13 @@ function MediaUploadArea({
         ref={inputRef}
         type="file"
         className="hidden"
-        accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime"
+        accept=".mp3,.wav,.m4a,.mp4,.mov,.mkv,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/x-matroska"
         onChange={(event) => handleFile(event.target.files?.[0])}
       />
       <Upload className="mx-auto h-8 w-8 text-muted-foreground" />
       <h2 className="mt-4 text-lg font-medium">上传音视频文件</h2>
-      <p className="mt-2 text-sm text-muted-foreground">支持 MP4、MOV、MP3、WAV、M4A，单文件上限 2GB。</p>
+      <p className="mt-2 text-sm text-muted-foreground">支持 MP4、MOV、MKV、MP3、WAV、M4A，单文件上限 2GB。</p>
+      <p className="mt-1 text-xs text-muted-foreground">大文件上传时请保持本页打开，进度条完成前不要刷新页面。</p>
       <Button type="button" className="mt-5" disabled={disabled} onClick={() => inputRef.current?.click()}>
         {disabled ? "正在上传..." : "选择文件"}
       </Button>

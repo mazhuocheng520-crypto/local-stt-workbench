@@ -568,8 +568,8 @@ export function JobPage() {
     anyRevisionBusy;
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <header className="sticky top-4 z-30 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+    <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-4 py-4 animate-fade-in xl:min-h-screen">
+      <header className="sticky top-16 z-30 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur xl:top-4">
         <div className="flex w-full flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{job.mediaName ?? job.mediaFileId}</p>
@@ -696,8 +696,8 @@ export function JobPage() {
         </div>
       )}
 
-      <div className="grid w-full gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]">
-        <aside className="z-20 h-max lg:sticky lg:top-[92px] lg:col-span-2">
+      <div className="grid w-full gap-4 lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_360px] 2xl:grid-cols-[340px_minmax(0,1fr)_380px]">
+        <aside className="z-20 h-max lg:sticky lg:top-[112px]">
           <section className="rounded-lg border bg-card p-4">
             <audio
               ref={audioRef}
@@ -834,7 +834,7 @@ export function JobPage() {
             <p className="p-4 text-sm text-muted-foreground">暂无分段</p>
           )}
           {deferredSegments.length > 0 && transcriptViewMode === "segments" && (
-            <div ref={listRef} className="h-[calc(100vh-178px)] min-h-[520px] overflow-auto">
+            <div ref={listRef} className="h-[calc(100dvh-220px)] min-h-[420px] overflow-auto xl:h-[calc(100dvh-190px)]">
               <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
                 {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                   const segment = deferredSegments[virtualRow.index];
@@ -891,7 +891,7 @@ export function JobPage() {
           )}
         </section>
 
-        <section className="min-w-0 rounded-lg border bg-card">
+        <section className="min-w-0 rounded-lg border bg-card lg:col-span-2 xl:col-span-1">
           <div className="border-b px-4 py-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -1124,34 +1124,46 @@ function SegmentRow({
   const [draft, setDraft] = useState(segmentText(segment));
   const [saveError, setSaveError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const serverText = segmentText(segment);
+  const lastServerTextRef = useRef(serverText);
 
   const saveMutation = useMutation({
-    mutationFn: (value: string) => updateSegment(segment.id, value),
-    onSuccess: (updated) => {
+    mutationFn: (input: { value: string; beforeText: string }) => updateSegment(segment.id, input.value),
+    onSuccess: (updated, input) => {
       setSaveError(null);
-      onSaved(updated, segmentText(segment), draft);
+      lastServerTextRef.current = input.value;
+      onSaved(updated, input.beforeText, input.value);
     },
     onError: (error) => setSaveError(toUserErrorMessage(error, "保存失败")),
   });
 
   useEffect(() => {
-    setDraft(segmentText(segment));
-  }, [segment]);
+    const previousServerText = lastServerTextRef.current;
+    if (previousServerText === serverText) {
+      return;
+    }
+    lastServerTextRef.current = serverText;
+    if (draft !== previousServerText && draft !== serverText) {
+      setSaveError("检测到另一窗口更新了这一段。请复制当前内容后刷新页面，避免覆盖别人刚保存的修改。");
+      return;
+    }
+    setSaveError(null);
+    setDraft(serverText);
+  }, [draft, serverText]);
 
   useLayoutEffect(() => {
     resizeTextarea(textareaRef.current);
   }, [draft]);
 
   useEffect(() => {
-    const current = segmentText(segment);
-    if (draft === current) {
+    if (saveError || draft === serverText) {
       return;
     }
     const timer = window.setTimeout(() => {
-      saveMutation.mutate(draft);
+      saveMutation.mutate({ value: draft, beforeText: serverText });
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [draft, saveMutation, segment]);
+  }, [draft, saveError, saveMutation, serverText]);
 
   return (
     <div
@@ -1163,8 +1175,8 @@ function SegmentRow({
     >
       <div
         className={cn(
-          "grid grid-cols-[84px_minmax(0,1fr)_86px] gap-3 rounded-md border bg-background px-3 py-3 transition-colors",
-          isCurrent && "border-blue-200 bg-blue-50"
+          "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors sm:grid-cols-[84px_minmax(0,1fr)_86px]",
+          isCurrent && "border-blue-200 bg-blue-50 dark:border-primary/50 dark:bg-primary/10"
         )}
       >
         <button
@@ -1188,7 +1200,10 @@ function SegmentRow({
             }}
             className="min-h-[54px] resize-none overflow-hidden rounded-md border bg-card px-3 py-2 text-sm leading-6 outline-none focus:border-primary focus:ring-1 focus:ring-primary"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setSaveError(null);
+              setDraft(event.target.value);
+            }}
             onFocus={() => onFocusSegment(segment.id)}
             onBlur={() => onFocusSegment(null)}
             onKeyDown={(event) => {
@@ -1209,7 +1224,7 @@ function SegmentRow({
             }}
           />
         </div>
-        <div className="flex items-start justify-center gap-2 pt-3">
+        <div className="flex items-start justify-start gap-2 pt-1 sm:justify-center sm:pt-3">
           <button
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             title="AI 校对此段"
@@ -1225,7 +1240,7 @@ function SegmentRow({
           {saveMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : saveError ? (
-            <button title={saveError} onClick={() => saveMutation.mutate(draft)}>
+            <button title={saveError} onClick={() => saveMutation.mutate({ value: draft, beforeText: serverText })}>
               <AlertCircle className="h-4 w-4 text-destructive" />
             </button>
           ) : (

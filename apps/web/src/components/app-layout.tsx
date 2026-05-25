@@ -83,6 +83,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
 export function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const location = useLocation();
+  const isWorkbench = location.pathname.startsWith("/app/jobs/");
+  const isWideWorkspace =
+    isWorkbench ||
+    location.pathname === "/app" ||
+    location.pathname.startsWith("/app/projects/") ||
+    location.pathname.startsWith("/app/dictionaries");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -119,7 +126,13 @@ export function AppLayout() {
           </Link>
           <ThemeSwitcher compact />
         </div>
-        <div className="mx-auto min-h-screen w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <div
+          className={cn(
+            "min-h-screen w-full",
+            isWorkbench ? "max-w-none px-0 py-0" : "mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8",
+            !isWorkbench && (isWideWorkspace ? "max-w-screen-2xl" : "max-w-7xl")
+          )}
+        >
           <Outlet />
         </div>
       </div>

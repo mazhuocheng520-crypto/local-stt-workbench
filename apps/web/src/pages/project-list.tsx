@@ -1,7 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, Clock3, FolderPlus, LayoutGrid, Lightbulb, List, Plus, Search, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock3,
+  FolderPlus,
+  LayoutGrid,
+  Lightbulb,
+  List,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { HealthResponse, ProjectListItem, RecentTranscriptJob } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +33,13 @@ type ProjectViewMode = "list" | "card";
 type StatusFilter = "all" | "empty" | "running" | "done" | "failed";
 type ProjectStatus = Exclude<StatusFilter, "all">;
 type SortMode = "activity" | "name" | "files";
+type OnboardingStep = {
+  title: string;
+  description: string;
+  done: boolean;
+  to?: string;
+  actionLabel?: string;
+};
 
 const projectTips = [
   "先把专业词放进记忆中心，转写后的校对会轻松很多。",
@@ -31,7 +50,6 @@ const projectTips = [
 
 export function ProjectListPage() {
   useDocumentTitle(appTitle);
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [projectViewMode, setProjectViewMode] = useState<ProjectViewMode>(
@@ -42,6 +60,7 @@ export function ProjectListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [projectDeleteTarget, setProjectDeleteTarget] = useState<ProjectListItem | null>(null);
   const [projectDeleteConfirm, setProjectDeleteConfirm] = useState("");
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => safeReadStorage("onboarding.completed") === "true");
 
   const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["recent-transcript-jobs"], queryFn: listRecentTranscriptJobs });
@@ -67,6 +86,45 @@ export function ProjectListPage() {
   const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);
   const hasIncompleteSettings = healthQuery.isError || incompleteItems.length > 0;
+  const configurationReady = healthQuery.isSuccess && !hasIncompleteSettings;
+  const hasAnyMedia = projects.some((project) => (project.mediaCount ?? 0) > 0);
+  const onboardingSteps = useMemo<OnboardingStep[]>(
+    () => [
+      {
+        title: "配置 ASR / TOS / AI",
+        description: "先把转写、对象存储和 AI 整理凭证连通，后面上传才不会卡住。",
+        done: configurationReady,
+        to: "/app/settings",
+        actionLabel: "去设置",
+      },
+      {
+        title: "创建第一个项目",
+        description: "项目用来归档同一门课、一次访谈或一组会议录音。",
+        done: projects.length > 0,
+        to: "/app/projects/new",
+        actionLabel: "新建项目",
+      },
+      {
+        title: "上传录音或视频",
+        description: "支持 MP3、WAV、M4A、MP4、MOV、MKV，单文件上限 2GB。",
+        done: hasAnyMedia,
+      },
+      {
+        title: "开始转写并进入工作台",
+        description: "转写任务会出现在右侧最近转写，完成后直接进入校对工作台。",
+        done: recentJobs.length > 0,
+      },
+    ],
+    [configurationReady, hasAnyMedia, projects.length, recentJobs.length]
+  );
+  const onboardingComplete = onboardingSteps.every((step) => step.done);
+
+  useEffect(() => {
+    if (onboardingComplete && !onboardingDismissed) {
+      safeWriteStorage("onboarding.completed", "true");
+      setOnboardingDismissed(true);
+    }
+  }, [onboardingComplete, onboardingDismissed]);
 
   const filteredProjects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -144,6 +202,11 @@ export function ProjectListPage() {
           </>
         }
       />
+
+      {!onboardingDismissed && <OnboardingPanel steps={onboardingSteps} onDismiss={() => {
+        safeWriteStorage("onboarding.completed", "true");
+        setOnboardingDismissed(true);
+      }} />}
 
       <section className="panel p-3">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_180px]">
@@ -230,7 +293,6 @@ export function ProjectListPage() {
                 <ProjectOverviewCard
                   key={project.id}
                   project={project}
-                  onOpen={() => navigate(`/app/projects/${project.id}`)}
                   onDelete={(project) => {
                     setProjectDeleteTarget(project);
                     setProjectDeleteConfirm("");
@@ -251,7 +313,6 @@ export function ProjectListPage() {
                 <ProjectOverviewListRow
                   key={project.id}
                   project={project}
-                  onOpen={() => navigate(`/app/projects/${project.id}`)}
                   onDelete={(project) => {
                     setProjectDeleteTarget(project);
                     setProjectDeleteConfirm("");
@@ -316,6 +377,48 @@ export function ProjectListPage() {
         />
       )}
     </div>
+  );
+}
+
+function OnboardingPanel({ steps, onDismiss }: { steps: OnboardingStep[]; onDismiss: () => void }) {
+  return (
+    <section className="rounded-xl border border-primary/20 bg-primary/5 p-5 shadow-sm dark:bg-primary/10">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-primary">第一次使用</p>
+          <h2 className="mt-1 text-lg font-semibold">按 4 步跑通第一次转写</h2>
+          <p className="mt-1 text-sm text-muted-foreground">每一步完成后会自动打勾，全完成后这张卡会隐藏。</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon" onClick={onDismiss} aria-label="关闭新手引导">
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+      <div className="mt-4 grid gap-3 lg:grid-cols-4">
+        {steps.map((step, index) => (
+          <div key={step.title} className="rounded-lg border bg-card p-4">
+            <div className="flex items-start gap-3">
+              <span
+                className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold",
+                  step.done ? "border-emerald-500 bg-emerald-500 text-white" : "border-border bg-muted text-muted-foreground"
+                )}
+              >
+                {step.done ? <CheckCircle2 className="h-4 w-4" /> : index + 1}
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">{step.title}</h3>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{step.description}</p>
+                {!step.done && step.to && step.actionLabel && (
+                  <Button asChild size="sm" variant="outline" className="mt-3">
+                    <Link to={step.to}>{step.actionLabel}</Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -418,11 +521,9 @@ function ProjectDeleteDialog({
 
 function ProjectOverviewCard({
   project,
-  onOpen,
   onDelete,
 }: {
   project: ProjectListItem;
-  onOpen: () => void;
   onDelete: (project: ProjectListItem) => void;
 }) {
   const action = getProjectAction(project);
@@ -434,23 +535,13 @@ function ProjectOverviewCard({
 
   return (
     <article
-      className="cursor-pointer rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
+      className="rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:bg-accent/30 hover:shadow-md"
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <Link
             to={`/app/projects/${project.id}`}
             className="text-lg font-semibold tracking-normal hover:text-primary hover:underline"
-            onClick={(event) => event.stopPropagation()}
           >
             {project.name}
           </Link>
@@ -464,8 +555,7 @@ function ProjectOverviewCard({
           type="button"
           variant="ghost"
           size="icon"
-          onClick={(event) => {
-            event.stopPropagation();
+          onClick={() => {
             onDelete(project);
           }}
           aria-label="删除项目"
@@ -500,7 +590,7 @@ function ProjectOverviewCard({
 
       <div className="mt-5 flex items-center justify-between gap-3">
         <span className="text-xs text-muted-foreground">更新于 {formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}</span>
-        <Button asChild size="sm" onClick={(event) => event.stopPropagation()}>
+        <Button asChild size="sm">
           <Link to={action.to}>{action.label}</Link>
         </Button>
       </div>
@@ -510,11 +600,9 @@ function ProjectOverviewCard({
 
 function ProjectOverviewListRow({
   project,
-  onOpen,
   onDelete,
 }: {
   project: ProjectListItem;
-  onOpen: () => void;
   onDelete: (project: ProjectListItem) => void;
 }) {
   const action = getProjectAction(project);
@@ -522,22 +610,12 @@ function ProjectOverviewListRow({
 
   return (
     <article
-      className="grid cursor-pointer gap-3 border-b border-border px-5 py-4 transition-colors last:border-b-0 hover:bg-accent/40 lg:grid-cols-[minmax(0,1.3fr)_150px_150px_150px_auto] lg:items-center"
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen();
-        }
-      }}
+      className="grid gap-3 border-b border-border px-5 py-4 transition-colors last:border-b-0 hover:bg-accent/40 lg:grid-cols-[minmax(0,1.3fr)_150px_150px_150px_auto] lg:items-center"
     >
       <div className="min-w-0">
         <Link
           to={`/app/projects/${project.id}`}
           className="truncate font-medium hover:text-primary hover:underline"
-          onClick={(event) => event.stopPropagation()}
         >
           {project.name}
         </Link>
@@ -558,15 +636,14 @@ function ProjectOverviewListRow({
         <p className="mt-2 text-xs text-muted-foreground">{formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}</p>
       </div>
       <div className="flex justify-end gap-2">
-        <Button asChild size="sm" onClick={(event) => event.stopPropagation()}>
+        <Button asChild size="sm">
           <Link to={action.to}>{action.label}</Link>
         </Button>
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          onClick={(event) => {
-            event.stopPropagation();
+          onClick={() => {
             onDelete(project);
           }}
           aria-label="删除项目"
