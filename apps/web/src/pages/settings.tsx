@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { ThemeSwitcher } from "@/components/theme-switcher";
-import { useToast } from "@/components/toast";
+import { useToast } from "@/lib/toast";
 import { getSettings, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";

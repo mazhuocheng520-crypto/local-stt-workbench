@@ -1,28 +1,13 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type PropsWithChildren } from "react";
+import { useCallback, useMemo, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { CircleAlert, CircleCheck, CircleX, Info, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ToastContext, type ToastInput, type ToastTone } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-
-export type ToastTone = "info" | "success" | "warning" | "error";
-
-type ToastInput = {
-  title?: string;
-  message: string;
-  tone?: ToastTone;
-  durationMs?: number;
-};
 
 type ToastItem = ToastInput & {
   id: string;
   tone: ToastTone;
 };
-
-type ToastContextValue = {
-  toast: (input: ToastInput) => string;
-  dismiss: (id: string) => void;
-};
-
-const ToastContext = createContext<ToastContextValue | null>(null);
 
 const toneClass: Record<ToastTone, string> = {
   info: "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900/70 dark:bg-sky-950 dark:text-sky-100",
@@ -70,6 +55,16 @@ export function ToastProvider({ children }: PropsWithChildren) {
 
   const value = useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
 
+  useEffect(() => {
+    const activeTimers = timers.current;
+    return () => {
+      for (const timer of activeTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      activeTimers.clear();
+    };
+  }, []);
+
   return (
     <ToastContext.Provider value={value}>
       {children}
@@ -104,12 +99,4 @@ export function ToastProvider({ children }: PropsWithChildren) {
       </div>
     </ToastContext.Provider>
   );
-}
-
-export function useToast() {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast 必须在 ToastProvider 内使用");
-  }
-  return context;
 }

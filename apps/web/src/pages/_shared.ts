@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { Badge } from "@/components/ui/badge";
 import { toUserErrorMessage } from "@/lib/error-messages";
 
 export const appTitle = "录音转写工作台";
@@ -15,19 +14,6 @@ export function toFirstUserErrorMessage(errors: unknown[], fallback = "") {
   return first ? toUserErrorMessage(first, fallback || "操作失败，请稍后重试") : fallback;
 }
 
-export function JobStatusBadge({ status }: { status: string }) {
-  if (status === "succeeded") {
-    return <Badge variant="success">已完成</Badge>;
-  }
-  if (status === "failed") {
-    return <Badge variant="destructive">失败</Badge>;
-  }
-  if (status === "running") {
-    return <Badge variant="info">转写中</Badge>;
-  }
-  return <Badge variant="secondary">等待中</Badge>;
-}
-
 export function formatTransportName(transport: string) {
   if (transport === "flash") {
     return "极速转写";
@@ -38,16 +24,12 @@ export function formatTransportName(transport: string) {
   return transport;
 }
 
-
-
 export function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
 }
-
-
 
 export function formatRelativeTime(value: string) {
   const diffMs = Date.now() - new Date(value).getTime();
@@ -71,8 +53,6 @@ export function formatRelativeTime(value: string) {
   }
   return formatDate(value);
 }
-
-
 
 export function formatDuration(value: number) {
   const totalSeconds = Math.max(0, Math.round(value));
@@ -100,4 +80,3 @@ export function formatJobStatusName(status: string) {
   }
   return status;
 }
-

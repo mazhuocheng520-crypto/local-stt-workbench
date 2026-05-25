@@ -10,7 +10,7 @@ import { Kbd, ModKey } from "@/components/kbd";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { StatusPill } from "@/components/status-pill";
-import { useToast } from "@/components/toast";
+import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
@@ -60,8 +60,8 @@ export function ProjectListPage() {
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "删除项目失败，请稍后重试") }),
   });
 
-  const projects = projectsQuery.data ?? [];
-  const recentJobs = recentJobsQuery.data ?? [];
+  const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
+  const recentJobs = useMemo(() => recentJobsQuery.data ?? [], [recentJobsQuery.data]);
   const visibleRecentJobs = recentJobs.slice(0, 4);
   const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);

@@ -1,5 +1,5 @@
 import { Clock, Filter, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getAuditLogStats, listAuditLogs, type AuditLog } from "@/lib/api";
 import { Button } from "./ui/button";
 
@@ -45,14 +45,7 @@ export function AuditHistory({ open, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<"all" | "project" | "dictionary" | "dict_entry" | "settings">("all");
 
-  useEffect(() => {
-    if (open) {
-      loadLogs();
-      loadStats();
-    }
-  }, [open, filter]);
-
-  async function loadLogs() {
+  const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
       const result = await listAuditLogs({
@@ -65,16 +58,23 @@ export function AuditHistory({ open, onClose }: Props) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [filter]);
 
-  async function loadStats() {
+  const loadStats = useCallback(async () => {
     try {
       const result = await getAuditLogStats();
       setStats(result);
     } catch (error) {
       console.error("加载统计失败:", error);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      void loadLogs();
+      void loadStats();
+    }
+  }, [open, loadLogs, loadStats]);
 
   function formatTime(isoString: string) {
     const date = new Date(isoString);

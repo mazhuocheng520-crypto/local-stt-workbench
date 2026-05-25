@@ -124,7 +124,7 @@ export function DictionaryListPage() {
     () => commonEntries.filter((entry) => selectedEntryIds.includes(entry.id)),
     [commonEntries, selectedEntryIds]
   );
-  const projects = projectsQuery.data ?? [];
+  const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null;
   const projectTerms = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
   const selectedProjectTerms = useMemo(

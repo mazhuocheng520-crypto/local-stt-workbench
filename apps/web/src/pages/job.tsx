@@ -41,7 +41,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
-import { useToast } from "@/components/toast";
+import { useToast } from "@/lib/toast";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,9 +54,9 @@ import {
   formatDuration,
   formatTransportName,
   formatJobStatusName,
-  JobStatusBadge,
   useDocumentTitle,
 } from "./_shared";
+import { JobStatusBadge } from "@/components/job-status-badge";
 import { triggerBrowserDownload } from "@/lib/download";
 import {
   applyRevision,
