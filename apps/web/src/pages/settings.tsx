@@ -6,7 +6,7 @@ import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
-import { clearErrorReports, getSettings, listErrorReports, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
+import { clearErrorReports, getMetrics, getSettings, listErrorReports, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, useDocumentTitle } from "./_shared";
@@ -118,6 +118,7 @@ export function SettingsPage() {
   const { toast } = useToast();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
+  const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
 
@@ -268,6 +269,12 @@ export function SettingsPage() {
                 <div className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoCard label="数据库" value="data/app.db" />
                   <InfoCard label="项目文件" value="data/projects/<project-id>" />
+                  <InfoCard label="数据目录" value={metricsQuery.data?.system.dataDir ?? "读取中..."} />
+                  <InfoCard label="data 占用" value={formatBytes(metricsQuery.data?.disk.totalBytes ?? 0)} />
+                  <InfoCard label="项目数" value={String(metricsQuery.data?.database.projects ?? 0)} />
+                  <InfoCard label="转写任务" value={formatJobStats(metricsQuery.data?.jobs)} />
+                  <InfoCard label="Node" value={metricsQuery.data?.system.nodeVersion ?? "读取中..."} />
+                  <InfoCard label="运行时间" value={formatUptime(metricsQuery.data?.system.uptimeSec ?? 0)} />
                 </div>
                 <Button type="button" variant="outline" className="mt-4" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
                   查看操作历史
@@ -476,6 +483,36 @@ function InfoCard({ label, value }: { label: string; value: string }) {
       <p className="mt-1 break-all font-mono text-sm text-foreground">{value}</p>
     </div>
   );
+}
+
+function formatBytes(value: number) {
+  if (value < 1024) {
+    return `${value} B`;
+  }
+  if (value < 1024 * 1024) {
+    return `${(value / 1024).toFixed(1)} KB`;
+  }
+  if (value < 1024 * 1024 * 1024) {
+    return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  }
+  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function formatUptime(value: number) {
+  if (value < 60) {
+    return `${value} 秒`;
+  }
+  if (value < 3600) {
+    return `${Math.floor(value / 60)} 分钟`;
+  }
+  return `${Math.floor(value / 3600)} 小时 ${Math.floor((value % 3600) / 60)} 分钟`;
+}
+
+function formatJobStats(jobs?: { total: number; running: number; succeeded: number; failed: number }) {
+  if (!jobs) {
+    return "读取中...";
+  }
+  return `总 ${jobs.total} / 进行中 ${jobs.running} / 成功 ${jobs.succeeded} / 失败 ${jobs.failed}`;
 }
 
 function renderTestButton(

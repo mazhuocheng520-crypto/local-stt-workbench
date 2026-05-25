@@ -317,6 +317,17 @@ describe("api routes", () => {
     expect(clearReports.statusCode).toBe(200);
     expect(clearReports.json()).toEqual({ deleted: true });
   });
+
+  it("covers metrics route", async () => {
+    const metrics = await app.inject({ method: "GET", url: "/api/metrics" });
+    expect(metrics.statusCode).toBe(200);
+    expect(metrics.json()).toMatchObject({
+      database: expect.objectContaining({ projects: expect.any(Number), transcriptJobs: expect.any(Number) }),
+      jobs: expect.objectContaining({ total: expect.any(Number), running: expect.any(Number) }),
+      disk: expect.objectContaining({ totalBytes: expect.any(Number) }),
+      system: expect.objectContaining({ nodeVersion: expect.stringMatching(/^v20\./) }),
+    });
+  });
 });
 
 function seedTranscriptFixture() {

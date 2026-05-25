@@ -340,6 +340,39 @@ export async function clearErrorReports(): Promise<{ deleted: boolean }> {
   return requestJson("/api/error-reports", { method: "DELETE" });
 }
 
+export type SystemMetrics = {
+  database: Record<string, number>;
+  disk: {
+    totalBytes: number;
+    byDirectory: Record<string, number>;
+  };
+  jobs: {
+    total: number;
+    pending: number;
+    running: number;
+    succeeded: number;
+    failed: number;
+  };
+  recent7Days: Array<{
+    date: string;
+    transcriptionCount: number;
+    totalDurationSec: number;
+    totalSegments: number;
+  }>;
+  system: {
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+    uptimeSec: number;
+    memory: Record<string, number>;
+    dataDir: string;
+  };
+};
+
+export async function getMetrics(): Promise<SystemMetrics> {
+  return requestJson("/api/metrics");
+}
+
 export async function getMedia(id: string): Promise<MediaFile> {
   const data = await requestJson<unknown>(`/api/media/${id}`);
   return mediaFileSchema.parse(data);
