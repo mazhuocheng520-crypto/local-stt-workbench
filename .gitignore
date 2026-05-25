@@ -1,5 +1,8 @@
 node_modules/
 dist/
+coverage/
+apps/*/coverage/
+packages/*/coverage/
 .env
 .env.local
 data/
