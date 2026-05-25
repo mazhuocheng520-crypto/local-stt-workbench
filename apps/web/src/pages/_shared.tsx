@@ -85,3 +85,19 @@ export function formatDuration(value: number) {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+export function formatJobStatusName(status: string) {
+  if (status === "succeeded") {
+    return "已完成";
+  }
+  if (status === "failed") {
+    return "失败";
+  }
+  if (status === "running") {
+    return "转写中";
+  }
+  if (status === "pending") {
+    return "等待中";
+  }
+  return status;
+}
+
