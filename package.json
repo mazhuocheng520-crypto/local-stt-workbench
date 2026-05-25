@@ -9,12 +9,26 @@
   "scripts": {
     "dev": "node -e \"const major=parseInt(process.versions.node.split('.')[0]); if (major !== 20) { console.error('\\n❌ 需要 Node 20.x，当前 '+process.versions.node+'\\n用 nvm use 20.18.1 切换后重试\\n'); process.exit(1); }\" && concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web dev\" \"pnpm --filter @local-stt/api dev\"",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm --filter @local-stt/web lint",
+    "test": "pnpm -r test",
+    "test:watch": "pnpm -r test:watch",
+    "test:coverage": "pnpm -r test:coverage",
+    "e2e": "playwright test",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "prepare": "simple-git-hooks"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm typecheck && pnpm lint",
+    "pre-push": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^4.1.7",
     "concurrently": "^9.2.1",
     "dotenv": "^16.6.1",
+    "simple-git-hooks": "^2.13.1",
     "tsx": "^4.22.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.7"
   }
 }
