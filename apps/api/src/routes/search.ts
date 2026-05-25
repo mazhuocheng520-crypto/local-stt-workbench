@@ -34,7 +34,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         name: p.name,
         description: p.description,
         type: "project",
-        href: `/projects/${p.id}`,
+        href: `/app/projects/${p.id}`,
       }));
     }
 
@@ -62,7 +62,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         status: t.status,
         transport: t.transport,
         type: "transcript",
-        href: `/jobs/${t.id}`,
+        href: `/app/jobs/${t.id}`,
       }));
     }
 
@@ -80,7 +80,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         name: d.name,
         scope: d.scope,
         type: "dictionary",
-        href: `/dictionaries/${d.id}`,
+        href: `/app/dictionaries/${d.id}`,
       }));
     }
 
