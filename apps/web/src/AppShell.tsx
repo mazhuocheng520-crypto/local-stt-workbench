@@ -7,7 +7,7 @@ import { AuditHistory } from "./components/AuditHistory";
 const ProjectListPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectListPage })));
 const NewProjectPage = lazy(() => import("./pages/new-project").then((module) => ({ default: module.NewProjectPage })));
 const ProjectDetailPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectDetailPage })));
-const DictionaryListPage = lazy(() => import("./App").then((module) => ({ default: module.DictionaryListPage })));
+const DictionaryListPage = lazy(() => import("./pages/dictionary-list").then((module) => ({ default: module.DictionaryListPage })));
 const NewDictionaryPage = lazy(() => import("./pages/new-dictionary").then((module) => ({ default: module.NewDictionaryPage })));
 const DictionaryDetailPage = lazy(() => import("./App").then((module) => ({ default: module.DictionaryDetailPage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((module) => ({ default: module.SettingsPage })));
