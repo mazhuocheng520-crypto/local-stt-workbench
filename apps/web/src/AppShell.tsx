@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SearchDialog } from "./components/SearchDialog";
 import { AuditHistory } from "./components/AuditHistory";
+import { AppLayout } from "./components/app-layout";
 
+const LandingPage = lazy(() => import("./pages/landing").then((module) => ({ default: module.LandingPage })));
 const ProjectListPage = lazy(() => import("./pages/project-list").then((module) => ({ default: module.ProjectListPage })));
 const NewProjectPage = lazy(() => import("./pages/new-project").then((module) => ({ default: module.NewProjectPage })));
 const ProjectDetailPage = lazy(() => import("./pages/project-detail").then((module) => ({ default: module.ProjectDetailPage })));
@@ -24,6 +26,21 @@ function PageFallback() {
       </div>
     </main>
   );
+}
+
+function LegacyProjectRedirect() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={`/app/projects/${id}`} replace />;
+}
+
+function LegacyDictionaryRedirect() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={`/app/dictionaries/${id}`} replace />;
+}
+
+function LegacyJobRedirect() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={`/app/jobs/${id}`} replace />;
 }
 
 export default function AppShell() {
@@ -58,15 +75,25 @@ export default function AppShell() {
       <AuditHistory open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <Suspense fallback={<PageFallback />}>
         <Routes>
-          <Route path="/" element={<ProjectListPage />} />
-          <Route path="/projects/new" element={<NewProjectPage />} />
-          <Route path="/projects/:id" element={<ProjectDetailPage />} />
-          <Route path="/dictionaries" element={<DictionaryListPage />} />
-          <Route path="/dictionaries/new" element={<NewDictionaryPage />} />
-          <Route path="/dictionaries/:id" element={<DictionaryDetailPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/jobs/:id" element={<JobPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/app" element={<AppLayout />}>
+            <Route index element={<ProjectListPage />} />
+            <Route path="projects/new" element={<NewProjectPage />} />
+            <Route path="projects/:id" element={<ProjectDetailPage />} />
+            <Route path="dictionaries" element={<DictionaryListPage />} />
+            <Route path="dictionaries/new" element={<NewDictionaryPage />} />
+            <Route path="dictionaries/:id" element={<DictionaryDetailPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="jobs/:id" element={<JobPage />} />
+          </Route>
+          <Route path="/projects/new" element={<Navigate to="/app/projects/new" replace />} />
+          <Route path="/projects/:id" element={<LegacyProjectRedirect />} />
+          <Route path="/dictionaries" element={<Navigate to="/app/dictionaries" replace />} />
+          <Route path="/dictionaries/new" element={<Navigate to="/app/dictionaries/new" replace />} />
+          <Route path="/dictionaries/:id" element={<LegacyDictionaryRedirect />} />
+          <Route path="/settings" element={<Navigate to="/app/settings" replace />} />
+          <Route path="/jobs/:id" element={<LegacyJobRedirect />} />
+          <Route path="*" element={<Navigate to="/app" replace />} />
         </Routes>
       </Suspense>
     </ErrorBoundary>

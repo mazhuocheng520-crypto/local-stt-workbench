@@ -25,8 +25,8 @@ export function MarketingLayout({ children }: PropsWithChildren) {
             <Link to="/app" className="hover:text-foreground hover:underline">
               工作台
             </Link>
-            <a href="https://github.com/" target="_blank" rel="noreferrer" className="hover:text-foreground hover:underline">
-              GitHub
+            <a href="#tech" className="hover:text-foreground hover:underline">
+              技术栈
             </a>
           </nav>
           <div className="flex items-center gap-2">
@@ -48,8 +48,8 @@ export function MarketingLayout({ children }: PropsWithChildren) {
             <Link to="/app" className="hover:text-foreground hover:underline">
               工作台
             </Link>
-            <a href="/README.md" className="hover:text-foreground hover:underline">
-              README
+            <a href="#faq" className="hover:text-foreground hover:underline">
+              FAQ
             </a>
           </div>
         </div>
