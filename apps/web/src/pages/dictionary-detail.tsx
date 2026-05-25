@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type Table } from "@tanstack/react-table";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router-dom";
 import type { CreateDictEntryRequest, CreateDictionaryRequest, DictEntry } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { PageHeader } from "@/components/page-header";
 import { ImportConflictDialog, SimpleConfirmDialog } from "@/components/shared-dialogs";
 import { triggerBrowserDownload } from "@/lib/download";
 import { toUserErrorMessage } from "@/lib/error-messages";
@@ -199,11 +201,11 @@ export function DictionaryDetailPage() {
   });
 
   if (dictionaryQuery.isLoading) {
-    return <main className="mx-auto min-h-screen max-w-6xl px-6 py-8 text-sm text-muted-foreground">正在加载记忆...</main>;
+    return <LoadingSkeleton variant="detail" />;
   }
 
   if (dictionaryQuery.isError || !dictionaryQuery.data) {
-    return <main className="mx-auto min-h-screen max-w-6xl px-6 py-8 text-sm text-destructive">记忆加载失败</main>;
+    return <p className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 text-sm text-destructive">记忆加载失败</p>;
   }
 
   const totalPages = Math.max(1, Math.ceil((entriesQuery.data?.total ?? 0) / 20));
@@ -211,20 +213,16 @@ export function DictionaryDetailPage() {
     dictionaryQuery.data.scope === "global" && dictionaryQuery.data.name === "通用词汇";
 
   if (isDefaultGlobalDictionary) {
-    return <Navigate to="/dictionaries" replace />;
+    return <Navigate to="/app/dictionaries" replace />;
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-6 px-6 py-8">
-      <header className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <Link to="/dictionaries" className="text-sm text-muted-foreground hover:underline">
-            返回记忆
-          </Link>
-          <h1 className="mt-2 text-3xl font-semibold tracking-normal">{dictionaryQuery.data.name}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">条目数：{dictionaryQuery.data.entryCount ?? 0}</p>
-        </div>
-      </header>
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader
+        eyebrow={[{ label: "记忆中心", to: "/app/dictionaries" }, { label: dictionaryQuery.data.name }]}
+        title={dictionaryQuery.data.name}
+        description={`条目数：${dictionaryQuery.data.entryCount ?? 0}`}
+      />
 
       {!isDefaultGlobalDictionary && (
         <section className="rounded-lg border p-5">
@@ -247,7 +245,7 @@ export function DictionaryDetailPage() {
         </section>
       )}
 
-      <section className="rounded-lg border">
+      <section className="panel overflow-hidden">
         <div className="flex flex-col gap-3 border-b px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-medium">条目</h2>
@@ -351,7 +349,7 @@ export function DictionaryDetailPage() {
           onOverwrite={() => importMutation.mutate({ file: pendingImport.file, mode: "overwrite" })}
         />
       )}
-    </main>
+    </div>
   );
 }
 
