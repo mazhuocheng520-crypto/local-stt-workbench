@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
-import { getSettings, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
+import { clearErrorReports, getSettings, listErrorReports, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, useDocumentTitle } from "./_shared";
@@ -35,6 +35,7 @@ const navItems = [
   { key: "asr", label: "语音识别", icon: Mic2 },
   { key: "tos", label: "对象存储", icon: ServerCog },
   { key: "data", label: "数据", icon: Database },
+  { key: "errors", label: "最近错误", icon: AlertTriangle },
   { key: "about", label: "关于", icon: ShieldCheck },
 ] as const;
 
@@ -116,6 +117,7 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
 
@@ -176,6 +178,15 @@ export function SettingsPage() {
       setTestMessage(message);
       toast({ tone: "error", message });
     },
+  });
+
+  const clearErrorReportsMutation = useMutation({
+    mutationFn: clearErrorReports,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["error-reports"] });
+      toast({ tone: "success", message: "最近错误已清空" });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "清空最近错误失败") }),
   });
 
   return (
@@ -261,6 +272,44 @@ export function SettingsPage() {
                 <Button type="button" variant="outline" className="mt-4" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
                   查看操作历史
                 </Button>
+              </SettingsSection>
+
+              <SettingsSection
+                id="errors"
+                title="最近错误"
+                description="最近 20 条前端和后端错误，方便排查转写卡住、页面崩溃等问题。"
+                icon={<AlertTriangle className="h-5 w-5" />}
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={clearErrorReportsMutation.isPending || (errorReportsQuery.data?.items.length ?? 0) === 0}
+                    onClick={() => clearErrorReportsMutation.mutate()}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    清空
+                  </Button>
+                }
+              >
+                {errorReportsQuery.isLoading ? (
+                  <LoadingSkeleton variant="list" />
+                ) : (errorReportsQuery.data?.items.length ?? 0) === 0 ? (
+                  <p className="text-sm text-muted-foreground">暂无错误记录。</p>
+                ) : (
+                  <div className="space-y-3">
+                    {errorReportsQuery.data?.items.map((report) => (
+                      <div key={report.id} className="rounded-xl border border-border bg-muted/30 p-4">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <span className="rounded-full bg-background px-2 py-1 font-medium text-foreground">{report.source}</span>
+                          <span>{new Date(report.occurredAt).toLocaleString()}</span>
+                          {report.userAction && <span>{report.userAction}</span>}
+                        </div>
+                        <p className="mt-2 text-sm font-medium text-foreground">{report.message}</p>
+                        {report.stack && <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{report.stack}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </SettingsSection>
 
               <SettingsSection id="about" title="关于" description="当前本地版本信息。" icon={<ShieldCheck className="h-5 w-5" />}>

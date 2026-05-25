@@ -214,6 +214,23 @@ export const errorCorrections = sqliteTable(
   })
 );
 
+export const errorReports = sqliteTable(
+  "error_reports",
+  {
+    id: text("id").primaryKey(),
+    occurredAt: text("occurred_at").notNull(),
+    source: text("source", { enum: ["web", "api"] }).notNull(),
+    message: text("message").notNull(),
+    stack: text("stack"),
+    contextJson: text("context_json"),
+    userAction: text("user_action"),
+  },
+  (table) => ({
+    occurredAtIdx: index("error_reports_occurred_at_idx").on(table.occurredAt),
+    sourceIdx: index("error_reports_source_idx").on(table.source),
+  })
+);
+
 export const projectsRelations = relations(projects, ({ many }) => ({
   mediaFiles: many(mediaFiles),
   projectAssets: many(projectAssets),
@@ -343,3 +360,4 @@ export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
 export type DictionaryRow = typeof dictionaries.$inferSelect;
 export type DictEntryRow = typeof dictEntries.$inferSelect;
 export type ErrorCorrectionRow = typeof errorCorrections.$inferSelect;
+export type ErrorReportRow = typeof errorReports.$inferSelect;

@@ -1,4 +1,5 @@
-import { Component, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportClientError } from "./lib/error-reporting";
 
 interface Props {
   children: ReactNode;
@@ -16,6 +17,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(): State {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    reportClientError(error, { componentStack: info.componentStack }, "react_error_boundary");
   }
 
   render() {

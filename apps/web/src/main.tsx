@@ -4,12 +4,14 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import AppShell from "./AppShell";
 import { ToastProvider } from "./components/toast";
+import { installGlobalErrorReporting } from "./lib/error-reporting";
 import { initializeTheme } from "./lib/use-theme";
 import "./index.css";
 
 const queryClient = new QueryClient();
 
 initializeTheme();
+installGlobalErrorReporting();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

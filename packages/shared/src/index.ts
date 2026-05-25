@@ -328,6 +328,20 @@ export const errorCorrectionListResponseSchema = z.object({
   total: z.number().int().nonnegative(),
 });
 
+export const errorReportSchema = z.object({
+  id: z.string().uuid(),
+  occurredAt: z.string(),
+  source: z.enum(["web", "api"]),
+  message: z.string(),
+  stack: z.string().nullable(),
+  context: z.unknown().nullable(),
+  userAction: z.string().nullable(),
+});
+
+export const errorReportListResponseSchema = z.object({
+  items: z.array(errorReportSchema),
+});
+
 export const dictEntryListResponseSchema = z.object({
   items: z.array(dictEntrySchema),
   total: z.number().int().nonnegative(),
@@ -390,6 +404,8 @@ export type DictEntry = z.infer<typeof dictEntrySchema>;
 export type ErrorCorrection = z.infer<typeof errorCorrectionSchema>;
 export type ErrorCorrectionStatus = z.infer<typeof errorCorrectionStatusSchema>;
 export type ErrorCorrectionListResponse = z.infer<typeof errorCorrectionListResponseSchema>;
+export type ErrorReport = z.infer<typeof errorReportSchema>;
+export type ErrorReportListResponse = z.infer<typeof errorReportListResponseSchema>;
 export type DictEntryListResponse = z.infer<typeof dictEntryListResponseSchema>;
 export type CreateDictionaryRequest = z.infer<typeof createDictionaryRequestSchema>;
 export type CreateDictEntryRequest = z.infer<typeof createDictEntryRequestSchema>;

@@ -7,6 +7,8 @@ import {
   dictionarySchema,
   errorCorrectionListResponseSchema,
   errorCorrectionSchema,
+  errorReportListResponseSchema,
+  errorReportSchema,
   frequentTermSchema,
   healthResponseSchema,
   mediaFileSchema,
@@ -32,6 +34,8 @@ import {
   type DictionaryScope,
   type ErrorCorrection,
   type ErrorCorrectionListResponse,
+  type ErrorReport,
+  type ErrorReportListResponse,
   type FrequentTerm,
   type HealthResponse,
   type MediaFile,
@@ -310,6 +314,30 @@ export async function addErrorCorrectionToDictionary(id: string, dictId: string,
     body: JSON.stringify({ dictId, word }),
   });
   return errorCorrectionSchema.parse(data);
+}
+
+export async function listErrorReports(limit = 20): Promise<ErrorReportListResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  const data = await requestJson<unknown>(`/api/error-reports?${params.toString()}`);
+  return errorReportListResponseSchema.parse(data);
+}
+
+export async function createErrorReport(input: {
+  source?: "web" | "api";
+  message: string;
+  stack?: string | null;
+  context?: unknown;
+  userAction?: string | null;
+}): Promise<ErrorReport> {
+  const data = await requestJson<unknown>("/api/error-reports", {
+    method: "POST",
+    body: JSON.stringify({ source: "web", ...input }),
+  });
+  return errorReportSchema.parse(data);
+}
+
+export async function clearErrorReports(): Promise<{ deleted: boolean }> {
+  return requestJson("/api/error-reports", { method: "DELETE" });
 }
 
 export async function getMedia(id: string): Promise<MediaFile> {

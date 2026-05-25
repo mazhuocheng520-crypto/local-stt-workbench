@@ -291,6 +291,32 @@ describe("api routes", () => {
     const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=revision" });
     expect(invalidAuditFilter.statusCode).toBe(400);
   });
+
+  it("covers error report create, list and clear routes", async () => {
+    const createReport = await app.inject({
+      method: "POST",
+      url: "/api/error-reports",
+      payload: {
+        source: "web",
+        message: "测试错误",
+        stack: "Error: 测试错误",
+        context: { path: "/app/settings" },
+        userAction: "unit-test",
+      },
+    });
+    expect(createReport.statusCode).toBe(201);
+    expect(createReport.json()).toMatchObject({ source: "web", message: "测试错误", userAction: "unit-test" });
+
+    const listReports = await app.inject({ method: "GET", url: "/api/error-reports?limit=20" });
+    expect(listReports.statusCode).toBe(200);
+    expect(listReports.json<{ items: Array<{ message: string }> }>().items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ message: "测试错误" })])
+    );
+
+    const clearReports = await app.inject({ method: "DELETE", url: "/api/error-reports" });
+    expect(clearReports.statusCode).toBe(200);
+    expect(clearReports.json()).toEqual({ deleted: true });
+  });
 });
 
 function seedTranscriptFixture() {

@@ -10,6 +10,7 @@ import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
 import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
+import { registerErrorReportRoutes } from "./routes/error-reports.js";
 import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
 import { registerProjectAssetRoutes } from "./routes/project-assets.js";
 import { registerProjectRoutes } from "./routes/projects.js";
@@ -18,6 +19,7 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTranscriptionRoutes } from "./routes/transcription.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
+import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 
@@ -67,6 +69,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerTranscriptionRoutes(app);
   await registerDictionaryRoutes(app);
   await registerErrorCorrectionRoutes(app);
+  await registerErrorReportRoutes(app);
   await registerProjectAssetRoutes(app);
   await registerPersonalMemoryRoutes(app);
   await registerRevisionRoutes(app);
@@ -96,6 +99,16 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
 
     const message = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
+    createErrorReport({
+      source: "api",
+      message,
+      stack: error instanceof Error ? error.stack : undefined,
+      context: {
+        method: _request.method,
+        url: _request.url,
+        requestId: _request.id,
+      },
+    });
     return reply.status(500).send({
       error: {
         code: "INTERNAL_SERVER_ERROR",

@@ -94,6 +94,22 @@ function applyCompatMigrations() {
     CREATE UNIQUE INDEX IF NOT EXISTS error_corrections_segment_text_unique
       ON error_corrections(segment_id, original_text, edited_text);
 
+    CREATE TABLE IF NOT EXISTS error_reports (
+      id text PRIMARY KEY NOT NULL,
+      occurred_at text NOT NULL,
+      source text NOT NULL,
+      message text NOT NULL,
+      stack text,
+      context_json text,
+      user_action text
+    );
+
+    CREATE INDEX IF NOT EXISTS error_reports_occurred_at_idx
+      ON error_reports(occurred_at);
+
+    CREATE INDEX IF NOT EXISTS error_reports_source_idx
+      ON error_reports(source);
+
     CREATE TABLE IF NOT EXISTS transcript_revisions (
       id text PRIMARY KEY NOT NULL,
       job_id text NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
