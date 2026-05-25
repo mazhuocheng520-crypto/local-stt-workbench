@@ -1,0 +1,152 @@
+import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
+import { healthResponseSchema } from "@local-stt/shared";
+import { config } from "dotenv";
+import Fastify, { type FastifyInstance } from "fastify";
+import { ZodError } from "zod";
+import { dataDir } from "./config/paths.js";
+import { applyMigrations, closeDatabaseTimers } from "./db/client.js";
+import { HttpError } from "./http/errors.js";
+import { registerAuditRoutes } from "./routes/audit.js";
+import { registerDictionaryRoutes } from "./routes/dictionaries.js";
+import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
+import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
+import { registerProjectAssetRoutes } from "./routes/project-assets.js";
+import { registerProjectRoutes } from "./routes/projects.js";
+import { registerRevisionRoutes } from "./routes/revisions.js";
+import { registerSearchRoutes } from "./routes/search.js";
+import { registerSettingsRoutes } from "./routes/settings.js";
+import { registerTranscriptionRoutes } from "./routes/transcription.js";
+import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
+import { buildHealthResponse } from "./services/health.js";
+import { startTranscriptJobPoller } from "./services/transcription.js";
+
+config({ path: "../../.env" });
+
+const maxFileBytes = 2 * 1024 * 1024 * 1024;
+
+type Timer = ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>;
+
+export type CreateAppOptions = {
+  cleanLogs?: boolean;
+  logger?: boolean;
+  runMigrations?: boolean;
+  startPoller?: boolean;
+};
+
+export async function createApp(options: CreateAppOptions = {}) {
+  const app = Fastify({
+    logger: options.logger ?? true,
+    bodyLimit: maxFileBytes,
+  });
+
+  if (options.runMigrations ?? true) {
+    applyMigrations();
+    ensureDefaultGlobalDictionary();
+  }
+
+  await app.register(cors, {
+    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+  });
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: maxFileBytes,
+      files: 1,
+    },
+  });
+
+  app.get("/api/health", async () => {
+    return healthResponseSchema.parse(await buildHealthResponse());
+  });
+
+  await registerProjectRoutes(app);
+  await registerSettingsRoutes(app);
+  await registerSearchRoutes(app);
+  await registerAuditRoutes(app);
+  await registerTranscriptionRoutes(app);
+  await registerDictionaryRoutes(app);
+  await registerErrorCorrectionRoutes(app);
+  await registerProjectAssetRoutes(app);
+  await registerPersonalMemoryRoutes(app);
+  await registerRevisionRoutes(app);
+
+  const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;
+  const logCleanupTimers = (options.cleanLogs ?? true) ? startLogCleanup(app) : [];
+
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error);
+
+    if (error instanceof HttpError) {
+      return reply.status(error.statusCode).send({
+        error: {
+          code: error.code,
+          message: error.message,
+        },
+      });
+    }
+
+    if (error instanceof ZodError) {
+      return reply.status(400).send({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: error.issues[0]?.message ?? "请求参数错误",
+        },
+      });
+    }
+
+    const message = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
+    return reply.status(500).send({
+      error: {
+        code: "INTERNAL_SERVER_ERROR",
+        message,
+      },
+    });
+  });
+
+  app.addHook("onClose", async () => {
+    if (transcriptPollerTimer) {
+      clearInterval(transcriptPollerTimer);
+    }
+    for (const timer of logCleanupTimers) {
+      clearTimeout(timer);
+    }
+    closeDatabaseTimers();
+  });
+
+  return app;
+}
+
+function startLogCleanup(app: FastifyInstance) {
+  const cleanOldLogs = async () => {
+    const { readdir, stat, unlink } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+
+    try {
+      const files = await readdir(dataDir);
+      const now = Date.now();
+      const maxAge = 7 * 24 * 60 * 60 * 1000;
+      for (const file of files) {
+        if (!file.endsWith(".log")) continue;
+
+        const filePath = join(dataDir, file);
+        const stats = await stat(filePath);
+        const age = now - stats.mtimeMs;
+
+        if (age > maxAge) {
+          await unlink(filePath);
+          app.log.info({ file }, "已删除旧日志");
+        }
+      }
+    } catch (error) {
+      app.log.error(error, "日志清理失败");
+    }
+  };
+
+  const initialTimer = setTimeout(() => cleanOldLogs(), 10 * 1000);
+  const intervalTimer = setInterval(() => cleanOldLogs(), 24 * 60 * 60 * 1000);
+  initialTimer.unref();
+  intervalTimer.unref();
+
+  return [initialTimer, intervalTimer] satisfies Timer[];
+}

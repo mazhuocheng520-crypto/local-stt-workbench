@@ -1,10 +1,11 @@
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
+const configuredDataDir = process.env.DATA_DIR?.trim();
 
 export const workspaceRoot = join(currentDir, "..", "..", "..", "..");
-export const dataDir = join(workspaceRoot, "data");
+export const dataDir = configuredDataDir ? resolve(configuredDataDir) : join(workspaceRoot, "data");
 export const databasePath = join(dataDir, "app.db");
 export const projectsDataDir = join(dataDir, "projects");
 export const migrationsDir = join(workspaceRoot, "apps", "api", "drizzle");

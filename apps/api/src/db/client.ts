@@ -10,6 +10,7 @@ mkdirSync(dataDir, { recursive: true });
 const sqlite = new Database(databasePath);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
+let databaseClosed = false;
 
 export const db = drizzle(sqlite, { schema });
 
@@ -214,4 +215,12 @@ checkpointTimer.unref();
 export function closeDatabaseTimers() {
   clearTimeout(initialCheckpointTimer);
   clearInterval(checkpointTimer);
+}
+
+export function closeDatabase() {
+  closeDatabaseTimers();
+  if (!databaseClosed) {
+    sqlite.close();
+    databaseClosed = true;
+  }
 }
