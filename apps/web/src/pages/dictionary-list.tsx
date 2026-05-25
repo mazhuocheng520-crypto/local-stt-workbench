@@ -7,6 +7,8 @@ import type {
   CreateDictionaryRequest,
   DictEntry,
   Dictionary,
+  ErrorCorrection,
+  ProjectTerm,
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +21,9 @@ import {
   StrongNumberConfirmDialog,
 } from "@/components/shared-dialogs";
 import {
+  addErrorCorrectionToDictionary,
   bulkCreateDictionaryEntries,
+  bulkProjectTermsToDictionary,
   createDictionary,
   deleteDictionary,
   deleteDictionaryEntry,
@@ -27,10 +31,15 @@ import {
   dryRunImportDictionaryCsv,
   exportDictionaryCsv,
   getPersonalMemory,
+  ignoreErrorCorrection,
   importDictionaryCsv,
+  listErrorCorrections,
   listDictionaries,
   listDictionaryEntries,
+  listProjects,
+  listProjectTerms,
   savePersonalMemory,
+  updateProjectTerm,
   updateDictionary,
   updateDictionaryEntry,
   type DictionaryImportDryRun,
@@ -63,10 +72,14 @@ export function DictionaryListPage() {
   useDocumentTitle(`记忆 · ${appTitle}`);
   const queryClient = useQueryClient();
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const [memoryTab, setMemoryTab] = useState<"dictionary" | "personal">("dictionary");
+  const [memoryTab, setMemoryTab] = useState<"dictionary" | "errors" | "project-terms" | "personal">("dictionary");
   const [wordDraft, setWordDraft] = useState("");
   const [wordError, setWordError] = useState("");
   const [selectedDictionaryId, setSelectedDictionaryId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectTermIds, setSelectedProjectTermIds] = useState<string[]>([]);
+  const [projectTermDrafts, setProjectTermDrafts] = useState<Record<string, string>>({});
+  const [correctionWordDrafts, setCorrectionWordDrafts] = useState<Record<string, string>>({});
   const [newCategoryName, setNewCategoryName] = useState("");
   const [renamingDictionaryId, setRenamingDictionaryId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -82,7 +95,17 @@ export function DictionaryListPage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteConfirmValue, setBatchDeleteConfirmValue] = useState("");
   const dictionariesQuery = useQuery({ queryKey: ["dictionaries"], queryFn: () => listDictionaries() });
+  const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
+  const errorCorrectionsQuery = useQuery({
+    queryKey: ["error-corrections", "pending"],
+    queryFn: () => listErrorCorrections("pending"),
+  });
   const personalMemoryQuery = useQuery({ queryKey: ["personal-memory"], queryFn: () => getPersonalMemory() });
+  const projectTermsQuery = useQuery({
+    queryKey: ["project-terms", selectedProjectId, "dictionary-page"],
+    queryFn: () => listProjectTerms(selectedProjectId!, { size: professionalWordLimit }),
+    enabled: Boolean(selectedProjectId),
+  });
   const globalDictionaries = useMemo(
     () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global"),
     [dictionariesQuery.data]
@@ -100,6 +123,14 @@ export function DictionaryListPage() {
     () => commonEntries.filter((entry) => selectedEntryIds.includes(entry.id)),
     [commonEntries, selectedEntryIds]
   );
+  const projects = projectsQuery.data ?? [];
+  const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? projects[0] ?? null;
+  const projectTerms = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
+  const selectedProjectTerms = useMemo(
+    () => projectTerms.filter((term) => selectedProjectTermIds.includes(term.id)),
+    [projectTerms, selectedProjectTermIds]
+  );
+  const pendingCorrections = errorCorrectionsQuery.data?.items ?? [];
 
   useEffect(() => {
     if (!selectedDictionaryId && defaultDictionary?.id) {
@@ -112,11 +143,28 @@ export function DictionaryListPage() {
   }, [defaultDictionary?.id, globalDictionaries, selectedDictionaryId]);
 
   useEffect(() => {
+    if (!selectedProjectId && projects[0]?.id) {
+      setSelectedProjectId(projects[0].id);
+      return;
+    }
+    if (selectedProjectId && !projects.some((project) => project.id === selectedProjectId)) {
+      setSelectedProjectId(projects[0]?.id ?? null);
+    }
+  }, [projects, selectedProjectId]);
+
+  useEffect(() => {
     setSelectedEntryIds((current) => {
       const filtered = current.filter((entryId) => commonEntries.some((entry) => entry.id === entryId));
       return filtered.length === current.length && filtered.every((entryId, index) => entryId === current[index]) ? current : filtered;
     });
   }, [commonEntries]);
+
+  useEffect(() => {
+    setSelectedProjectTermIds((current) => {
+      const filtered = current.filter((termId) => projectTerms.some((term) => term.id === termId));
+      return filtered.length === current.length && filtered.every((termId, index) => termId === current[index]) ? current : filtered;
+    });
+  }, [projectTerms]);
 
   useEffect(() => {
     if (personalMemoryQuery.data) {
@@ -235,6 +283,40 @@ export function DictionaryListPage() {
       await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
     },
   });
+  const ignoreCorrectionMutation = useMutation({
+    mutationFn: ignoreErrorCorrection,
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["error-corrections"] });
+    },
+  });
+  const addCorrectionToDictionaryMutation = useMutation({
+    mutationFn: ({ correctionId, word }: { correctionId: string; word: string }) =>
+      addErrorCorrectionToDictionary(correctionId, selectedDictionary!.id, word),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["error-corrections"] }),
+        queryClient.invalidateQueries({ queryKey: ["dictionary", selectedDictionary?.id, "entries"] }),
+        queryClient.invalidateQueries({ queryKey: ["dictionaries"] }),
+      ]);
+    },
+  });
+  const updateProjectTermMutation = useMutation({
+    mutationFn: ({ termId, input }: { termId: string; input: { enabled?: boolean; term?: string } }) =>
+      updateProjectTerm(termId, input),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["project-terms"] });
+    },
+  });
+  const projectTermsToDictionaryMutation = useMutation({
+    mutationFn: (termIds: string[]) => bulkProjectTermsToDictionary(selectedProject!.id, termIds, selectedDictionary!.id),
+    onSuccess: async () => {
+      setSelectedProjectTermIds([]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["dictionary", selectedDictionary?.id, "entries"] }),
+        queryClient.invalidateQueries({ queryKey: ["dictionaries"] }),
+      ]);
+    },
+  });
   const personalMemoryMutation = useMutation({
     mutationFn: savePersonalMemory,
     onMutate: () => setPersonalMemorySaveState("saving"),
@@ -288,6 +370,10 @@ export function DictionaryListPage() {
         createCategoryMutation.error,
         updateCategoryMutation.error,
         deleteCategoryMutation.error,
+        ignoreCorrectionMutation.error,
+        addCorrectionToDictionaryMutation.error,
+        updateProjectTermMutation.error,
+        projectTermsToDictionaryMutation.error,
       ],
       ""
     );
@@ -299,34 +385,33 @@ export function DictionaryListPage() {
           返回项目列表
         </Link>
         <h1 className="mt-2 text-3xl font-semibold tracking-normal">记忆</h1>
-        <p className="mt-2 text-sm text-muted-foreground">先维护词典里的通用词汇，错词本和项目词典会在后续里程碑自动生成。</p>
+        <p className="mt-2 text-sm text-muted-foreground">统一管理通用词典、校对错词、项目词典和个人记忆，让转写和 AI 整理更贴近你的真实业务。</p>
       </header>
 
-      <div className="flex w-fit rounded-md border bg-background p-1">
-        <button
-          type="button"
-          className={cn(
-            "rounded px-4 py-2 text-sm",
-            memoryTab === "dictionary" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-          )}
-          onClick={() => setMemoryTab("dictionary")}
-        >
-          词典
-        </button>
-        <button
-          type="button"
-          className={cn(
-            "rounded px-4 py-2 text-sm",
-            memoryTab === "personal" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-          )}
-          onClick={() => setMemoryTab("personal")}
-        >
-          个人记忆
-        </button>
+      <div className="flex w-fit flex-wrap rounded-md border bg-background p-1">
+        {[
+          { key: "dictionary", label: "词典" },
+          { key: "errors", label: "错词本" },
+          { key: "project-terms", label: "项目词典" },
+          { key: "personal", label: "个人记忆" },
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            className={cn(
+              "rounded px-4 py-2 text-sm",
+              memoryTab === tab.key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+            )}
+            onClick={() => setMemoryTab(tab.key as typeof memoryTab)}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {dictionariesQuery.isLoading && <p className="text-sm text-muted-foreground">正在加载记忆...</p>}
       {dictionariesQuery.isError && <p className="text-sm text-destructive">记忆加载失败</p>}
+      {memoryTab !== "dictionary" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
 
       {memoryTab === "personal" && (
         <section className="rounded-lg border bg-card">
@@ -643,29 +728,194 @@ export function DictionaryListPage() {
         </div>
       </section>}
 
-      {memoryTab === "dictionary" && <section className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-dashed bg-muted/20 p-5">
-          <Badge variant="outline">M8</Badge>
-          <h2 className="mt-3 text-xl font-semibold">错词本</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            校对时你改过的错词会自动进入这里，确认后再加入词典。M8 实现。
-          </p>
-          <Button className="mt-4 w-full" variant="outline" disabled>
-            校对后自动生成
-          </Button>
+      {memoryTab === "errors" && (
+        <section className="rounded-lg border bg-card">
+          <div className="flex flex-col gap-3 border-b px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">错词本</h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                工作台里保存过的分段修改会自动进入这里。确认是常用专业词后，可以加入当前选择的通用词典。
+              </p>
+            </div>
+            <Badge variant="secondary">{pendingCorrections.length} 条待处理</Badge>
+          </div>
+          {errorCorrectionsQuery.isLoading ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">正在加载错词本...</p>
+          ) : pendingCorrections.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">暂无待处理错词。你在工作台保存过分段修改后，这里会自动出现记录。</p>
+          ) : (
+            <div className="divide-y">
+              {pendingCorrections.map((correction) => {
+                const word = correctionWordDrafts[correction.id] ?? buildErrorCorrectionWord(correction);
+                return (
+                  <div key={correction.id} className="grid gap-4 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_260px]">
+                    <div className="min-w-0 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {correction.projectName && <Badge variant="outline">{correction.projectName}</Badge>}
+                        {correction.mediaName && <span>{correction.mediaName}</span>}
+                        <span>{new Date(correction.createdAt).toLocaleString("zh-CN")}</span>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div className="rounded-md border bg-muted/20 p-3">
+                          <p className="text-xs text-muted-foreground">原文</p>
+                          <p className="mt-2 text-sm leading-6">{correction.originalText}</p>
+                        </div>
+                        <div className="rounded-md border bg-background p-3">
+                          <p className="text-xs text-muted-foreground">改后</p>
+                          <p className="mt-2 text-sm leading-6">{correction.editedText}</p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-3">
+                      <label className="block">
+                        <span className="text-xs font-medium text-muted-foreground">加入词典的词</span>
+                        <input
+                          className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                          value={word}
+                          onChange={(event) =>
+                            setCorrectionWordDrafts((current) => ({ ...current, [correction.id]: event.target.value }))
+                          }
+                          maxLength={professionalWordMaxLength}
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          className="flex-1"
+                          disabled={!selectedDictionary || !word.trim() || addCorrectionToDictionaryMutation.isPending}
+                          onClick={() => addCorrectionToDictionaryMutation.mutate({ correctionId: correction.id, word: word.trim() })}
+                        >
+                          {addCorrectionToDictionaryMutation.isPending ? "加入中..." : "加入词典"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={ignoreCorrectionMutation.isPending}
+                          onClick={() => ignoreCorrectionMutation.mutate(correction.id)}
+                        >
+                          {ignoreCorrectionMutation.isPending ? "忽略中..." : "忽略"}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
+      )}
 
-        <section className="rounded-lg border border-dashed bg-muted/20 p-5">
-          <Badge variant="outline">M9</Badge>
-          <h2 className="mt-3 text-xl font-semibold">项目词典</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            项目里上传课程资料后，系统会提取关键词并生成当前项目专用词典。M9 实现。
-          </p>
-          <Button className="mt-4 w-full" variant="outline" disabled>
-            项目资料提取后生成
-          </Button>
+      {memoryTab === "project-terms" && (
+        <section className="rounded-lg border bg-card">
+          <div className="flex flex-col gap-3 border-b px-5 py-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">项目词典</h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                项目资料提取出的关键词会进入这里。你可以启用、改名、导出，也可以批量加入当前通用词典。
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                value={selectedProject?.id ?? ""}
+                onChange={(event) => {
+                  setSelectedProjectId(event.target.value || null);
+                  setSelectedProjectTermIds([]);
+                }}
+              >
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={projectTerms.length === 0}
+                onClick={() => exportProjectTermsCsv(selectedProject?.name ?? "项目词典", projectTerms)}
+              >
+                导出 CSV
+              </Button>
+            </div>
+          </div>
+          {projectsQuery.isLoading ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">正在加载项目...</p>
+          ) : projects.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">还没有项目。创建项目并上传资料后，项目词典会出现在这里。</p>
+          ) : projectTermsQuery.isLoading ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">正在加载项目词典...</p>
+          ) : projectTerms.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-muted-foreground">当前项目还没有提取词。先在项目详情页上传课程资料，系统会自动提取关键词。</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3">
+                <p className="text-sm text-muted-foreground">共 {projectTermsQuery.data?.total ?? projectTerms.length} 个项目词</p>
+                <Button
+                  type="button"
+                  disabled={
+                    selectedProjectTerms.length === 0 ||
+                    !selectedDictionary ||
+                    !selectedProject ||
+                    projectTermsToDictionaryMutation.isPending
+                  }
+                  onClick={() => projectTermsToDictionaryMutation.mutate(selectedProjectTerms.map((term) => term.id))}
+                >
+                  {projectTermsToDictionaryMutation.isPending ? "加入中..." : `加入当前词典 ${selectedProjectTerms.length} 个`}
+                </Button>
+              </div>
+              <div className="divide-y">
+                {projectTerms.map((term) => {
+                  const draft = projectTermDrafts[term.id] ?? term.term;
+                  const dirty = draft.trim() && draft.trim() !== term.term;
+                  return (
+                    <div key={term.id} className="grid gap-3 px-5 py-3 text-sm lg:grid-cols-[28px_80px_minmax(0,1fr)_130px] lg:items-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedProjectTermIds.includes(term.id)}
+                        aria-label={`选择 ${term.term}`}
+                        onChange={(event) =>
+                          setSelectedProjectTermIds((current) =>
+                            event.target.checked
+                              ? [...new Set([...current, term.id])]
+                              : current.filter((termId) => termId !== term.id)
+                          )
+                        }
+                      />
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={term.enabled}
+                          onChange={(event) =>
+                            updateProjectTermMutation.mutate({ termId: term.id, input: { enabled: event.target.checked } })
+                          }
+                        />
+                        启用
+                      </label>
+                      <input
+                        className="h-10 min-w-0 rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        value={draft}
+                        onChange={(event) => setProjectTermDrafts((current) => ({ ...current, [term.id]: event.target.value }))}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">频次 {term.frequency}</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!dirty || updateProjectTermMutation.isPending}
+                          onClick={() => updateProjectTermMutation.mutate({ termId: term.id, input: { term: draft.trim() } })}
+                        >
+                          {updateProjectTermMutation.isPending ? "保存中..." : "保存"}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
-      </section>}
+      )}
 
       {entryDeleteTarget && (
         <SimpleConfirmDialog
@@ -721,6 +971,39 @@ export function DictionaryListPage() {
     </main>
   );
 }
+
+function buildErrorCorrectionWord(correction: ErrorCorrection) {
+  const preferred = sanitizeProfessionalWord(correction.editedText);
+  if (preferred) {
+    return preferred;
+  }
+  return sanitizeProfessionalWord(correction.originalText);
+}
+
+function sanitizeProfessionalWord(value: string) {
+  return Array.from(value.replace(/\s+/g, " ").trim())
+    .filter((char) => !professionalWordPunctuationPattern.test(char))
+    .join("")
+    .slice(0, professionalWordMaxLength);
+}
+
+function exportProjectTermsCsv(projectName: string, terms: ProjectTerm[]) {
+  const lines = ["专业词", ...terms.map((term) => escapeCsvCell(term.term))];
+  const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8" });
+  triggerBrowserDownload(blob, `${sanitizeDownloadName(projectName)}-项目词典.csv`);
+}
+
+function sanitizeDownloadName(value: string) {
+  return value.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "项目词典";
+}
+
+function escapeCsvCell(value: string) {
+  if (!/[",\r\n]/.test(value)) {
+    return value;
+  }
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
 function buildProfessionalWordEntriesFromText(text: string): CreateDictEntryRequest[] {
   const words = text
     .split(/\r?\n/)
@@ -817,4 +1100,3 @@ function validateProfessionalWordForUi(word: string) {
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-
