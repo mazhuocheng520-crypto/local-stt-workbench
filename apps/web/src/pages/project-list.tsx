@@ -1,41 +1,49 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, BookOpen, LayoutGrid, List, Plus, Settings, Trash2 } from "lucide-react";
+import { AlertCircle, Clock3, FolderPlus, LayoutGrid, Lightbulb, List, Plus, Search, Trash2 } from "lucide-react";
 import type { HealthResponse, ProjectListItem, RecentTranscriptJob } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/empty-state";
+import { Kbd, ModKey } from "@/components/kbd";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { PageHeader } from "@/components/page-header";
+import { StatusPill } from "@/components/status-pill";
+import { useToast } from "@/components/toast";
 import { cn } from "@/lib/utils";
 import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
-import {
-  appTitle,
-  formatDate,
-  formatDuration,
-  formatRelativeTime,
-  formatTransportName,
-  JobStatusBadge,
-  useDocumentTitle,
-} from "./_shared";
+import { appTitle, formatDate, formatDuration, formatRelativeTime, formatTransportName, useDocumentTitle } from "./_shared";
+
+type ProjectViewMode = "list" | "card";
+type StatusFilter = "all" | "empty" | "running" | "done" | "failed";
+type ProjectStatus = Exclude<StatusFilter, "all">;
+type SortMode = "activity" | "name" | "files";
+
+const projectTips = [
+  "先把专业词放进记忆中心，转写后的校对会轻松很多。",
+  "长录音建议先用标准转写，重要内容再进入 AI 整理。",
+  "在工作台里修改文本会自动沉淀到错词本。",
+  "按 Ctrl/Command + K 可以快速搜索项目、词典和片段。",
+] as const;
 
 export function ProjectListPage() {
   useDocumentTitle(appTitle);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [projectViewMode, setProjectViewMode] = useState<"list" | "card">(
+  const { toast } = useToast();
+  const [projectViewMode, setProjectViewMode] = useState<ProjectViewMode>(
     () => (localStorage.getItem("projectList.viewMode") === "card" ? "card" : "list")
   );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [sortMode, setSortMode] = useState<SortMode>("activity");
+  const [searchQuery, setSearchQuery] = useState("");
   const [projectDeleteTarget, setProjectDeleteTarget] = useState<ProjectListItem | null>(null);
   const [projectDeleteConfirm, setProjectDeleteConfirm] = useState("");
-  const [projectToast, setProjectToast] = useState<{ message: string; tone: "info" | "error" } | null>(null);
-  const projectsQuery = useQuery({
-    queryKey: ["projects"],
-    queryFn: listProjects,
-  });
-  const recentJobsQuery = useQuery({
-    queryKey: ["recent-transcript-jobs"],
-    queryFn: listRecentTranscriptJobs,
-  });
+
+  const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
+  const recentJobsQuery = useQuery({ queryKey: ["recent-transcript-jobs"], queryFn: listRecentTranscriptJobs });
   const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
 
   const deleteMutation = useMutation({
@@ -43,82 +51,70 @@ export function ProjectListPage() {
     onSuccess: async (_result, project) => {
       setProjectDeleteTarget(null);
       setProjectDeleteConfirm("");
-      setProjectToast({ tone: "info", message: `项目「${project.name}」已删除` });
+      toast({ tone: "success", message: `项目「${project.name}」已删除` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["projects"] }),
         queryClient.invalidateQueries({ queryKey: ["recent-transcript-jobs"] }),
       ]);
     },
-    onError: (error) => setProjectToast({ tone: "error", message: toUserErrorMessage(error, "删除项目失败，请稍后重试") }),
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "删除项目失败，请稍后重试") }),
   });
 
   const projects = projectsQuery.data ?? [];
   const recentJobs = recentJobsQuery.data ?? [];
-  const visibleRecentJobs = recentJobs.slice(0, 3);
+  const visibleRecentJobs = recentJobs.slice(0, 4);
   const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);
   const hasIncompleteSettings = healthQuery.isError || incompleteItems.length > 0;
 
-  const changeProjectViewMode = (mode: "list" | "card") => {
+  const filteredProjects = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return projects
+      .filter((project) => {
+        const status = getProjectStatus(project);
+        const matchesStatus =
+          statusFilter === "all" ||
+          (statusFilter === "empty" && status === "empty") ||
+          (statusFilter === "running" && status === "running") ||
+          (statusFilter === "done" && status === "done") ||
+          (statusFilter === "failed" && status === "failed");
+        const text = [project.name, project.description, project.projectType, project.speaker, project.latestMediaName]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return matchesStatus && (!query || text.includes(query));
+      })
+      .sort((a, b) => {
+        if (sortMode === "name") {
+          return a.name.localeCompare(b.name, "zh-CN");
+        }
+        if (sortMode === "files") {
+          return (b.mediaCount ?? 0) - (a.mediaCount ?? 0);
+        }
+        return Date.parse(b.latestJobUpdatedAt ?? b.updatedAt) - Date.parse(a.latestJobUpdatedAt ?? a.updatedAt);
+      });
+  }, [projects, searchQuery, sortMode, statusFilter]);
+
+  const changeProjectViewMode = (mode: ProjectViewMode) => {
     setProjectViewMode(mode);
     localStorage.setItem("projectList.viewMode", mode);
   };
 
-  useEffect(() => {
-    if (!projectToast) {
-      return;
-    }
-    const timer = window.setTimeout(() => setProjectToast(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [projectToast]);
-
   return (
-    <main className="min-h-screen bg-[#f6f8fb] text-slate-950">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-6 py-3">
-          <Link to="/" className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-slate-950 text-sm font-semibold text-white">
-              听
-            </span>
-            <span className="text-base font-semibold tracking-normal">听课记</span>
-          </Link>
-          <div className="flex items-center gap-1">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/dictionaries" title="管理词典和个人记忆">
-                <BookOpen className="mr-2 h-4 w-4" />
-                记忆
-              </Link>
-            </Button>
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/settings">
-                <Settings className="mr-2 h-4 w-4" />
-                设置
-              </Link>
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <div className="mx-auto w-full max-w-7xl px-6 py-8">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-normal">项目</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              {projectsQuery.isLoading
-                ? "正在加载..."
-                : projects.length === 0
-                ? "还没有项目。创建一个，开始上传课程或录音。"
-                : `共 ${projects.length} 个项目`}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader
+        eyebrow={[{ label: "工作区" }]}
+        title="项目"
+        description={projectsQuery.isLoading ? "正在加载你的本地项目" : `共 ${projects.length} 个项目，${filteredProjects.length} 个符合当前筛选`}
+        actions={
+          <>
             {projects.length > 0 && (
-              <div className="flex rounded-md border border-slate-200 bg-white p-1">
+              <div className="flex rounded-lg border border-border bg-card p-1 shadow-sm">
                 <button
                   type="button"
                   className={cn(
-                    "inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm",
-                    projectViewMode === "list" ? "bg-slate-950 text-white" : "text-slate-500"
+                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
+                    projectViewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
                   )}
                   onClick={() => changeProjectViewMode("list")}
                 >
@@ -128,8 +124,8 @@ export function ProjectListPage() {
                 <button
                   type="button"
                   className={cn(
-                    "inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm",
-                    projectViewMode === "card" ? "bg-slate-950 text-white" : "text-slate-500"
+                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
+                    projectViewMode === "card" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
                   )}
                   onClick={() => changeProjectViewMode("card")}
                 >
@@ -138,98 +134,170 @@ export function ProjectListPage() {
                 </button>
               </div>
             )}
-            <Button asChild className="bg-slate-950 text-white hover:bg-slate-800">
-              <Link to="/projects/new">
-                <Plus className="mr-2 h-4 w-4" />
+            <Button asChild>
+              <Link to="/app/projects/new">
+                <Plus className="h-4 w-4" />
                 新建项目
               </Link>
             </Button>
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        {hasIncompleteSettings && (
-          <Link
-            to="/settings"
-            className="mt-5 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 hover:bg-amber-100"
+      <section className="panel p-3">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_180px]">
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="h-10 w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/40"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="搜索项目、主讲人、媒体文件"
+            />
+          </label>
+          <select
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/40"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+            aria-label="状态筛选"
           >
-            <span className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
-              {healthQuery.isError
-                ? "系统状态读取失败。点击前往设置。"
-                : `部分配置未完成：${incompleteItems.map((item) => item.label).join("、")}。点击前往设置。`}
-            </span>
-            <Settings className="h-4 w-4 text-amber-700" />
-          </Link>
-        )}
+            <option value="all">全部状态</option>
+            <option value="empty">未上传</option>
+            <option value="running">处理中</option>
+            <option value="done">已完成</option>
+            <option value="failed">失败</option>
+          </select>
+          <select
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/40"
+            value={sortMode}
+            onChange={(event) => setSortMode(event.target.value as SortMode)}
+            aria-label="排序方式"
+          >
+            <option value="activity">最近活动</option>
+            <option value="name">名称</option>
+            <option value="files">文件数</option>
+          </select>
+        </div>
+      </section>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section>
-            {projectsQuery.isError && <p className="text-sm text-destructive">项目加载失败</p>}
+      {hasIncompleteSettings && (
+        <Link
+          to="/app/settings"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-sm transition-colors hover:bg-amber-100 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4" />
+            {healthQuery.isError
+              ? "系统状态读取失败。点击前往设置。"
+              : `部分配置未完成：${incompleteItems.map((item) => item.label).join("、")}。点击前往设置。`}
+          </span>
+        </Link>
+      )}
 
-            {projects.length === 0 && !projectsQuery.isLoading && (
-              <div className="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center">
-                <h2 className="text-base font-medium">还没有项目</h2>
-                <p className="mt-2 text-sm text-slate-500">先创建一个项目，再上传课程或录课视频。</p>
-                <Button asChild className="mt-5 bg-slate-950 text-white hover:bg-slate-800">
-                  <Link to="/projects/new">创建第一个项目</Link>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <section>
+          {projectsQuery.isLoading ? (
+            <LoadingSkeleton variant={projectViewMode === "card" ? "card" : "list"} />
+          ) : projectsQuery.isError ? (
+            <ErrorPanel message="项目加载失败" onRetry={() => projectsQuery.refetch()} />
+          ) : projects.length === 0 ? (
+            <EmptyState
+              icon={<FolderPlus className="h-5 w-5" />}
+              title="还没有项目"
+              description="创建一个项目，把同一组课程、访谈或会议录音放在一起处理。"
+              action={
+                <Button asChild>
+                  <Link to="/app/projects/new">创建第一个项目</Link>
                 </Button>
+              }
+              secondaryAction={<a href="#tips">查看使用提示</a>}
+            />
+          ) : filteredProjects.length === 0 ? (
+            <EmptyState
+              icon={<Search className="h-5 w-5" />}
+              title="没有匹配的项目"
+              description="换一个关键词，或把状态筛选切回全部。"
+              action={
+                <Button type="button" variant="outline" onClick={() => setSearchQuery("")}>
+                  清空搜索
+                </Button>
+              }
+            />
+          ) : projectViewMode === "card" ? (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {filteredProjects.map((project) => (
+                <ProjectOverviewCard
+                  key={project.id}
+                  project={project}
+                  onOpen={() => navigate(`/app/projects/${project.id}`)}
+                  onDelete={(project) => {
+                    setProjectDeleteTarget(project);
+                    setProjectDeleteConfirm("");
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+              <div className="grid border-b border-border bg-muted/40 px-5 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground lg:grid-cols-[minmax(0,1.3fr)_150px_150px_150px_auto]">
+                <span>名称</span>
+                <span className="hidden lg:block">类型</span>
+                <span className="hidden lg:block">文件</span>
+                <span className="hidden lg:block">最近活动</span>
+                <span className="hidden text-right lg:block">操作</span>
+              </div>
+              {filteredProjects.map((project) => (
+                <ProjectOverviewListRow
+                  key={project.id}
+                  project={project}
+                  onOpen={() => navigate(`/app/projects/${project.id}`)}
+                  onDelete={(project) => {
+                    setProjectDeleteTarget(project);
+                    setProjectDeleteConfirm("");
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-4">
+          <section className="panel overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div>
+                <h2 className="text-sm font-semibold">最近转写</h2>
+                <p className="text-xs text-muted-foreground">跨项目最近 4 条任务</p>
+              </div>
+              <Clock3 className="h-4 w-4 text-muted-foreground" />
+            </div>
+            {recentJobsQuery.isLoading ? (
+              <LoadingSkeleton className="border-0 shadow-none" />
+            ) : recentJobs.length === 0 ? (
+              <p className="px-4 py-8 text-sm text-muted-foreground">上传音视频后，这里会显示最近任务。</p>
+            ) : (
+              <div className="divide-y divide-border">
+                {visibleRecentJobs.map((job) => (
+                  <RecentJobRow key={job.id} job={job} />
+                ))}
               </div>
             )}
-
-            {projects.length > 0 &&
-              (projectViewMode === "card" ? (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {projects.map((project) => (
-                    <ProjectOverviewCard
-                      key={project.id}
-                      project={project}
-                      onOpen={() => navigate(`/projects/${project.id}`)}
-                      onDelete={(project) => {
-                        setProjectDeleteTarget(project);
-                        setProjectDeleteConfirm("");
-                      }}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                  <div className="divide-y divide-slate-200">
-                    {projects.map((project) => (
-                      <ProjectOverviewListRow
-                        key={project.id}
-                        project={project}
-                        onOpen={() => navigate(`/projects/${project.id}`)}
-                        onDelete={(project) => {
-                          setProjectDeleteTarget(project);
-                          setProjectDeleteConfirm("");
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
           </section>
 
-          <aside>
-            <div className="rounded-lg border border-slate-200 bg-white">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h2 className="text-sm font-medium">最近转写</h2>
-                <p className="text-xs text-slate-500">跨项目最近 3 条任务</p>
-              </div>
-              {recentJobsQuery.isLoading ? (
-                <p className="px-4 py-6 text-sm text-slate-500">加载中...</p>
-              ) : recentJobs.length === 0 ? (
-                <p className="px-4 py-6 text-sm text-slate-500">暂无转写记录。</p>
-              ) : (
-                <div className="divide-y divide-slate-200">
-                  {visibleRecentJobs.map((job) => (
-                    <RecentJobRow key={job.id} job={job} />
-                  ))}
-                </div>
-              )}
+          <section id="tips" className="panel p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Lightbulb className="h-4 w-4 text-amber-500" />
+              使用提示
             </div>
-          </aside>
-        </div>
+            <p className="mt-3 text-sm leading-6 text-muted-foreground">
+              {projectTips[Math.abs(new Date().getDate()) % projectTips.length]}
+            </p>
+            <div className="mt-4 flex items-center gap-1 text-xs text-muted-foreground">
+              <span>打开搜索：</span>
+              <ModKey />
+              <Kbd>K</Kbd>
+            </div>
+          </section>
+        </aside>
       </div>
 
       {projectDeleteTarget && (
@@ -246,24 +314,14 @@ export function ProjectListPage() {
           onConfirm={() => deleteMutation.mutate(projectDeleteTarget)}
         />
       )}
-      {projectToast && (
-        <div
-          className={cn(
-            "fixed bottom-5 right-5 z-50 rounded-md border bg-background px-4 py-3 text-sm shadow-lg",
-            projectToast.tone === "error" && "border-destructive text-destructive"
-          )}
-        >
-          {projectToast.message}
-        </div>
-      )}
-    </main>
+    </div>
   );
 }
 
 function RecentJobRow({ job }: { job: RecentTranscriptJob }) {
-  const target = job.status === "succeeded" ? `/jobs/${job.id}` : `/jobs/${job.id}`;
+  const target = `/app/jobs/${job.id}`;
   return (
-    <div className="grid gap-3 px-5 py-4 md:grid-cols-[1fr_auto] md:items-center">
+    <div className="grid gap-3 px-4 py-4 transition-colors hover:bg-accent/40 md:grid-cols-[1fr_auto] md:items-center">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-medium">{job.projectName}</span>
@@ -271,7 +329,7 @@ function RecentJobRow({ job }: { job: RecentTranscriptJob }) {
           <span className="truncate text-sm text-muted-foreground">{job.mediaName}</span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <JobStatusBadge status={job.status} />
+          <JobStatusPill status={job.status} />
           <Badge variant="outline">{formatTransportName(job.transport)}</Badge>
           <span>{job.durationSec === null ? "时长待解析" : formatDuration(job.durationSec)}</span>
           <span>更新于 {formatRelativeTime(job.updatedAt)}</span>
@@ -308,18 +366,18 @@ function ProjectDeleteDialog({
   const idSuffix = project.id.slice(-6).toUpperCase();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 px-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <div className="w-full max-w-lg animate-scale-in rounded-xl border bg-card p-5 shadow-xl">
         <h2 className="text-lg font-semibold">确认删除项目「{project.name}」？</h2>
         {sameNameCount > 1 ? (
-          <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <div className="mt-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             注意：你有 {sameNameCount} 个项目叫这个名字，请确认 ID 后 6 位是 {idSuffix}
           </div>
         ) : null}
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
           此操作会一并删除：{mediaCount} 个媒体文件、{jobCount} 个转写记录、{revisionCount} 个 AI 整理稿。该操作不可恢复。
         </p>
-        <div className="mt-3 grid gap-2 rounded-md border bg-muted/20 p-3 text-sm">
+        <div className="mt-3 grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
           <div className="flex justify-between gap-3">
             <span className="text-muted-foreground">创建时间</span>
             <span className="text-right">{formatDate(project.createdAt)}</span>
@@ -330,12 +388,6 @@ function ProjectDeleteDialog({
               <span className="max-w-[280px] break-all text-right">{project.latestMediaName}</span>
             </div>
           ) : null}
-          {project.description ? (
-            <div className="flex justify-between gap-3">
-              <span className="text-muted-foreground">项目描述</span>
-              <span className="max-w-[280px] break-all text-right">{project.description}</span>
-            </div>
-          ) : null}
           <div className="flex justify-between gap-3">
             <span className="text-muted-foreground">项目 ID 后 6 位</span>
             <span className="font-mono">{idSuffix}</span>
@@ -344,7 +396,7 @@ function ProjectDeleteDialog({
         <label className="mt-4 block">
           <span className="text-sm font-medium">请输入完整项目名确认删除</span>
           <input
-            className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+            className="mt-2 h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-destructive/40"
             value={confirmValue}
             onChange={(event) => onConfirmValueChange(event.target.value)}
             placeholder={project.name}
@@ -355,7 +407,7 @@ function ProjectDeleteDialog({
             取消
           </Button>
           <Button type="button" variant="destructive" onClick={onConfirm} disabled={!canConfirm || busy}>
-            {busy ? "删除中..." : "确认删除"}
+            {busy ? "正在删除..." : "确认删除"}
           </Button>
         </div>
       </div>
@@ -373,9 +425,15 @@ function ProjectOverviewCard({
   onDelete: (project: ProjectListItem) => void;
 }) {
   const action = getProjectAction(project);
+  const status = getProjectStatus(project);
+  const segmentPercent =
+    project.segmentCount && project.segmentCount > 0
+      ? Math.min(100, Math.round(((project.editedSegmentCount ?? 0) / project.segmentCount) * 100))
+      : 0;
+
   return (
     <article
-      className="cursor-pointer rounded-lg border bg-card p-5 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="cursor-pointer rounded-xl border bg-card p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -389,8 +447,8 @@ function ProjectOverviewCard({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <Link
-            to={`/projects/${project.id}`}
-            className="text-xl font-medium hover:underline"
+            to={`/app/projects/${project.id}`}
+            className="text-lg font-semibold tracking-normal hover:text-primary hover:underline"
             onClick={(event) => event.stopPropagation()}
           >
             {project.name}
@@ -398,7 +456,7 @@ function ProjectOverviewCard({
           <div className="mt-3 flex flex-wrap gap-2">
             {project.projectType && <Badge variant="outline">{project.projectType}</Badge>}
             {project.speaker && <Badge variant="outline">主讲人：{project.speaker}</Badge>}
-            <Badge variant="secondary">{project.mediaCount ?? 0} 个媒体</Badge>
+            <Badge variant="secondary">{project.mediaCount ?? 0} 个文件</Badge>
           </div>
         </div>
         <Button
@@ -415,30 +473,32 @@ function ProjectOverviewCard({
         </Button>
       </div>
 
-      <p className="mt-3 line-clamp-2 text-sm text-muted-foreground">{project.description || "暂无描述"}</p>
+      <p className="mt-3 line-clamp-2 text-sm leading-6 text-muted-foreground">{project.description || "暂无描述"}</p>
 
-      <div className="mt-4 grid gap-2 rounded-md border bg-muted/20 p-3 text-sm">
+      <div className="mt-5 space-y-3 rounded-lg border bg-muted/20 p-3 text-sm">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground">最近状态</span>
-          {project.latestJobStatus ? <JobStatusBadge status={project.latestJobStatus} /> : <Badge variant="secondary">未转写</Badge>}
+          <ProjectStatusPill status={status} />
           {project.latestDurationSec !== null && project.latestDurationSec !== undefined && (
-            <span className="text-xs text-muted-foreground">时长 {formatDuration(project.latestDurationSec)}</span>
+            <span className="text-xs text-muted-foreground">{formatDuration(project.latestDurationSec)}</span>
           )}
         </div>
         <p className="truncate text-xs text-muted-foreground">
           {project.latestMediaName ? `最近媒体：${project.latestMediaName}` : "还没有上传媒体"}
         </p>
-        {project.latestSummaryOverview && (
-          <p className="line-clamp-2 rounded bg-background px-3 py-2 text-xs text-muted-foreground">
-            {project.latestSummaryOverview.slice(0, 80)}
-          </p>
-        )}
+        <div>
+          <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+            <span>校对进度</span>
+            <span>{segmentPercent}%</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-background">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${segmentPercent}%` }} />
+          </div>
+        </div>
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <span className="text-xs text-muted-foreground">
-          更新于 {formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}
-        </span>
+      <div className="mt-5 flex items-center justify-between gap-3">
+        <span className="text-xs text-muted-foreground">更新于 {formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}</span>
         <Button asChild size="sm" onClick={(event) => event.stopPropagation()}>
           <Link to={action.to}>{action.label}</Link>
         </Button>
@@ -457,9 +517,11 @@ function ProjectOverviewListRow({
   onDelete: (project: ProjectListItem) => void;
 }) {
   const action = getProjectAction(project);
+  const status = getProjectStatus(project);
+
   return (
     <article
-      className="grid cursor-pointer gap-3 px-5 py-4 transition-colors hover:bg-accent/40 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] lg:items-center"
+      className="grid cursor-pointer gap-3 border-b border-border px-5 py-4 transition-colors last:border-b-0 hover:bg-accent/40 lg:grid-cols-[minmax(0,1.3fr)_150px_150px_150px_auto] lg:items-center"
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -471,36 +533,29 @@ function ProjectOverviewListRow({
       }}
     >
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to={`/projects/${project.id}`}
-            className="truncate text-base font-medium hover:underline"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {project.name}
-          </Link>
-          {project.projectType && <Badge variant="outline">{project.projectType}</Badge>}
-          {project.speaker && <Badge variant="outline">主讲人：{project.speaker}</Badge>}
-        </div>
-        <p className="mt-1 truncate text-sm text-muted-foreground">{project.description || "暂无描述"}</p>
+        <Link
+          to={`/app/projects/${project.id}`}
+          className="truncate font-medium hover:text-primary hover:underline"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {project.name}
+        </Link>
+        <p className="mt-1 truncate text-sm text-muted-foreground">{project.description || project.latestMediaName || "暂无描述"}</p>
       </div>
-
-      <div className="min-w-0 text-sm text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary">{project.mediaCount ?? 0} 个媒体</Badge>
-          {project.latestJobStatus ? <JobStatusBadge status={project.latestJobStatus} /> : <Badge variant="secondary">未转写</Badge>}
-          {project.latestDurationSec !== null && project.latestDurationSec !== undefined && <span>{formatDuration(project.latestDurationSec)}</span>}
-          <span>更新于 {formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}</span>
-        </div>
-        <p className="mt-1 truncate text-xs">
-          {project.latestSummaryOverview
-            ? project.latestSummaryOverview.slice(0, 80)
-            : project.latestMediaName
-              ? `最近媒体：${project.latestMediaName}`
-              : "还没有上传媒体"}
-        </p>
+      <div className="hidden text-sm text-muted-foreground lg:block">
+        {project.projectType || "未分类"}
+        {project.speaker && <p className="mt-1 truncate text-xs">主讲人：{project.speaker}</p>}
       </div>
-
+      <div className="hidden text-sm text-muted-foreground lg:block">
+        {project.mediaCount ?? 0} 个文件
+        {project.latestDurationSec !== null && project.latestDurationSec !== undefined && (
+          <p className="mt-1 text-xs">{formatDuration(project.latestDurationSec)}</p>
+        )}
+      </div>
+      <div className="hidden lg:block">
+        <ProjectStatusPill status={status} />
+        <p className="mt-2 text-xs text-muted-foreground">{formatRelativeTime(project.latestJobUpdatedAt ?? project.updatedAt)}</p>
+      </div>
       <div className="flex justify-end gap-2">
         <Button asChild size="sm" onClick={(event) => event.stopPropagation()}>
           <Link to={action.to}>{action.label}</Link>
@@ -522,20 +577,74 @@ function ProjectOverviewListRow({
   );
 }
 
+function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
+      <h2 className="font-semibold text-destructive">{message}</h2>
+      <p className="mt-2 text-sm text-muted-foreground">请确认后端服务正在运行，然后重试。</p>
+      <Button type="button" variant="outline" className="mt-4" onClick={onRetry}>
+        重试
+      </Button>
+    </div>
+  );
+}
+
 function getProjectAction(project: ProjectListItem) {
   if ((project.mediaCount ?? 0) === 0) {
-    return { label: "上传文件", to: `/projects/${project.id}` };
+    return { label: "上传文件", to: `/app/projects/${project.id}` };
   }
   if (project.latestJobId && project.latestJobStatus === "succeeded" && (project.editedSegmentCount ?? 0) > 0) {
-    return { label: "打开工作台", to: `/jobs/${project.latestJobId}` };
+    return { label: "打开工作台", to: `/app/jobs/${project.latestJobId}` };
   }
   if (project.latestJobId && project.latestJobStatus === "succeeded") {
-    return { label: "开始校对", to: `/jobs/${project.latestJobId}` };
+    return { label: "开始校对", to: `/app/jobs/${project.latestJobId}` };
   }
   if (project.latestJobId) {
-    return { label: "查看进度", to: `/jobs/${project.latestJobId}` };
+    return { label: "查看进度", to: `/app/jobs/${project.latestJobId}` };
   }
-  return { label: "查看进度", to: `/projects/${project.id}` };
+  return { label: "查看项目", to: `/app/projects/${project.id}` };
+}
+
+function getProjectStatus(project: ProjectListItem): ProjectStatus {
+  if ((project.mediaCount ?? 0) === 0) {
+    return "empty";
+  }
+  if (project.latestJobStatus === "failed") {
+    return "failed";
+  }
+  if (project.latestJobStatus === "running" || project.latestJobStatus === "pending") {
+    return "running";
+  }
+  if (project.latestJobStatus === "succeeded") {
+    return "done";
+  }
+  return "empty";
+}
+
+function ProjectStatusPill({ status }: { status: ProjectStatus }) {
+  if (status === "done") {
+    return <StatusPill tone="success">已完成</StatusPill>;
+  }
+  if (status === "failed") {
+    return <StatusPill tone="danger">失败</StatusPill>;
+  }
+  if (status === "running") {
+    return <StatusPill tone="warning">处理中</StatusPill>;
+  }
+  return <StatusPill tone="neutral">未上传</StatusPill>;
+}
+
+function JobStatusPill({ status }: { status: string }) {
+  if (status === "succeeded") {
+    return <StatusPill tone="success">已完成</StatusPill>;
+  }
+  if (status === "failed") {
+    return <StatusPill tone="danger">失败</StatusPill>;
+  }
+  if (status === "running") {
+    return <StatusPill tone="warning">转写中</StatusPill>;
+  }
+  return <StatusPill tone="neutral">等待中</StatusPill>;
 }
 
 function buildSystemStatusItems(health: HealthResponse | undefined) {
