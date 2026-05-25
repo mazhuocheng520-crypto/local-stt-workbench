@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { Trash2 } from "lucide-react";
+import { BookOpen, Brain, FolderTree, Trash2 } from "lucide-react";
 import type {
   CreateDictEntryRequest,
   CreateDictionaryRequest,
@@ -12,6 +11,8 @@ import type {
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { PageHeader } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { triggerBrowserDownload } from "@/lib/download";
@@ -379,37 +380,45 @@ export function DictionaryListPage() {
     );
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-[1500px] flex-col gap-6 px-6 py-8">
-      <header className="border-b pb-5">
-        <Link to="/" className="text-sm text-muted-foreground hover:underline">
-          返回项目列表
-        </Link>
-        <h1 className="mt-2 text-3xl font-semibold tracking-normal">记忆</h1>
-        <p className="mt-2 text-sm text-muted-foreground">统一管理通用词典、校对错词、项目词典和个人记忆，让转写和 AI 整理更贴近你的真实业务。</p>
-      </header>
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader
+        eyebrow={[{ label: "工作区", to: "/app" }, { label: "记忆中心" }]}
+        title="记忆中心"
+        description="统一管理通用词典、校对错词、项目词典和个人记忆，让转写和 AI 整理更贴近你的真实业务。"
+        actions={
+          <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
+            <Badge variant="outline">{globalDictionaries.length} 个词典</Badge>
+            <Badge variant="outline">{pendingCorrections.length} 条错词</Badge>
+          </div>
+        }
+      />
 
-      <div className="flex w-fit flex-wrap rounded-md border bg-background p-1">
+      <div className="panel flex w-fit flex-wrap p-1">
         {[
-          { key: "dictionary", label: "词典" },
-          { key: "errors", label: "错词本" },
-          { key: "project-terms", label: "项目词典" },
-          { key: "personal", label: "个人记忆" },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            className={cn(
-              "rounded px-4 py-2 text-sm",
-              memoryTab === tab.key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-            )}
-            onClick={() => setMemoryTab(tab.key as typeof memoryTab)}
-          >
-            {tab.label}
-          </button>
-        ))}
+          { key: "dictionary", label: "词典", icon: BookOpen },
+          { key: "errors", label: "错词本", icon: Brain },
+          { key: "project-terms", label: "项目词典", icon: FolderTree },
+          { key: "personal", label: "个人记忆", icon: Brain },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              className={cn(
+                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm transition-colors",
+                memoryTab === tab.key ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              )}
+              onClick={() => setMemoryTab(tab.key as typeof memoryTab)}
+            >
+              <Icon className="h-4 w-4" />
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {dictionariesQuery.isLoading && <p className="text-sm text-muted-foreground">正在加载记忆...</p>}
+      {dictionariesQuery.isLoading && <LoadingSkeleton variant="detail" />}
       {dictionariesQuery.isError && <p className="text-sm text-destructive">记忆加载失败</p>}
       {memoryTab !== "dictionary" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
 
@@ -968,7 +977,7 @@ export function DictionaryListPage() {
           onOverwrite={() => importMutation.mutate({ file: pendingCsvImport.file, mode: "overwrite" })}
         />
       )}
-    </main>
+    </div>
   );
 }
 
