@@ -151,3 +151,23 @@ pnpm dev
 - M3：豆包 ASR 双通道、TOS、设置页、任务轮询
 - M4：校对工作台
 - M5：Markdown / TXT 导出与使用文档
+
+## 开发与测试
+
+提交代码前建议先跑完整本地验证：
+
+```bash
+pnpm verify
+```
+
+`pnpm verify` 会依次执行类型检查、前端 lint、单元测试和构建。日常开发时也可以按需单独运行：
+
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm test:coverage
+pnpm build
+```
+
+测试框架使用 Vitest，覆盖率命令为 `pnpm test:coverage`。Git hook 已接入 `simple-git-hooks`：提交前会跑 `typecheck + lint`，推送前会额外跑 `test`。CI 会在 Ubuntu 和 Windows 上执行同样的基础质量门禁。
