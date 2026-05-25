@@ -39,28 +39,22 @@ import type {
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   AlertCircle,
-  ArrowRight,
   ArrowLeft,
-  BadgeCheck,
   BookOpen,
   CheckCircle2,
   ChevronDown,
-  Clock3,
   Eye,
   EyeOff,
   FileDown,
-  FileText,
   Keyboard,
   LayoutGrid,
   List,
   Loader2,
-  MessageSquareText,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Settings,
-  ShieldCheck,
   Sparkles,
   Trash2,
   RotateCw,
@@ -255,7 +249,6 @@ export function ProjectListPage() {
   const [projectDeleteTarget, setProjectDeleteTarget] = useState<ProjectListItem | null>(null);
   const [projectDeleteConfirm, setProjectDeleteConfirm] = useState("");
   const [projectToast, setProjectToast] = useState<{ message: string; tone: "info" | "error" } | null>(null);
-  const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const projectsQuery = useQuery({
     queryKey: ["projects"],
     queryFn: listProjects,
@@ -283,10 +276,10 @@ export function ProjectListPage() {
   const projects = projectsQuery.data ?? [];
   const recentJobs = recentJobsQuery.data ?? [];
   const visibleRecentJobs = recentJobs.slice(0, 3);
-  const uploadTarget = projects[0]?.id ? `/projects/${projects[0].id}` : "/projects/new";
   const settings = settingsQuery.data?.settings ?? {};
   const systemItems = buildSystemStatusItems(settings);
-  const hasIncompleteSettings = systemItems.some((item) => !item.ok);
+  const incompleteItems = systemItems.filter((item) => !item.ok);
+  const hasIncompleteSettings = incompleteItems.length > 0;
 
   const changeProjectViewMode = (mode: "list" | "card") => {
     setProjectViewMode(mode);
@@ -294,318 +287,46 @@ export function ProjectListPage() {
   };
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-[#f6f8fb] text-slate-950">
-      <header className="border-b border-slate-200 bg-white/95">
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-6 py-4">
-          <Link to="/" className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-950 text-sm font-semibold text-white">
+    <main className="min-h-screen bg-[#f6f8fb] text-slate-950">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-6 py-3">
+          <Link to="/" className="flex items-center gap-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-slate-950 text-sm font-semibold text-white">
               听
             </span>
-            <span className="text-lg font-semibold tracking-normal">听课记</span>
+            <span className="text-base font-semibold tracking-normal">听课记</span>
           </Link>
-          <nav className="hidden items-center gap-6 text-sm text-slate-600 md:flex">
-            <a href="#features" className="hover:text-slate-950">
-              产品能力
-            </a>
-            <a href="#pricing" className="hover:text-slate-950">
-              价格
-            </a>
-            <a href="#workspace" className="hover:text-slate-950">
-              工作台
-            </a>
-          </nav>
-          <div className="flex items-center gap-2">
-            <Button asChild variant="outline" className="hidden border-slate-300 bg-white sm:inline-flex">
+          <div className="flex items-center gap-1">
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/dictionaries">
+                <BookOpen className="mr-2 h-4 w-4" />
+                记忆
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
               <Link to="/settings">
                 <Settings className="mr-2 h-4 w-4" />
                 设置
               </Link>
             </Button>
-          <Button
-            type="button"
-            className="hidden bg-slate-950 text-white hover:bg-slate-800 sm:inline-flex"
-            onClick={() => setInviteDialogOpen(true)}
-          >
-            申请内测
-          </Button>
           </div>
         </div>
       </header>
 
-      <section className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-10 px-6 py-12 lg:grid-cols-[minmax(0,1fr)_520px] lg:items-center lg:py-16">
-        <div className="min-w-0 lg:max-w-none" style={{ width: "min(100%, calc(100vw - 48px))" }}>
-          <div className="inline-flex items-center gap-2 rounded-md border border-cyan-200 bg-cyan-50 px-3 py-1 text-sm font-medium text-cyan-900">
-            <BadgeCheck className="h-4 w-4" />
-            内测开放，注册送 500 分钟
-          </div>
-          <h1 className="mt-6 text-3xl font-semibold leading-tight tracking-normal text-slate-950 sm:hidden">
-            把老师讲过的话，
-            <br />
-            完整留下来
-          </h1>
-          <h1 className="mt-6 hidden max-w-3xl text-5xl font-semibold leading-tight tracking-normal text-slate-950 sm:block lg:text-6xl">
-            把老师讲过的话，完整留下来
-          </h1>
-          <p className="mt-5 text-lg leading-8 text-slate-600 sm:hidden">
-            网课、课程、培训录音，先转成保真逐字稿；原话、语气和上下文都留下，再用 AI 整理重点。
-          </p>
-          <p className="mt-5 hidden max-w-2xl text-lg leading-8 text-slate-600 sm:block">
-            网课、课程、培训、会议录音，转成可校对、可整理、可导出的保真逐字稿。先保留原话、语气和上下文，再用 AI 帮你整理重点。
-          </p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Button
-              type="button"
-              size="lg"
-              className="h-12 bg-[#ff7a1a] px-6 text-base text-white shadow-sm hover:bg-[#ef6f15]"
-              onClick={() => setInviteDialogOpen(true)}
-            >
-              申请内测邀请码
-              <ArrowRight className="ml-2 h-5 w-5" />
-            </Button>
-            <Button asChild size="lg" variant="outline" className="h-12 border-slate-300 bg-white px-6 text-base">
-              <a href="#workspace">进入当前工作台</a>
-            </Button>
-          </div>
-          <div className="mt-8 grid max-w-2xl gap-3 sm:grid-cols-3">
-            <CommercialMetric label="内测额度" value="500 分钟" />
-            <CommercialMetric label="扣费方式" value="按分钟" />
-            <CommercialMetric label="资料保留" value="半年" />
-          </div>
-        </div>
-
-        <div
-          className="hidden min-w-0 rounded-lg border border-slate-200 bg-white p-3 shadow-2xl shadow-slate-200/80 sm:block lg:max-w-none"
-          style={{ width: "min(100%, calc(100vw - 48px))" }}
-        >
-          <div className="min-w-0 overflow-hidden rounded-md bg-slate-950 p-4 text-white">
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-              <div>
-                <p className="text-sm text-cyan-200">听课记工作台</p>
-                <h2 className="mt-1 text-xl font-semibold">课程逐字稿保真转写</h2>
-              </div>
-              <Badge className="bg-cyan-400 text-slate-950 hover:bg-cyan-400">正在转写</Badge>
-            </div>
-            <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-[170px_minmax(0,1fr)]">
-              <div className="rounded-md bg-white/8 p-3">
-                <p className="text-xs text-slate-300">剩余分钟</p>
-                <p className="mt-1 text-3xl font-semibold">486</p>
-                <div className="mt-4 h-2 rounded-full bg-white/10">
-                  <div className="h-2 w-4/5 rounded-full bg-cyan-300" />
-                </div>
-                <div className="mt-5 space-y-2 text-xs text-slate-300">
-                  <div className="flex items-center justify-between">
-                    <span>本次课程</span>
-                    <span>68 分钟</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>导出格式</span>
-                    <span>MD / TXT</span>
-                  </div>
-                </div>
-              </div>
-              <div className="min-w-0 rounded-md bg-white p-4 text-slate-950">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-slate-500">转写片段 12:36 - 13:48</p>
-                    <p className="mt-1 text-sm font-semibold">老师原话逐字保留</p>
-                  </div>
-                  <MessageSquareText className="h-5 w-5 text-cyan-600" />
-                </div>
-                <div className="mt-4 space-y-3 text-sm leading-6 text-slate-700">
-                  <p className="rounded-md border border-slate-200 bg-slate-50 p-3">
-                    “这个地方大家先不要急着背，先听我把逻辑讲完。你理解了以后，后面做题就会快很多。”
-                  </p>
-                  <p className="rounded-md border border-cyan-200 bg-cyan-50 p-3 text-cyan-950">
-                    AI 整理：本段强调先理解逻辑，再记忆知识点。适合整理到课程重点。
-                  </p>
-                </div>
-                <div className="mt-4 grid grid-cols-12 gap-1">
-                  {Array.from({ length: 24 }).map((_, index) => (
-                    <span
-                      key={index}
-                      className="rounded-sm bg-cyan-500"
-                      style={{ height: `${12 + ((index * 7) % 26)}px` }}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-slate-200 bg-white p-3 shadow-xl shadow-slate-200/70 sm:hidden">
-          <div className="rounded-md bg-slate-950 p-4 text-white">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm text-cyan-200">听课记工作台</p>
-                <h2 className="mt-1 text-lg font-semibold">课程逐字稿</h2>
-              </div>
-              <Badge className="hidden bg-cyan-400 text-slate-950 hover:bg-cyan-400 xs:inline-flex">转写中</Badge>
-            </div>
-            <div className="mt-5 rounded-md bg-white p-4 text-slate-950">
-              <p className="text-xs font-medium text-slate-500">转写片段 12:36 - 13:48</p>
-              <p className="mt-2 text-sm font-semibold">老师原话逐字保留</p>
-              <p className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-700">
-                “先听我把逻辑讲完，理解以后，后面做题会快很多。”
-              </p>
-            </div>
-            <div className="mt-4 grid grid-cols-12 gap-1">
-              {Array.from({ length: 24 }).map((_, index) => (
-                <span
-                  key={index}
-                  className="rounded-sm bg-cyan-400"
-                  style={{ height: `${10 + ((index * 5) % 22)}px` }}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="features" className="border-y border-slate-200 bg-white">
-        <div className="mx-auto grid w-full max-w-7xl gap-4 px-6 py-8 md:grid-cols-4">
-          <ScenarioCard icon={<FileText className="h-5 w-5" />} title="保真逐字稿" text="优先留下老师原话、停顿和上下文，不先替你改写成摘要。" />
-          <ScenarioCard icon={<Volume2 className="h-5 w-5" />} title="边听边校对" text="按片段回听、改字、补术语，适合课程和长录音慢慢打磨。" />
-          <ScenarioCard icon={<Sparkles className="h-5 w-5" />} title="再做 AI 整理" text="逐字稿确认后，再生成重点、提纲、复习笔记和导出稿。" />
-          <ScenarioCard icon={<ShieldCheck className="h-5 w-5" />} title="人工开通额度" text="内测阶段人工收款加分钟，先把真实付费用起来。" />
-        </div>
-      </section>
-
-      <section id="pricing" className="mx-auto w-full max-w-7xl px-6 py-12">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+      <div className="mx-auto w-full max-w-7xl px-6 py-8">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-sm font-medium text-cyan-700">按分钟购买，不绑复杂月费</p>
-            <h2 className="mt-2 text-3xl font-semibold tracking-normal text-slate-950">先用内测额度跑通课程场景</h2>
+            <h1 className="text-2xl font-semibold tracking-normal">项目</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {projectsQuery.isLoading
+                ? "正在加载..."
+                : projects.length === 0
+                ? "还没有项目。创建一个，开始上传课程或录音。"
+                : `共 ${projects.length} 个项目`}
+            </p>
           </div>
-          <Button type="button" variant="outline" className="w-fit border-slate-300 bg-white" onClick={() => setInviteDialogOpen(true)}>
-            联系开通额度
-          </Button>
-        </div>
-        <div className="mt-6 grid gap-4 md:grid-cols-3">
-          <PricingPlan title="内测体验" price="500 分钟" note="邀请码开通" items={["适合先试 3-5 节课程", "可导出 Markdown / TXT", "人工开通，暂不自动支付"]} featured />
-          <PricingPlan title="标准包" price="1000 分钟" note="129 元" items={["适合个人学习和课程复盘", "按实际音频分钟扣除", "分钟长期有效"]} />
-          <PricingPlan title="专业包" price="5000 分钟" note="499 元" items={["适合培训、课程团队", "统一平台 ASR 和 AI 配置", "需要时人工加量"]} />
-        </div>
-      </section>
-
-      <section id="workspace" className="bg-white">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-6 py-10">
-          <div className="flex flex-col gap-3 border-b border-slate-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-medium text-cyan-700">当前可用工作台</p>
-              <h2 className="mt-1 text-2xl font-semibold tracking-normal">继续处理你的录音项目</h2>
-              <p className="mt-2 text-sm text-slate-600">M6 只改首页和商业表达，原来的上传、转写、校对、导出入口仍在这里。</p>
-            </div>
-            <div className="flex gap-2">
-              <Button asChild variant="outline" className="border-slate-300 bg-white">
-                <Link to="/dictionaries">
-                  <BookOpen className="mr-2 h-4 w-4" />
-                  记忆
-                </Link>
-              </Button>
-              <Button asChild className="bg-slate-950 text-white hover:bg-slate-800">
-                <Link to="/projects/new">
-                  <Plus className="mr-2 h-4 w-4" />
-                  新建项目
-                </Link>
-              </Button>
-            </div>
-          </div>
-
-          {projectsQuery.isLoading && <p className="text-sm text-slate-500">正在加载项目...</p>}
-          {projectsQuery.isError && <p className="text-sm text-destructive">项目加载失败</p>}
-
-          <section className="grid gap-4 md:grid-cols-4">
-            <QuickEntryCard
-              title="上传音视频"
-              description={projects.length > 0 ? "进入最近项目上传文件" : "先创建项目再上传文件"}
-              icon={<Upload className="h-5 w-5" />}
-              to={uploadTarget}
-            />
-            <QuickEntryCard
-              title="新建项目"
-              description="为一组课程或录音建档"
-              icon={<Plus className="h-5 w-5" />}
-              to="/projects/new"
-            />
-            <QuickEntryCard
-              title="查看历史"
-              description="查看最近转写和项目列表"
-              icon={<Clock3 className="h-5 w-5" />}
-              to="#recent"
-            />
-            <QuickEntryCard
-              title="记忆词库"
-              description="维护专业词和个人记忆"
-              icon={<BookOpen className="h-5 w-5" />}
-              to="/dictionaries"
-            />
-          </section>
-
-          <section className={cn("grid gap-4", hasIncompleteSettings && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
-            <div id="recent" className="rounded-lg border border-slate-200 bg-white">
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-                <div>
-                  <h2 className="text-lg font-medium">最近转写</h2>
-                  <p className="text-xs text-slate-500">跨项目显示最近 3 条任务</p>
-                </div>
-                <a href="#projects" className="text-sm text-slate-500 hover:text-slate-950">
-                  查看全部
-                </a>
-              </div>
-              {recentJobsQuery.isLoading ? (
-                <p className="p-5 text-sm text-slate-500">正在加载最近转写...</p>
-              ) : recentJobs.length === 0 ? (
-                <p className="p-5 text-sm text-slate-500">暂无转写记录。上传音视频后这里会显示最新任务。</p>
-              ) : (
-                <div className="divide-y divide-slate-200">
-                  {visibleRecentJobs.map((job) => (
-                    <RecentJobRow key={job.id} job={job} />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {hasIncompleteSettings && (
-              <Link to="/settings" className="rounded-lg border border-slate-200 bg-white p-5 transition-colors hover:bg-slate-50">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-medium">系统状态</h2>
-                    <p className="mt-1 text-xs text-slate-500">检查 ASR、TOS、AI 配置</p>
-                  </div>
-                  <Settings className="h-5 w-5 text-slate-500" />
-                </div>
-                <div className="mt-4 space-y-3">
-                  {systemItems.map((item) => (
-                    <div key={item.label} className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
-                      <span>{item.label}</span>
-                      <span className={cn("inline-flex items-center gap-1 text-xs", item.ok ? "text-green-700" : "text-slate-500")}>
-                        <span className={cn("h-2 w-2 rounded-full", item.ok ? "bg-green-600" : "bg-slate-400")} />
-                        {item.ok ? "已配置" : "未完整"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </Link>
-            )}
-          </section>
-
-          {projects.length === 0 && !projectsQuery.isLoading && (
-            <section className="rounded-lg border border-dashed border-slate-300 p-8 text-center">
-              <h2 className="text-lg font-medium">还没有项目</h2>
-              <p className="mt-2 text-sm text-slate-500">先创建一个项目，再上传课程或录课视频。</p>
-              <Button asChild className="mt-5 bg-slate-950 text-white hover:bg-slate-800">
-                <Link to="/projects/new">创建第一个项目</Link>
-              </Button>
-            </section>
-          )}
-
-          <section id="projects" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-medium">项目列表</h2>
-                <p className="text-sm text-slate-500">列表模式适合项目多的时候快速扫一遍。</p>
-              </div>
+          <div className="flex items-center gap-2">
+            {projects.length > 0 && (
               <div className="flex rounded-md border border-slate-200 bg-white p-1">
                 <button
                   type="button"
@@ -630,26 +351,48 @@ export function ProjectListPage() {
                   卡片
                 </button>
               </div>
-            </div>
-            {projectViewMode === "card" ? (
-              <div className="grid gap-4 md:grid-cols-2">
-                {projects.map((project) => (
-                  <ProjectOverviewCard
-                    key={project.id}
-                    project={project}
-                    onOpen={() => navigate(`/projects/${project.id}`)}
-                    onDelete={(project) => {
-                      setProjectDeleteTarget(project);
-                      setProjectDeleteConfirm("");
-                    }}
-                  />
-                ))}
+            )}
+            <Button asChild className="bg-slate-950 text-white hover:bg-slate-800">
+              <Link to="/projects/new">
+                <Plus className="mr-2 h-4 w-4" />
+                新建项目
+              </Link>
+            </Button>
+          </div>
+        </div>
+
+        {hasIncompleteSettings && (
+          <Link
+            to="/settings"
+            className="mt-5 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 hover:bg-amber-100"
+          >
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4" />
+              部分配置未完成：{incompleteItems.map((item) => item.label).join("、")}。点击前往设置。
+            </span>
+            <Settings className="h-4 w-4 text-amber-700" />
+          </Link>
+        )}
+
+        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <section>
+            {projectsQuery.isError && <p className="text-sm text-destructive">项目加载失败</p>}
+
+            {projects.length === 0 && !projectsQuery.isLoading && (
+              <div className="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center">
+                <h2 className="text-base font-medium">还没有项目</h2>
+                <p className="mt-2 text-sm text-slate-500">先创建一个项目，再上传课程或录课视频。</p>
+                <Button asChild className="mt-5 bg-slate-950 text-white hover:bg-slate-800">
+                  <Link to="/projects/new">创建第一个项目</Link>
+                </Button>
               </div>
-            ) : (
-              <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                <div className="divide-y divide-slate-200">
+            )}
+
+            {projects.length > 0 &&
+              (projectViewMode === "card" ? (
+                <div className="grid gap-4 md:grid-cols-2">
                   {projects.map((project) => (
-                    <ProjectOverviewListRow
+                    <ProjectOverviewCard
                       key={project.id}
                       project={project}
                       onOpen={() => navigate(`/projects/${project.id}`)}
@@ -660,23 +403,46 @@ export function ProjectListPage() {
                     />
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                  <div className="divide-y divide-slate-200">
+                    {projects.map((project) => (
+                      <ProjectOverviewListRow
+                        key={project.id}
+                        project={project}
+                        onOpen={() => navigate(`/projects/${project.id}`)}
+                        onDelete={(project) => {
+                          setProjectDeleteTarget(project);
+                          setProjectDeleteConfirm("");
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
           </section>
-        </div>
-      </section>
 
-      <footer className="border-t border-slate-200 bg-slate-950 px-6 py-8 text-white">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-lg font-semibold">听课记</p>
-            <p className="mt-1 text-sm text-slate-400">先留下原话，再整理成知识。</p>
-          </div>
-          <Button type="button" className="w-fit bg-white text-slate-950 hover:bg-slate-100" onClick={() => setInviteDialogOpen(true)}>
-            申请邀请码
-          </Button>
+          <aside>
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-4 py-3">
+                <h2 className="text-sm font-medium">最近转写</h2>
+                <p className="text-xs text-slate-500">跨项目最近 3 条任务</p>
+              </div>
+              {recentJobsQuery.isLoading ? (
+                <p className="px-4 py-6 text-sm text-slate-500">加载中...</p>
+              ) : recentJobs.length === 0 ? (
+                <p className="px-4 py-6 text-sm text-slate-500">暂无转写记录。</p>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {visibleRecentJobs.map((job) => (
+                    <RecentJobRow key={job.id} job={job} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
         </div>
-      </footer>
+      </div>
 
       {projectDeleteTarget && (
         <ProjectDeleteDialog
@@ -692,7 +458,6 @@ export function ProjectListPage() {
           onConfirm={() => deleteMutation.mutate(projectDeleteTarget)}
         />
       )}
-      {inviteDialogOpen && <InviteDialog onClose={() => setInviteDialogOpen(false)} />}
       {projectToast && (
         <div
           className={cn(
@@ -704,116 +469,6 @@ export function ProjectListPage() {
         </div>
       )}
     </main>
-  );
-}
-
-function CommercialMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border border-slate-200 bg-white px-4 py-3 shadow-sm">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-slate-950">{value}</p>
-    </div>
-  );
-}
-
-function ScenarioCard({ icon, title, text }: { icon: ReactNode; title: string; text: string }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white p-5">
-      <div className="flex h-10 w-10 items-center justify-center rounded-md bg-cyan-50 text-cyan-700">{icon}</div>
-      <h3 className="mt-4 text-base font-semibold text-slate-950">{title}</h3>
-      <p className="mt-2 text-sm leading-6 text-slate-600">{text}</p>
-    </div>
-  );
-}
-
-function PricingPlan({
-  title,
-  price,
-  note,
-  items,
-  featured,
-}: {
-  title: string;
-  price: string;
-  note: string;
-  items: string[];
-  featured?: boolean;
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border bg-white p-6 shadow-sm",
-        featured ? "border-cyan-300 ring-1 ring-cyan-200" : "border-slate-200"
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-semibold text-slate-950">{title}</h3>
-          <p className="mt-1 text-sm text-slate-500">{note}</p>
-        </div>
-        {featured && <Badge className="bg-cyan-100 text-cyan-900 hover:bg-cyan-100">推荐试用</Badge>}
-      </div>
-      <p className="mt-5 text-3xl font-semibold text-slate-950">{price}</p>
-      <div className="mt-5 space-y-3">
-        {items.map((item) => (
-          <div key={item} className="flex gap-2 text-sm leading-6 text-slate-600">
-            <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-cyan-600" />
-            <span>{item}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function InviteDialog({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 px-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-2xl">
-        <div className="flex h-11 w-11 items-center justify-center rounded-md bg-cyan-50 text-cyan-700">
-          <BadgeCheck className="h-6 w-6" />
-        </div>
-        <h2 className="mt-4 text-xl font-semibold tracking-normal text-slate-950">申请听课记内测邀请码</h2>
-        <p className="mt-3 text-sm leading-6 text-slate-600">
-          当前版本先采用人工开通。联系运营人员获取邀请码，开通后默认赠送 500 分钟转写额度。
-        </p>
-        <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-          <p className="font-medium text-slate-950">M7 会接入：</p>
-          <p className="mt-1">邀请码注册、用户数据隔离、手机号登录入口。</p>
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button type="button" variant="outline" className="border-slate-300 bg-white" onClick={onClose}>
-            先看看
-          </Button>
-          <Button type="button" className="bg-slate-950 text-white hover:bg-slate-800" onClick={onClose}>
-            我知道了
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function QuickEntryCard({
-  title,
-  description,
-  icon,
-  to,
-}: {
-  title: string;
-  description: string;
-  icon: ReactNode;
-  to: string;
-}) {
-  return (
-    <Link
-      to={to}
-      className="rounded-lg border bg-card p-5 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">{icon}</div>
-      <h2 className="mt-4 text-lg font-medium">{title}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-    </Link>
   );
 }
 
