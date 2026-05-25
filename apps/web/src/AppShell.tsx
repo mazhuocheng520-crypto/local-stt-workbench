@@ -4,7 +4,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { SearchDialog } from "./components/SearchDialog";
 import { AuditHistory } from "./components/AuditHistory";
 
-const ProjectListPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectListPage })));
+const ProjectListPage = lazy(() => import("./pages/project-list").then((module) => ({ default: module.ProjectListPage })));
 const NewProjectPage = lazy(() => import("./pages/new-project").then((module) => ({ default: module.NewProjectPage })));
 const ProjectDetailPage = lazy(() => import("./App").then((module) => ({ default: module.ProjectDetailPage })));
 const DictionaryListPage = lazy(() => import("./pages/dictionary-list").then((module) => ({ default: module.DictionaryListPage })));
