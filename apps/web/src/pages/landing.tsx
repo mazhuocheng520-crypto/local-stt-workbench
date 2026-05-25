@@ -1,14 +1,10 @@
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
-  BookOpen,
   CheckCircle2,
-  Database,
   Download,
   FileAudio,
-  FileText,
   Github,
-  HardDrive,
   PencilLine,
   ShieldCheck,
   Sparkles,
@@ -17,7 +13,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarketingLayout } from "@/components/marketing-layout";
-import { StatusPill } from "@/components/status-pill";
 import { useDocumentTitle } from "./_shared";
 
 const capabilities = [
@@ -49,22 +44,22 @@ const featureBlocks = [
   {
     title: "专业词典 + 个人记忆",
     text: "把品牌词、人名、地名、业务背景和常用表达放进记忆中心，校对和 AI 整理时更贴近你的真实语境。",
-    icon: BookOpen,
+    image: "/marketing/feature-memory.png",
   },
   {
     title: "项目分组管理",
     text: "每组课程、访谈或会议都能单独建项目，资料、音频、术语和转写历史不会混在一起。",
-    icon: Database,
+    image: "/marketing/feature-projects.png",
   },
   {
     title: "工作台式校对",
     text: "转写结果按片段显示，当前播放段高亮，改过的内容保留历史，适合长时间认真处理。",
-    icon: FileText,
+    image: "/marketing/feature-proofread.png",
   },
   {
     title: "本地数据可控",
     text: "项目元数据保存在本机 SQLite，上传文件留在本机项目目录；只有转写所需音频会按配置走你的服务商。",
-    icon: HardDrive,
+    image: "/marketing/feature-local.png",
   },
 ] as const;
 
@@ -76,74 +71,30 @@ const faqItems = [
   ["能用 OpenAI Whisper 吗？", "当前主线是豆包 ASR。后续可以在 provider 层扩展 Whisper 或本地模型。"],
 ] as const;
 
-function ProductMockup() {
-  return (
-    <div className="rounded-2xl border border-border bg-card p-2 shadow-2xl shadow-zinc-900/10 dark:shadow-black/40">
-      <div className="rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-          <span className="h-3 w-3 rounded-full bg-rose-400" />
-          <span className="h-3 w-3 rounded-full bg-amber-400" />
-          <span className="h-3 w-3 rounded-full bg-emerald-400" />
-          <span className="ml-3 text-xs text-muted-foreground">本地工作台</span>
-        </div>
-        <div className="grid gap-0 md:grid-cols-[180px_minmax(0,1fr)]">
-          <div className="hidden border-r border-border bg-muted/30 p-4 md:block">
-            <div className="mb-5 h-8 w-28 rounded-lg bg-primary/15" />
-            {["项目", "记忆", "设置"].map((item, index) => (
-              <div
-                key={item}
-                className={`mb-2 h-9 rounded-lg ${index === 0 ? "bg-primary text-primary-foreground" : "bg-background"}`}
-              />
-            ))}
-          </div>
-          <div className="p-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="h-6 w-40 rounded bg-foreground/12" />
-                <div className="mt-3 h-3 w-64 max-w-full rounded bg-muted" />
-              </div>
-              <div className="h-9 w-24 rounded-lg bg-primary" />
-            </div>
-            <div className="mt-6 grid gap-3">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <div key={index} className="rounded-xl border border-border bg-card p-4">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="h-4 w-48 max-w-full rounded bg-foreground/12" />
-                      <div className="mt-3 h-3 w-72 max-w-full rounded bg-muted" />
-                    </div>
-                    <StatusPill tone={index === 0 ? "info" : index === 1 ? "success" : "neutral"}>
-                      {index === 0 ? "处理中" : index === 1 ? "已完成" : "待处理"}
-                    </StatusPill>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function LandingPage() {
   useDocumentTitle("听课记 · 本地版");
 
   return (
     <MarketingLayout>
       <main>
-        <section id="product" className="relative overflow-hidden">
-          <div className="brand-grid pointer-events-none absolute inset-0 opacity-70" />
-          <div className="relative mx-auto grid min-h-[calc(100vh-4rem)] w-full max-w-7xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] lg:px-8">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm text-muted-foreground shadow-sm">
-                <ShieldCheck className="h-4 w-4 text-primary" />
+        <section id="product" className="relative overflow-hidden border-b border-border bg-slate-950">
+          <img
+            src="/marketing/hero-poster.png"
+            alt=""
+            className="absolute inset-y-0 right-0 h-full w-full object-cover opacity-45 sm:opacity-65 lg:w-[72%]"
+          />
+          <div className="absolute inset-0 bg-[linear-gradient(90deg,#ffffff_0%,rgba(255,255,255,0.95)_34%,rgba(255,255,255,0.58)_58%,rgba(255,255,255,0.12)_100%)] dark:bg-[linear-gradient(90deg,hsl(var(--background))_0%,hsl(var(--background)/0.92)_34%,hsl(var(--background)/0.62)_58%,hsl(var(--background)/0.14)_100%)]" />
+          <div className="brand-grid pointer-events-none absolute inset-0 opacity-45" />
+          <div className="relative mx-auto grid min-h-[calc(100svh-4rem)] w-full max-w-7xl items-center gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[minmax(0,0.88fr)_minmax(360px,1.12fr)] lg:px-8">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200/80 bg-white/80 px-3 py-1 text-sm text-slate-600 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/10 dark:text-slate-200">
+                <ShieldCheck className="h-4 w-4 text-cyan-600 dark:text-cyan-300" />
                 本地运行 · 数据不出本机
               </div>
-              <h1 className="mt-7 max-w-4xl text-4xl font-semibold leading-[1.08] tracking-normal text-foreground sm:text-5xl lg:text-6xl">
+              <h1 className="mt-7 break-words text-[2rem] font-semibold leading-[1.12] tracking-normal text-slate-950 [text-wrap:balance] sm:text-5xl sm:leading-[1.08] lg:text-6xl dark:text-white">
                 把录音变成可以慢慢校对的逐字稿
               </h1>
-              <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">
+              <p className="mt-6 break-words text-base leading-7 text-slate-600 sm:text-lg sm:leading-8 dark:text-slate-200">
                 课程、访谈、会议录音上传到本机，自动转 MP3、走豆包 ASR、边听边改、AI 整理。全程在你电脑上完成。
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -160,16 +111,16 @@ export function LandingPage() {
                   </a>
                 </Button>
               </div>
-              <div className="mt-7 flex flex-wrap gap-3 text-sm text-muted-foreground">
+              <div className="mt-7 flex flex-wrap gap-3 text-sm text-slate-600 dark:text-slate-200">
                 {["单机部署", "数据本地 SQLite", "开源 MIT"].map((item) => (
                   <span key={item} className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-300" />
                     {item}
                   </span>
                 ))}
               </div>
             </div>
-            <ProductMockup />
+            <div className="hidden lg:block" aria-hidden="true" />
           </div>
         </section>
 
@@ -214,25 +165,26 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-7xl space-y-24 px-4 py-28 sm:px-6 lg:px-8">
+        <section className="mx-auto w-full max-w-7xl space-y-16 px-4 py-24 sm:px-6 lg:px-8">
           {featureBlocks.map((item, index) => {
-            const Icon = item.icon;
+            const imageOnLeft = index % 2 === 1;
             return (
-              <div key={item.title} className="grid items-center gap-8 lg:grid-cols-2">
-                <div className={index % 2 === 1 ? "lg:order-2" : undefined}>
+              <div
+                key={item.title}
+                className="grid items-center gap-8 rounded-2xl border border-border bg-card/70 p-4 shadow-sm shadow-indigo-950/5 backdrop-blur sm:p-6 lg:grid-cols-2"
+              >
+                <div className={imageOnLeft ? "lg:order-2 lg:pl-6" : "lg:pr-6"}>
                   <p className="text-sm font-medium text-primary">能力 {index + 1}</p>
                   <h2 className="mt-3 text-3xl font-semibold tracking-normal">{item.title}</h2>
                   <p className="mt-4 max-w-xl text-base leading-7 text-muted-foreground">{item.text}</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                    <Icon className="h-8 w-8" />
-                  </div>
-                  <div className="mt-8 space-y-3">
-                    {Array.from({ length: 4 }).map((_, lineIndex) => (
-                      <div key={lineIndex} className="h-3 rounded-full bg-muted" style={{ width: `${92 - lineIndex * 12}%` }} />
-                    ))}
-                  </div>
+                <div className={imageOnLeft ? "lg:order-1" : undefined}>
+                  <img
+                    src={item.image}
+                    alt=""
+                    className="aspect-[754/318] w-full rounded-xl border border-indigo-100/70 object-cover shadow-lg shadow-indigo-950/10 dark:border-white/10"
+                    loading="lazy"
+                  />
                 </div>
               </div>
             );
