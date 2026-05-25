@@ -1,0 +1,385 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+type DbModule = typeof import("../src/db/client.js");
+type SchemaModule = typeof import("../src/db/schema.js");
+
+let app: FastifyInstance;
+let tempDataDir: string;
+let db: DbModule["db"];
+let closeDatabase: DbModule["closeDatabase"];
+let schema: SchemaModule;
+
+const ids = {
+  projectId: "",
+  mediaId: "",
+  jobId: "",
+  segmentId: "",
+  dictionaryId: "",
+  entryId: "",
+  termId: "",
+  revisionId: "",
+  correctionId: "",
+};
+
+describe("api routes", () => {
+  beforeAll(async () => {
+    tempDataDir = await mkdtemp(join(tmpdir(), "local-stt-api-"));
+    process.env.DATA_DIR = tempDataDir;
+
+    const appModule = await import("../src/app.js");
+    const dbModule = await import("../src/db/client.js");
+    schema = await import("../src/db/schema.js");
+    db = dbModule.db;
+    closeDatabase = dbModule.closeDatabase;
+    app = await appModule.createApp({ cleanLogs: false, logger: false, startPoller: false });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    closeDatabase();
+    delete process.env.DATA_DIR;
+    await rm(tempDataDir, { recursive: true, force: true });
+  });
+
+  it("covers health, projects and settings happy paths", async () => {
+    const health = await app.inject({ method: "GET", url: "/api/health" });
+    expect(health.statusCode).toBe(200);
+    expect(health.json()).toMatchObject({ ok: true, service: "api", db: "ok" });
+
+    const createProject = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      payload: {
+        name: "集成测试项目",
+        description: "用于 API 集成测试",
+        projectType: "课程",
+        speaker: "测试讲师",
+      },
+    });
+    expect(createProject.statusCode).toBe(201);
+    ids.projectId = createProject.json<{ id: string }>().id;
+    expect(ids.projectId).toMatch(/^[0-9a-f-]{36}$/);
+
+    const listProjects = await app.inject({ method: "GET", url: "/api/projects" });
+    expect(listProjects.statusCode).toBe(200);
+    expect(listProjects.json<Array<{ id: string }>>()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: ids.projectId })])
+    );
+
+    const getProject = await app.inject({ method: "GET", url: `/api/projects/${ids.projectId}` });
+    expect(getProject.statusCode).toBe(200);
+    expect(getProject.json()).toMatchObject({ id: ids.projectId, name: "集成测试项目" });
+
+    const settings = await app.inject({ method: "GET", url: "/api/settings" });
+    expect(settings.statusCode).toBe(200);
+    expect(settings.json()).toHaveProperty("settings");
+
+    const updateSettings = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { settings: { activeTranscriptProvider: "volcengine" } },
+    });
+    expect(updateSettings.statusCode).toBe(200);
+    expect(updateSettings.json()).toHaveProperty("settings");
+  });
+
+  it("returns route validation errors consistently", async () => {
+    const invalidProject = await app.inject({ method: "GET", url: "/api/projects/not-a-uuid" });
+    expect(invalidProject.statusCode).toBe(400);
+    expect(invalidProject.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+
+    const missingProject = await app.inject({ method: "GET", url: `/api/projects/${randomUUID()}` });
+    expect(missingProject.statusCode).toBe(404);
+
+    const invalidSettings = await app.inject({ method: "PUT", url: "/api/settings", payload: {} });
+    expect(invalidSettings.statusCode).toBe(400);
+  });
+
+  it("covers dictionary CRUD and import helpers through HTTP", async () => {
+    const createDictionary = await app.inject({
+      method: "POST",
+      url: "/api/dictionaries",
+      payload: { name: "集成测试词典", scope: "global", description: "测试词典" },
+    });
+    expect(createDictionary.statusCode).toBe(201);
+    ids.dictionaryId = createDictionary.json<{ id: string }>().id;
+
+    const createEntry = await app.inject({
+      method: "POST",
+      url: `/api/dictionaries/${ids.dictionaryId}/entries`,
+      payload: { pattern: "豆包", replacement: "豆包", matchType: "exact" },
+    });
+    expect(createEntry.statusCode).toBe(201);
+    ids.entryId = createEntry.json<{ id: string }>().id;
+
+    const listEntries = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/entries?q=豆` });
+    expect(listEntries.statusCode).toBe(200);
+    expect(listEntries.json()).toMatchObject({ total: 1 });
+
+    const dryRun = await app.inject({
+      method: "POST",
+      url: `/api/dictionaries/${ids.dictionaryId}/entries/bulk?dryRun=true`,
+      payload: { entries: [{ pattern: "豆包", replacement: "豆包", matchType: "exact" }] },
+    });
+    expect(dryRun.statusCode).toBe(200);
+    expect(dryRun.json()).toMatchObject({ total: 1, conflictCount: 1 });
+
+    const exportCsv = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/export` });
+    expect(exportCsv.statusCode).toBe(200);
+    expect(exportCsv.headers["content-type"]).toContain("text/csv");
+
+    const duplicateDictionary = await app.inject({
+      method: "POST",
+      url: "/api/dictionaries",
+      payload: { name: "集成测试词典", scope: "global" },
+    });
+    expect(duplicateDictionary.statusCode).toBe(400);
+  });
+
+  it("covers personal memory, project terms and search", async () => {
+    const emptyMemory = await app.inject({ method: "GET", url: "/api/personal-memory" });
+    expect(emptyMemory.statusCode).toBe(200);
+    expect(emptyMemory.json()).toHaveProperty("content");
+
+    const updateMemory = await app.inject({
+      method: "PUT",
+      url: "/api/personal-memory",
+      payload: { content: "常用表达：集成测试" },
+    });
+    expect(updateMemory.statusCode).toBe(200);
+    expect(updateMemory.json()).toMatchObject({ content: "常用表达：集成测试" });
+
+    const createTerms = await app.inject({
+      method: "POST",
+      url: `/api/projects/${ids.projectId}/terms`,
+      payload: { terms: ["火山引擎", "转写"] },
+    });
+    expect(createTerms.statusCode).toBe(201);
+    const terms = createTerms.json<{ items: Array<{ id: string; term: string }> }>().items;
+    ids.termId = terms[0]!.id;
+
+    const patchTerm = await app.inject({
+      method: "PATCH",
+      url: `/api/terms/${ids.termId}`,
+      payload: { enabled: false },
+    });
+    expect(patchTerm.statusCode).toBe(200);
+    expect(patchTerm.json()).toMatchObject({ id: ids.termId, enabled: false });
+
+    const bulkToDictionary = await app.inject({
+      method: "POST",
+      url: `/api/projects/${ids.projectId}/terms/bulk-to-dict`,
+      payload: { termIds: [ids.termId], targetDictId: ids.dictionaryId },
+    });
+    expect(bulkToDictionary.statusCode).toBe(200);
+    expect(bulkToDictionary.json()).toMatchObject({ total: 1 });
+
+    const listAssets = await app.inject({ method: "GET", url: `/api/projects/${ids.projectId}/assets` });
+    expect(listAssets.statusCode).toBe(200);
+    expect(listAssets.json()).toEqual([]);
+
+    const search = await app.inject({ method: "GET", url: "/api/search?q=集成&type=all" });
+    expect(search.statusCode).toBe(200);
+    expect(search.json()).toHaveProperty("projects");
+
+    const invalidSearch = await app.inject({ method: "GET", url: "/api/search" });
+    expect(invalidSearch.statusCode).toBe(400);
+  });
+
+  it("covers transcript, revision and error-correction routes", async () => {
+    seedTranscriptFixture();
+
+    const job = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}` });
+    expect(job.statusCode).toBe(200);
+    expect(job.json()).toMatchObject({ id: ids.jobId, mediaFileId: ids.mediaId, status: "succeeded" });
+
+    const segments = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/segments?limit=10` });
+    expect(segments.statusCode).toBe(200);
+    expect(segments.json<Array<{ id: string }>>()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: ids.segmentId })])
+    );
+
+    const updateSegment = await app.inject({
+      method: "PATCH",
+      url: `/api/segments/${ids.segmentId}`,
+      payload: { editedText: "玉米新品种介绍" },
+    });
+    expect(updateSegment.statusCode).toBe(200);
+    expect(updateSegment.json()).toMatchObject({ id: ids.segmentId, edited: true });
+
+    const frequentTerms = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/frequent-terms?threshold=1` });
+    expect(frequentTerms.statusCode).toBe(200);
+    expect(Array.isArray(frequentTerms.json())).toBe(true);
+
+    const batchReplace = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/segments/batch-replace`,
+      payload: { from: "新品种", to: "测试品种" },
+    });
+    expect(batchReplace.statusCode).toBe(200);
+    expect(batchReplace.json()).toMatchObject({ updatedCount: 1 });
+
+    const exportTxt = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/export`,
+      payload: { format: "txt" },
+    });
+    expect(exportTxt.statusCode).toBe(200);
+    expect(exportTxt.body).toContain("测试品种");
+
+    const revisionEstimate = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/revisions/estimate`,
+      payload: { mode: "fluent" },
+    });
+    expect(revisionEstimate.statusCode).toBe(200);
+    expect(revisionEstimate.json()).toMatchObject({ segmentCount: 1, mode: "fluent" });
+
+    const revisionList = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/revisions` });
+    expect(revisionList.statusCode).toBe(200);
+    expect(revisionList.json()).toEqual(expect.arrayContaining([expect.objectContaining({ id: ids.revisionId })]));
+
+    const revision = await app.inject({ method: "GET", url: `/api/revisions/${ids.revisionId}` });
+    expect(revision.statusCode).toBe(200);
+    expect(revision.json()).toMatchObject({ id: ids.revisionId, status: "succeeded" });
+
+    const updateDiff = await app.inject({
+      method: "PATCH",
+      url: `/api/revisions/${ids.revisionId}/diff`,
+      payload: { items: [{ segmentId: ids.segmentId, accepted: true }] },
+    });
+    expect(updateDiff.statusCode).toBe(200);
+
+    const applyRevision = await app.inject({ method: "POST", url: `/api/revisions/${ids.revisionId}/apply` });
+    expect(applyRevision.statusCode).toBe(200);
+    expect(applyRevision.json()).toMatchObject({ applied: 1 });
+
+    const corrections = await app.inject({ method: "GET", url: "/api/error-corrections?status=pending" });
+    expect(corrections.statusCode).toBe(200);
+    const correctionItems = corrections.json<{ items: Array<{ id: string }> }>().items;
+    expect(correctionItems.length).toBeGreaterThan(0);
+    ids.correctionId = correctionItems[0]!.id;
+
+    const addCorrectionToDictionary = await app.inject({
+      method: "POST",
+      url: `/api/error-corrections/${ids.correctionId}/add-to-dictionary`,
+      payload: { dictId: ids.dictionaryId, word: "玉米" },
+    });
+    expect(addCorrectionToDictionary.statusCode).toBe(200);
+    expect(addCorrectionToDictionary.json()).toMatchObject({ id: ids.correctionId, status: "added" });
+
+    const ignoreMissingCorrection = await app.inject({
+      method: "POST",
+      url: `/api/error-corrections/${randomUUID()}/ignore`,
+    });
+    expect(ignoreMissingCorrection.statusCode).toBe(404);
+  });
+
+  it("covers audit route output after mutations", async () => {
+    const logs = await app.inject({ method: "GET", url: "/api/audit-logs?limit=20" });
+    expect(logs.statusCode).toBe(200);
+    expect(logs.json<{ logs: unknown[]; total: number }>()).toMatchObject({ limit: 20, offset: 0 });
+    expect(logs.json<{ logs: unknown[]; total: number }>().total).toBeGreaterThan(0);
+
+    const stats = await app.inject({ method: "GET", url: "/api/audit-logs/stats" });
+    expect(stats.statusCode).toBe(200);
+    expect(stats.json()).toHaveProperty("byAction");
+
+    const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=revision" });
+    expect(invalidAuditFilter.statusCode).toBe(400);
+  });
+});
+
+function seedTranscriptFixture() {
+  const timestamp = new Date().toISOString();
+  ids.mediaId = randomUUID();
+  ids.jobId = randomUUID();
+  ids.segmentId = randomUUID();
+  ids.revisionId = randomUUID();
+
+  db.insert(schema.mediaFiles)
+    .values({
+      id: ids.mediaId,
+      projectId: ids.projectId,
+      originalName: "集成测试音频.mp3",
+      originalPath: join(tempDataDir, "raw", "fixture.mp3"),
+      audioPath: null,
+      audioSizeBytes: 1024,
+      mimeType: "audio/mpeg",
+      sizeBytes: 1024,
+      durationSec: 12,
+      status: "converted",
+      errorMessage: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    .run();
+
+  db.insert(schema.transcriptJobs)
+    .values({
+      id: ids.jobId,
+      mediaFileId: ids.mediaId,
+      provider: "test",
+      providerTaskId: "test-task",
+      transport: "standard",
+      status: "succeeded",
+      errorMessage: null,
+      startedAt: timestamp,
+      finishedAt: timestamp,
+      rawResultJson: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    .run();
+
+  db.insert(schema.transcriptSegments)
+    .values({
+      id: ids.segmentId,
+      transcriptJobId: ids.jobId,
+      idx: 0,
+      startMs: 0,
+      endMs: 3000,
+      originalText: "玉米原品种介绍",
+      editedText: null,
+      edited: false,
+      updatedAt: timestamp,
+    })
+    .run();
+
+  db.insert(schema.transcriptRevisions)
+    .values({
+      id: ids.revisionId,
+      jobId: ids.jobId,
+      scope: "full",
+      mode: "fluent",
+      targetSegmentId: null,
+      status: "succeeded",
+      provider: "test",
+      model: "test-model",
+      diff: JSON.stringify([
+        {
+          segmentId: ids.segmentId,
+          originalText: "玉米新品种介绍",
+          revisedText: "玉米测试品种介绍",
+          accepted: null,
+          kind: "revision",
+          note: null,
+        },
+      ]),
+      contentJson: null,
+      resultJson: null,
+      tokensUsed: 10,
+      estimatedCost: 0.001,
+      finalCost: 0.001,
+      errorMessage: null,
+      createdAt: timestamp,
+      finishedAt: timestamp,
+    })
+    .run();
+}

@@ -195,6 +195,7 @@ function addColumnIfMissing(tableName: string, columnName: string, definition: s
 
 // 定期执行 WAL checkpoint，防止文件膨胀
 const checkpointIntervalMs = 5 * 60 * 1000; // 5 分钟
+const shouldRunDatabaseTimers = process.env.NODE_ENV !== "test" && process.env.VITEST !== "true";
 
 function runWALCheckpoint() {
   try {
@@ -204,17 +205,20 @@ function runWALCheckpoint() {
   }
 }
 
-// 启动后先执行一次
-const initialCheckpointTimer = setTimeout(() => runWALCheckpoint(), 1000);
-initialCheckpointTimer.unref();
+// 启动后先执行一次，然后定期执行。测试环境禁用，避免 Windows 临时库文件清理时被计时器占用。
+const initialCheckpointTimer = shouldRunDatabaseTimers ? setTimeout(() => runWALCheckpoint(), 1000) : null;
+initialCheckpointTimer?.unref();
 
-// 定期执行
-const checkpointTimer = setInterval(() => runWALCheckpoint(), checkpointIntervalMs);
-checkpointTimer.unref();
+const checkpointTimer = shouldRunDatabaseTimers ? setInterval(() => runWALCheckpoint(), checkpointIntervalMs) : null;
+checkpointTimer?.unref();
 
 export function closeDatabaseTimers() {
-  clearTimeout(initialCheckpointTimer);
-  clearInterval(checkpointTimer);
+  if (initialCheckpointTimer) {
+    clearTimeout(initialCheckpointTimer);
+  }
+  if (checkpointTimer) {
+    clearInterval(checkpointTimer);
+  }
 }
 
 export function closeDatabase() {
