@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Upload } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Settings, Upload } from "lucide-react";
 import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptTransport } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -94,12 +94,18 @@ export function ProjectDetailPage() {
             {projectQuery.data?.description || "暂无描述"}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button asChild variant="outline">
-            <Link to="/dictionaries">记忆</Link>
+        <div className="flex items-center gap-1">
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/dictionaries" title="管理词典和个人记忆">
+              <BookOpen className="mr-2 h-4 w-4" />
+              记忆
+            </Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link to="/settings">设置</Link>
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/settings">
+              <Settings className="mr-2 h-4 w-4" />
+              设置
+            </Link>
           </Button>
         </div>
       </header>
