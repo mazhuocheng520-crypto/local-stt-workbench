@@ -378,6 +378,14 @@ export function JobPage() {
     onError: (error) => setToast({ tone: "error", message: toUserErrorMessage(error, "应用修订失败") }),
   });
 
+  useEffect(() => {
+    if (!toast || toast.tone !== "error") {
+      return;
+    }
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
   const selectedRevisionCanApply = selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "fluent";
   const anyRevisionBusy = (revisionsQuery.data ?? []).some(
     (revision) => revision.status === "pending" || revision.status === "running"

@@ -54,6 +54,9 @@ import {
 } from "@local-stt/shared";
 import { readFriendlyResponseError, readFriendlyXhrError, toUserErrorMessage } from "./error-messages";
 
+const maxMediaUploadBytes = 2 * 1024 * 1024 * 1024;
+const maxProjectAssetUploadBytes = 50 * 1024 * 1024;
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && !headers.has("Content-Type")) {
@@ -569,6 +572,11 @@ export async function applyRevision(id: string): Promise<{ applied: number }> {
 
 export function uploadMedia(projectId: string, file: File, onProgress: (progress: number) => void): Promise<MediaFile> {
   return new Promise((resolve, reject) => {
+    if (file.size > maxMediaUploadBytes) {
+      reject(new Error("文件不能超过 2GB，请先压缩或拆分后再上传。"));
+      return;
+    }
+
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     formData.append("file", file);
@@ -600,6 +608,11 @@ export function uploadMedia(projectId: string, file: File, onProgress: (progress
 
 export function uploadProjectAsset(projectId: string, file: File, onProgress: (progress: number) => void): Promise<ProjectAsset> {
   return new Promise((resolve, reject) => {
+    if (file.size > maxProjectAssetUploadBytes) {
+      reject(new Error("参考资料不能超过 50MB，请先压缩后再上传。"));
+      return;
+    }
+
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     formData.append("file", file);

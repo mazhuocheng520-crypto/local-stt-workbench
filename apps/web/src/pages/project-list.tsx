@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, BookOpen, LayoutGrid, List, Plus, Settings, Trash2 } from "lucide-react";
@@ -64,6 +64,14 @@ export function ProjectListPage() {
     localStorage.setItem("projectList.viewMode", mode);
   };
 
+  useEffect(() => {
+    if (!projectToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => setProjectToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [projectToast]);
+
   return (
     <main className="min-h-screen bg-[#f6f8fb] text-slate-950">
       <header className="border-b border-slate-200 bg-white">
@@ -76,7 +84,7 @@ export function ProjectListPage() {
           </Link>
           <div className="flex items-center gap-1">
             <Button asChild variant="ghost" size="sm">
-              <Link to="/dictionaries">
+              <Link to="/dictionaries" title="管理词典和个人记忆">
                 <BookOpen className="mr-2 h-4 w-4" />
                 记忆
               </Link>
