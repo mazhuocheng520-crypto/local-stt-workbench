@@ -6,6 +6,7 @@
 ## 总览
 - 自检起点 commit：`ae7beae`
 - 自动修复终点 commit：`c807899`
+- 报告初稿 commit：`646fe1d`
 - 自动修复 25 条：集中在术语降门槛、按钮触控目标、toast 停留时间、错误友好化、删除确认、中文字体和对比度
 - 移交清单 20 条：涉及产品流程、后端进度、数据库软删除、全局样式系统和设计决策
 
@@ -92,9 +93,10 @@
 | 类型 | `pnpm typecheck` | 通过 |
 | Lint | `cd apps/web && pnpm lint` | 通过 |
 | 测试 | `pnpm test` | 通过 |
-| 构建 | `pnpm build` | 待最终验证 |
-| 启动 | `pnpm dev` + curl | 待最终验证 |
-| 工作树 | `git status --short` | 待最终验证 |
+| 构建 | `pnpm build` | 通过 |
+| 启动 | `pnpm dev` + curl `5173 / 5174` | 通过，检查后已停止服务 |
+| 浏览器烟测 | `webapp-testing` + Playwright | 未跑通：本机 Python 缺少 `playwright` 包，非应用错误 |
+| 工作树 | `git status --short` | 通过 |
 | 清单文件 | `test -f ACCESSIBILITY_PROPOSALS.md` | 通过 |
 
 ## 维度对账
@@ -116,4 +118,3 @@
 | 视觉层次 | 2 | 2 | 4 |
 | 中文字体优先 | 1 | 0 | 1 |
 | a11y | 4 | 3 | 7 |
-
