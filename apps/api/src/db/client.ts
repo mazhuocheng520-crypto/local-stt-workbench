@@ -31,6 +31,8 @@ function applyCompatMigrations() {
   addColumnIfMissing("projects", "project_type", "text");
   addColumnIfMissing("projects", "speaker", "text");
   addColumnIfMissing("media_files", "audio_size_bytes", "integer");
+  addColumnIfMissing("transcript_segments", "is_marked", "integer NOT NULL DEFAULT 0");
+  addColumnIfMissing("transcript_segments", "reviewer_note", "text");
   addColumnIfMissing("transcript_jobs", "transport", "text NOT NULL DEFAULT 'standard'");
   addColumnIfMissing("transcript_jobs", "created_at", "text NOT NULL DEFAULT ''");
   addColumnIfMissing("transcript_jobs", "updated_at", "text NOT NULL DEFAULT ''");
@@ -197,9 +199,32 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "mode", "text NOT NULL DEFAULT 'fluent'");
   addColumnIfMissing("transcript_revisions", "content_json", "text");
   addColumnIfMissing("transcript_revisions", "result_json", "text");
+  addColumnIfMissing("transcript_revisions", "hallucination_segments_json", "text");
   addColumnIfMissing("transcript_revisions", "final_cost", "real");
 
   sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS batch_jobs (
+      id text PRIMARY KEY NOT NULL,
+      type text NOT NULL,
+      total integer NOT NULL,
+      done integer NOT NULL DEFAULT 0,
+      failed integer NOT NULL DEFAULT 0,
+      status text NOT NULL,
+      payload_json text NOT NULL,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS obsidian_config (
+      id text PRIMARY KEY NOT NULL DEFAULT 'singleton',
+      vault_path text NOT NULL DEFAULT '',
+      subfolder text NOT NULL DEFAULT '听课记/',
+      auto_sync_enabled integer NOT NULL DEFAULT 0,
+      sync_options_json text NOT NULL DEFAULT '{}',
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS reference_materials (
       id text PRIMARY KEY NOT NULL,
       name text NOT NULL,

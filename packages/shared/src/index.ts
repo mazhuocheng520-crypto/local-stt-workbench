@@ -30,6 +30,8 @@ export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
 export const referenceMaterialFileTypeSchema = z.enum(["text", "document", "image"]);
 export const referenceMaterialTermSourceSchema = z.enum(["ai", "manual"]);
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
+export const batchJobTypeSchema = z.enum(["upload", "transcribe", "export", "delete"]);
+export const batchJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
 
 export const transcriptChapterSchema = z.object({
   title: z.string(),
@@ -103,8 +105,17 @@ export const transcriptSegmentSchema = z.object({
   originalText: z.string(),
   editedText: z.string().nullable(),
   edited: z.boolean(),
+  isMarked: z.boolean().optional().default(false),
+  reviewerNote: z.string().nullable().optional(),
   speakerId: z.string().nullable().optional(),
   updatedAt: z.string(),
+});
+
+export const hallucinationSegmentSchema = z.object({
+  segmentId: z.string().uuid().optional(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+  severity: z.enum(["low", "medium", "high"]).optional().default("medium"),
 });
 
 export const transcriptRevisionDiffItemSchema = z.object({
@@ -143,12 +154,43 @@ export const transcriptRevisionSchema = z.object({
   diff: z.array(transcriptRevisionDiffItemSchema),
   contentJson: transcriptRevisionResultSchema,
   resultJson: transcriptRevisionResultSchema,
+  hallucinationSegments: z.array(hallucinationSegmentSchema).optional().default([]),
   tokensUsed: z.number().int().nonnegative().nullable(),
   estimatedCost: z.number().nullable(),
   finalCost: z.number().nullable(),
   errorMessage: z.string().nullable(),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
+});
+
+export const batchJobSchema = z.object({
+  id: z.string().uuid(),
+  type: batchJobTypeSchema,
+  total: z.number().int().nonnegative(),
+  done: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  status: batchJobStatusSchema,
+  payloadJson: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const obsidianSyncOptionsSchema = z.object({
+  includeOriginal: z.boolean().default(true),
+  includeAiDraft: z.boolean().default(true),
+  includeSummary: z.boolean().default(true),
+  includeHighlights: z.boolean().default(true),
+  appendDailyNote: z.boolean().default(false),
+});
+
+export const obsidianConfigSchema = z.object({
+  id: z.string(),
+  vaultPath: z.string(),
+  subfolder: z.string(),
+  autoSyncEnabled: z.boolean(),
+  syncOptions: obsidianSyncOptionsSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
 });
 
 export const projectListItemSchema = projectSchema.extend({
@@ -466,7 +508,11 @@ export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
 export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffItemSchema>;
 export type TranscriptSummaryResult = z.infer<typeof transcriptSummaryResultSchema>;
+export type HallucinationSegment = z.infer<typeof hallucinationSegmentSchema>;
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
+export type BatchJob = z.infer<typeof batchJobSchema>;
+export type ObsidianSyncOptions = z.infer<typeof obsidianSyncOptionsSchema>;
+export type ObsidianConfig = z.infer<typeof obsidianConfigSchema>;
 export type RecentTranscriptJob = z.infer<typeof recentTranscriptJobSchema>;
 export type RevisionEstimate = z.infer<typeof revisionEstimateSchema>;
 export type PersonalMemory = z.infer<typeof personalMemorySchema>;

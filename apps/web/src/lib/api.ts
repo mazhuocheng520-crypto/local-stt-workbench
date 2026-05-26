@@ -2,6 +2,7 @@ import {
   createDictEntryRequestSchema,
   createDictionaryRequestSchema,
   createProjectRequestSchema,
+  batchJobSchema,
   dictEntryListResponseSchema,
   dictEntrySchema,
   dictionarySchema,
@@ -21,6 +22,7 @@ import {
   recentTranscriptJobSchema,
   settingsResponseSchema,
   personalMemorySchema,
+  obsidianConfigSchema,
   promptTemplateSchema,
   upsertPromptTemplateRequestSchema,
   createReferenceMaterialRequestSchema,
@@ -32,6 +34,7 @@ import {
   type CreateProjectRequest,
   type CreateDictEntryRequest,
   type CreateDictionaryRequest,
+  type BatchJob,
   type DictEntry,
   type DictEntryListResponse,
   type Dictionary,
@@ -45,6 +48,8 @@ import {
   type HealthResponse,
   type MediaFile,
   type PersonalMemory,
+  type ObsidianConfig,
+  type ObsidianSyncOptions,
   type PromptTemplate,
   type Project,
   type ProjectAsset,
@@ -663,6 +668,33 @@ export async function updateSegment(id: string, editedText: string | null): Prom
   return transcriptSegmentSchema.parse(data);
 }
 
+export async function updateSegmentMark(
+  id: string,
+  input: { isMarked?: boolean; reviewerNote?: string | null }
+): Promise<TranscriptSegment> {
+  const data = await requestJson<unknown>(`/api/segments/${id}/mark`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return transcriptSegmentSchema.parse(data);
+}
+
+export async function listJobHighlights(id: string): Promise<TranscriptSegment[]> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/highlights`);
+  return transcriptSegmentSchema.array().parse(data);
+}
+
+export async function exportJobHighlights(id: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await safeFetch(`/api/jobs/${id}/highlights/export`, { method: "POST" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return {
+    blob: await response.blob(),
+    filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? "highlights.md",
+  };
+}
+
 export type TranscriptExportFormat = "md" | "txt" | "srt" | "vtt";
 export type TranscriptExportOptions = {
   includeSummary: boolean;
@@ -751,6 +783,30 @@ export async function updateRevisionDiff(
   const data = await requestJson<unknown>(`/api/revisions/${id}/diff`, {
     method: "PATCH",
     body: JSON.stringify({ items }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function acceptHallucinationSegment(id: string, segmentId: string): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/hallucinations/accept`, {
+    method: "POST",
+    body: JSON.stringify({ segmentId }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function rejectHallucinationSegment(id: string, segmentId: string): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/hallucinations/reject`, {
+    method: "POST",
+    body: JSON.stringify({ segmentId }),
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
+export async function regenerateHallucinationSegment(id: string, segmentId: string): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/hallucinations/regenerate`, {
+    method: "POST",
+    body: JSON.stringify({ segmentId }),
   });
   return transcriptRevisionSchema.parse(data);
 }
@@ -894,6 +950,8 @@ export type EntityType =
   | "project_asset"
   | "project_term"
   | "reference_material"
+  | "batch_job"
+  | "obsidian_config"
   | "personal_memory"
   | "settings";
 
@@ -972,4 +1030,58 @@ export async function exportAuditLogsCsv(options: AuditLogFilterOptions = {}): P
     blob: await response.blob(),
     filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? "audit-logs.csv",
   };
+}
+
+export async function listBatchJobs(): Promise<BatchJob[]> {
+  const data = await requestJson<unknown>("/api/batch-jobs");
+  return batchJobSchema.array().parse(data);
+}
+
+export async function createBatchJob(input: {
+  type: "upload" | "transcribe" | "export" | "delete";
+  mediaIds?: string[];
+  jobIds?: string[];
+  format?: "md" | "txt" | "srt" | "vtt";
+}): Promise<BatchJob> {
+  const data = await requestJson<unknown>("/api/batch-jobs", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return batchJobSchema.parse(data);
+}
+
+export async function cancelBatchJob(id: string): Promise<BatchJob> {
+  const data = await requestJson<unknown>(`/api/batch-jobs/${id}/cancel`, { method: "POST" });
+  return batchJobSchema.parse(data);
+}
+
+export async function retryBatchJob(id: string): Promise<BatchJob> {
+  const data = await requestJson<unknown>(`/api/batch-jobs/${id}/retry`, { method: "POST" });
+  return batchJobSchema.parse(data);
+}
+
+export async function getObsidianConfig(): Promise<ObsidianConfig> {
+  const data = await requestJson<unknown>("/api/obsidian/config");
+  return obsidianConfigSchema.parse(data);
+}
+
+export async function saveObsidianConfig(input: {
+  vaultPath?: string;
+  subfolder?: string;
+  autoSyncEnabled?: boolean;
+  syncOptions?: Partial<ObsidianSyncOptions>;
+}): Promise<ObsidianConfig> {
+  const data = await requestJson<unknown>("/api/obsidian/config", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+  return obsidianConfigSchema.parse(data);
+}
+
+export async function syncAllToObsidian(): Promise<{ total: number; results: Array<{ jobId: string; path?: string; error?: string }> }> {
+  return requestJson("/api/obsidian/sync-all", { method: "POST" });
+}
+
+export async function syncJobToObsidian(id: string): Promise<{ path: string }> {
+  return requestJson(`/api/jobs/${id}/obsidian-sync`, { method: "POST" });
 }

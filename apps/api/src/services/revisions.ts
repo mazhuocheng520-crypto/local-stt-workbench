@@ -321,6 +321,10 @@ async function runTextRevision(
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+
+  setImmediate(() => {
+    void runHallucinationCheck(revisionId);
+  });
 }
 
 async function runSummaryRevision(revisionId: string, jobId: string) {
@@ -380,6 +384,175 @@ async function runSummaryRevision(revisionId: string, jobId: string) {
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+}
+
+async function runHallucinationCheck(revisionId: string) {
+  const revision = getStoredRevision(revisionId);
+  const mode = normalizeMode(revision.mode);
+  if (revision.status !== "succeeded" || mode === "summary" || mode === "doubts") {
+    return;
+  }
+
+  const diff = parseDiff(revision.diff).filter((item) => item.kind !== "question");
+  if (diff.length === 0) {
+    saveHallucinationSegments(revisionId, []);
+    return;
+  }
+
+  try {
+    const creds = buildLlmCredentials(readEffectiveSettings());
+    const missing = validateLlmCredentials(creds);
+    if (missing.length > 0) {
+      saveHallucinationSegments(revisionId, []);
+      return;
+    }
+    const response = await volcengineLlmProvider.generate(creds, {
+      systemPrompt: [
+        "你是转写整理稿事实自检助手。",
+        "只对比原文和整理稿，找出整理稿里原文没有的信息。",
+        "不要评价润色是否自然，只标记新增事实、数字、人名、地点、结论等疑似瞎编内容。",
+        "只返回 JSON。",
+      ].join("\n"),
+      userMessage: JSON.stringify({
+        items: diff.map((item) => ({
+          segmentId: item.segmentId,
+          originalText: item.originalText,
+          revisedText: item.revisedText,
+        })),
+      }),
+      jsonMode: true,
+      temperature: 0,
+      maxTokens: 4000,
+      thinkingEnabled: creds.thinkingEnabled,
+      jsonSchema: {
+        name: "hallucination_check",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            items: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  segmentId: { type: "string" },
+                  start: { type: "integer" },
+                  end: { type: "integer" },
+                  severity: { type: "string", enum: ["low", "medium", "high"] },
+                },
+                required: ["segmentId", "start", "end", "severity"],
+              },
+            },
+          },
+          required: ["items"],
+        },
+      },
+    });
+    const parsed = parseJsonObject(response.content);
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    saveHallucinationSegments(
+      revisionId,
+      items
+        .map((item) => normalizeHallucinationItem(item))
+        .filter((item): item is { segmentId: string; start: number; end: number; severity: "low" | "medium" | "high" } =>
+          Boolean(item)
+        )
+    );
+  } catch {
+    saveHallucinationSegments(revisionId, []);
+  }
+}
+
+export function acceptHallucinationSegment(revisionId: string, segmentId: string) {
+  const revision = getStoredRevision(revisionId);
+  saveHallucinationSegments(
+    revisionId,
+    parseHallucinationSegments(revision.hallucinationSegmentsJson).filter((item) => item.segmentId !== segmentId)
+  );
+  return getRevision(revisionId);
+}
+
+export function rejectHallucinationSegment(revisionId: string, segmentId: string) {
+  const revision = getStoredRevision(revisionId);
+  const nextDiff = parseDiff(revision.diff).map((item) =>
+    item.segmentId === segmentId ? { ...item, revisedText: item.originalText, accepted: false } : item
+  );
+  db.update(transcriptRevisions)
+    .set({
+      diff: JSON.stringify(nextDiff),
+      hallucinationSegmentsJson: JSON.stringify(
+        parseHallucinationSegments(revision.hallucinationSegmentsJson).filter((item) => item.segmentId !== segmentId)
+      ),
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+  return getRevision(revisionId);
+}
+
+export async function regenerateHallucinationSegment(revisionId: string, segmentId: string) {
+  const revision = getStoredRevision(revisionId);
+  const mode = normalizeMode(revision.mode);
+  if (mode === "summary") {
+    throw badRequest("总结稿不支持单段重生");
+  }
+  const segment = loadSingleSegment(segmentId)[0];
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+  const creds = buildLlmCredentials(readEffectiveSettings());
+  const missing = validateLlmCredentials(creds);
+  if (missing.length > 0) {
+    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+  }
+  const result = await reviseBatch({
+    creds,
+    hotwords: collectGlobalHotwords(),
+    memory: readPersonalMemoryText(),
+    mode: mode === "doubts" ? "fluent" : mode,
+    customPrompt: "只重写这一段。不得加入原文没有的新事实；表达自然即可。",
+    segments: [segment],
+    batchIndex: 1,
+    batchCount: 1,
+  });
+  const regenerated = result.diff[0];
+  const nextDiff = parseDiff(revision.diff).map((item) =>
+    item.segmentId === segmentId && regenerated ? { ...item, revisedText: regenerated.revisedText, accepted: null } : item
+  );
+  db.update(transcriptRevisions)
+    .set({
+      diff: JSON.stringify(nextDiff),
+      hallucinationSegmentsJson: JSON.stringify(
+        parseHallucinationSegments(revision.hallucinationSegmentsJson).filter((item) => item.segmentId !== segmentId)
+      ),
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+  return getRevision(revisionId);
+}
+
+function saveHallucinationSegments(
+  revisionId: string,
+  items: Array<{ segmentId?: string; start: number; end: number; severity?: "low" | "medium" | "high" }>
+) {
+  db.update(transcriptRevisions)
+    .set({ hallucinationSegmentsJson: JSON.stringify(items) })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+}
+
+function normalizeHallucinationItem(value: unknown) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.segmentId !== "string") {
+    return null;
+  }
+  const start = typeof record.start === "number" ? Math.max(0, Math.floor(record.start)) : 0;
+  const end = typeof record.end === "number" ? Math.max(start, Math.floor(record.end)) : start;
+  const severity = record.severity === "low" || record.severity === "high" ? record.severity : "medium";
+  return { segmentId: record.segmentId, start, end, severity };
 }
 
 async function reviseBatch(input: {
@@ -961,6 +1134,33 @@ function parseDiff(value: string | null): RevisionDiffItem[] {
   }
 }
 
+function parseHallucinationSegments(
+  value: string | null
+): Array<{ segmentId?: string; start: number; end: number; severity: "low" | "medium" | "high" }> {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as Array<{ segmentId?: string; start?: number; end?: number; severity?: string }>;
+    return Array.isArray(parsed)
+      ? parsed
+          .map((item) => {
+            const severity: "low" | "medium" | "high" =
+              item.severity === "low" || item.severity === "medium" || item.severity === "high" ? item.severity : "medium";
+            return {
+              segmentId: typeof item.segmentId === "string" ? item.segmentId : undefined,
+              start: Number.isFinite(item.start) ? Math.max(0, Math.floor(item.start ?? 0)) : 0,
+              end: Number.isFinite(item.end) ? Math.max(0, Math.floor(item.end ?? 0)) : 0,
+              severity,
+            };
+          })
+          .filter((item) => item.end >= item.start)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function parseResultJson(value: string | null): SummaryResult | Record<string, unknown> | null {
   if (!value) {
     return null;
@@ -1019,6 +1219,7 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     diff: parseDiff(revision.diff),
     contentJson: parseResultJson(revision.contentJson ?? revision.resultJson),
     resultJson: parseResultJson(revision.resultJson),
+    hallucinationSegments: parseHallucinationSegments(revision.hallucinationSegmentsJson),
     tokensUsed: revision.tokensUsed,
     estimatedCost: revision.estimatedCost,
     finalCost: revision.finalCost,

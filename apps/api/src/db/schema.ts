@@ -196,6 +196,8 @@ export const transcriptSegments = sqliteTable("transcript_segments", {
   originalText: text("original_text").notNull(),
   editedText: text("edited_text"),
   edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+  isMarked: integer("is_marked", { mode: "boolean" }).notNull().default(false),
+  reviewerNote: text("reviewer_note"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -213,12 +215,35 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
   diff: text("diff"),
   contentJson: text("content_json"),
   resultJson: text("result_json"),
+  hallucinationSegmentsJson: text("hallucination_segments_json"),
   tokensUsed: integer("tokens_used"),
   estimatedCost: real("estimated_cost"),
   finalCost: real("final_cost"),
   errorMessage: text("error_message"),
   createdAt: text("created_at").notNull(),
   finishedAt: text("finished_at"),
+});
+
+export const batchJobs = sqliteTable("batch_jobs", {
+  id: text("id").primaryKey(),
+  type: text("type", { enum: ["upload", "transcribe", "export", "delete"] }).notNull(),
+  total: integer("total").notNull(),
+  done: integer("done").notNull().default(0),
+  failed: integer("failed").notNull().default(0),
+  status: text("status", { enum: ["pending", "running", "succeeded", "failed", "cancelled"] }).notNull(),
+  payloadJson: text("payload_json").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const obsidianConfig = sqliteTable("obsidian_config", {
+  id: text("id").primaryKey().default("singleton"),
+  vaultPath: text("vault_path").notNull().default(""),
+  subfolder: text("subfolder").notNull().default("听课记/"),
+  autoSyncEnabled: integer("auto_sync_enabled", { mode: "boolean" }).notNull().default(false),
+  syncOptionsJson: text("sync_options_json").notNull().default("{}"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
 });
 
 export const dictionaries = sqliteTable(

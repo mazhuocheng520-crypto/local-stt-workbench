@@ -10,11 +10,13 @@ import { logsDir } from "./config/paths.js";
 import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
+import { registerBatchJobRoutes } from "./routes/batch-jobs.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
 import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
 import { registerErrorReportRoutes } from "./routes/error-reports.js";
 import { registerMetricsRoutes } from "./routes/metrics.js";
 import { registerMediaImportRoutes } from "./routes/media-import.js";
+import { registerObsidianRoutes } from "./routes/obsidian.js";
 import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
 import { registerPromptTemplateRoutes } from "./routes/prompt-templates.js";
 import { registerProjectAssetRoutes } from "./routes/project-assets.js";
@@ -81,6 +83,8 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   await registerProjectRoutes(app);
+  await registerBatchJobRoutes(app);
+  await registerObsidianRoutes(app);
   await registerSettingsRoutes(app);
   await registerSearchRoutes(app);
   await registerAuditRoutes(app);

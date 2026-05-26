@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import {
   bulkProjectTermsToDictionary,
+  createBatchJob,
   createProjectTerms,
   deleteProjectAsset,
   deleteProjectTerm,
@@ -52,6 +53,8 @@ export function ProjectDetailPage() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
   const [projectTab, setProjectTab] = useState<"media" | "assets" | "settings">("media");
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [importUrl, setImportUrl] = useState("");
   const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
 
@@ -96,6 +99,25 @@ export function ProjectDetailPage() {
       if (error instanceof Error && error.message.includes("已存在")) {
         setDuplicateImportUrl(importUrl.trim());
       }
+    },
+  });
+
+  const batchMutation = useMutation({
+    mutationFn: (input: { type: "transcribe" | "export" | "delete" }) => {
+      if (input.type === "export") {
+        const jobIds = mediaFiles
+          .filter((media) => selectedMediaIds.includes(media.id))
+          .map((media) => media.latestJob?.id)
+          .filter((jobId): jobId is string => Boolean(jobId));
+        return createBatchJob({ type: "export", jobIds, format: "md" });
+      }
+      return createBatchJob({ type: input.type, mediaIds: selectedMediaIds });
+    },
+    onSuccess: async () => {
+      setSelectedMediaIds([]);
+      setBatchMode(false);
+      await queryClient.invalidateQueries({ queryKey: ["project", id] });
+      await queryClient.invalidateQueries({ queryKey: ["batch-jobs"] });
     },
   });
 
@@ -196,8 +218,46 @@ export function ProjectDetailPage() {
               )}
 
               <section className="panel overflow-hidden">
-                <div className="border-b px-5 py-4">
-                  <h2 className="text-lg font-medium">媒体文件</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+                  <div>
+                    <h2 className="text-lg font-medium">媒体文件</h2>
+                    {batchMode && <p className="text-sm text-muted-foreground">已选择 {selectedMediaIds.length} 个媒体</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setBatchMode((current) => !current)}>
+                      {batchMode ? "退出批量操作" : "批量操作"}
+                    </Button>
+                    {batchMode && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                          onClick={() => batchMutation.mutate({ type: "transcribe" })}
+                        >
+                          批量转写
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                          onClick={() => batchMutation.mutate({ type: "export" })}
+                        >
+                          批量导出
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                          onClick={() => batchMutation.mutate({ type: "delete" })}
+                        >
+                          批量删除
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
                 {mediaFiles.length === 0 ? (
                   <EmptyState
@@ -217,6 +277,13 @@ export function ProjectDetailPage() {
                         projectTermCount={projectTermCount}
                         expanded={expandedMediaId === media.id}
                         onTogglePreview={() => setExpandedMediaId((current) => (current === media.id ? null : media.id))}
+                        batchMode={batchMode}
+                        selected={selectedMediaIds.includes(media.id)}
+                        onSelectedChange={(checked) =>
+                          setSelectedMediaIds((current) =>
+                            checked ? Array.from(new Set([...current, media.id])) : current.filter((mediaId) => mediaId !== media.id)
+                          )
+                        }
                       />
                     ))}
                   </div>
@@ -1042,6 +1109,9 @@ function MediaRow({
   projectTermCount,
   expanded,
   onTogglePreview,
+  batchMode,
+  selected,
+  onSelectedChange,
 }: {
   media: MediaFile;
   projectId: string;
@@ -1050,6 +1120,9 @@ function MediaRow({
   projectTermCount: number;
   expanded: boolean;
   onTogglePreview: () => void;
+  batchMode: boolean;
+  selected: boolean;
+  onSelectedChange: (checked: boolean) => void;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -1117,7 +1190,23 @@ function MediaRow({
 
   return (
     <div>
-      <div className="grid gap-3 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] lg:items-center">
+      <div
+        className={cn(
+          "grid gap-3 px-5 py-4 lg:items-center",
+          batchMode
+            ? "lg:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto]"
+            : "lg:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]"
+        )}
+      >
+        {batchMode && (
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={selected}
+            onChange={(event) => onSelectedChange(event.target.checked)}
+            aria-label={`选择 ${liveMedia.originalName}`}
+          />
+        )}
         <div className="min-w-0">
           <p className="truncate font-medium">{liveMedia.originalName}</p>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">

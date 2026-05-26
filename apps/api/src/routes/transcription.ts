@@ -2,11 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   createTranscriptJob,
+  exportTranscriptHighlights,
   exportTranscriptJob,
   batchReplaceTranscriptTerm,
   getFrequentTerms,
   getJob,
   getJobSegments,
+  getMarkedSegments,
+  updateTranscriptSegmentMark,
   updateTranscriptSegment,
 } from "../services/transcription.js";
 import { createAuditLog } from "../services/audit.js";
@@ -30,6 +33,11 @@ const segmentsQuerySchema = z.object({
 
 const updateSegmentBodySchema = z.object({
   editedText: z.string().nullable(),
+});
+
+const markSegmentBodySchema = z.object({
+  isMarked: z.boolean().optional(),
+  reviewerNote: z.string().nullable().optional(),
 });
 
 const frequentTermsQuerySchema = z.object({
@@ -122,6 +130,39 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
       changes: { edited: body.editedText !== null, editedTextLength: body.editedText?.length ?? 0 },
     });
     return segment;
+  });
+
+  app.patch("/api/segments/:id/mark", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = markSegmentBodySchema.parse(request.body ?? {});
+    const segment = updateTranscriptSegmentMark(params.id, body);
+    createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: { isMarked: body.isMarked, reviewerNote: body.reviewerNote },
+    });
+    return segment;
+  });
+
+  app.get("/api/jobs/:id/highlights", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return getMarkedSegments(params.id);
+  });
+
+  app.post("/api/jobs/:id/highlights/export", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    const result = exportTranscriptHighlights(params.id);
+    createAuditLog({
+      action: "export",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: { format: "md", highlightsOnly: true, filename: result.filename },
+    });
+    return reply
+      .type(result.contentType)
+      .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`)
+      .send(result.content);
   });
 
   app.post("/api/jobs/:id/export", async (request, reply) => {

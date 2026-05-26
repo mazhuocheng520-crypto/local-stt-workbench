@@ -219,6 +219,37 @@ export function updateTranscriptSegment(segmentId: string, editedText: string | 
   return db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
 }
 
+export function updateTranscriptSegmentMark(
+  segmentId: string,
+  input: { isMarked?: boolean; reviewerNote?: string | null }
+) {
+  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+
+  db.update(transcriptSegments)
+    .set({
+      isMarked: typeof input.isMarked === "boolean" ? input.isMarked : segment.isMarked,
+      reviewerNote: input.reviewerNote !== undefined ? input.reviewerNote : segment.reviewerNote,
+      updatedAt: nowIso(),
+    })
+    .where(eq(transcriptSegments.id, segmentId))
+    .run();
+
+  return db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+}
+
+export function getMarkedSegments(jobId: string) {
+  requireJobExists(jobId);
+  return db
+    .select()
+    .from(transcriptSegments)
+    .where(and(eq(transcriptSegments.transcriptJobId, jobId), eq(transcriptSegments.isMarked, true)))
+    .orderBy(transcriptSegments.idx)
+    .all();
+}
+
 export function getFrequentTerms(jobId: string, threshold = 5) {
   requireJobExists(jobId);
   const segments = getJobSegments(jobId);
@@ -378,6 +409,35 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" 
     content,
     filename,
     contentType: exportContentType(format),
+  };
+}
+
+export function exportTranscriptHighlights(jobId: string) {
+  const job = getJob(jobId);
+  const highlights = getMarkedSegments(jobId);
+  const lines = [
+    `# ${job.mediaName ?? "精华摘录"}`,
+    "",
+    `项目：${job.projectName ?? "未命名项目"}`,
+    `导出时间：${nowIso()}`,
+    "",
+  ];
+
+  for (const segment of highlights) {
+    lines.push(`## ${formatHhMmSs(segment.startMs)} - ${formatHhMmSs(segment.endMs)}`);
+    lines.push("");
+    lines.push(segmentText(segment));
+    if (segment.reviewerNote?.trim()) {
+      lines.push("");
+      lines.push(`> 批注：${segment.reviewerNote.trim()}`);
+    }
+    lines.push("");
+  }
+
+  return {
+    content: lines.join("\n"),
+    filename: `${sanitizeDownloadName(job.mediaName ?? "highlights")}-精华.md`,
+    contentType: "text/markdown; charset=utf-8",
   };
 }
 

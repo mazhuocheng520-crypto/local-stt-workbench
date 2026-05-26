@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { getObsidianConfig, saveObsidianConfig, syncAllToObsidian } from "@/lib/api";
+import { useToast } from "@/lib/toast";
+import { useDocumentTitle } from "./_shared";
+
+export function ObsidianPage() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const configQuery = useQuery({ queryKey: ["obsidian-config"], queryFn: getObsidianConfig });
+  const [vaultPath, setVaultPath] = useState("");
+  const [subfolder, setSubfolder] = useState("听课记/");
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
+  const [options, setOptions] = useState({
+    includeOriginal: true,
+    includeAiDraft: true,
+    includeSummary: true,
+    includeHighlights: true,
+    appendDailyNote: false,
+  });
+  useDocumentTitle("Obsidian 同步");
+
+  useEffect(() => {
+    const config = configQuery.data;
+    if (!config) return;
+    setVaultPath(config.vaultPath);
+    setSubfolder(config.subfolder || "听课记/");
+    setAutoSyncEnabled(config.autoSyncEnabled);
+    setOptions(config.syncOptions);
+  }, [configQuery.data]);
+
+  const saveMutation = useMutation({
+    mutationFn: () => saveObsidianConfig({ vaultPath, subfolder, autoSyncEnabled, syncOptions: options }),
+    onSuccess: async () => {
+      toast({ tone: "success", message: "Obsidian 配置已保存" });
+      await queryClient.invalidateQueries({ queryKey: ["obsidian-config"] });
+    },
+    onError: () => toast({ tone: "error", message: "配置保存失败" }),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: syncAllToObsidian,
+    onSuccess: (result) => toast({ tone: "success", message: `同步完成：${result.results.length} 个任务` }),
+    onError: () => toast({ tone: "error", message: "同步失败，请检查 Vault 路径和权限" }),
+  });
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      <header className="rounded-lg border bg-card p-4">
+        <h1 className="text-2xl font-semibold">Obsidian 同步</h1>
+        <p className="mt-1 text-sm text-muted-foreground">把转写结果写入本地 Vault，并自动添加 YAML 和 Wiki 链接。</p>
+      </header>
+
+      <section className="space-y-4 rounded-lg border bg-card p-4">
+        <label className="block text-sm font-medium">
+          Vault 路径
+          <input
+            className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            value={vaultPath}
+            onChange={(event) => setVaultPath(event.target.value)}
+            placeholder="例如：C:\\Users\\Admin\\Documents\\ObsidianVault"
+          />
+        </label>
+        <label className="block text-sm font-medium">
+          子文件夹
+          <input
+            className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            value={subfolder}
+            onChange={(event) => setSubfolder(event.target.value)}
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={autoSyncEnabled} onChange={(event) => setAutoSyncEnabled(event.target.checked)} />
+          自动同步
+        </label>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Option label="含原文" checked={options.includeOriginal} onChange={(value) => setOptions((current) => ({ ...current, includeOriginal: value }))} />
+          <Option label="含 AI 整理" checked={options.includeAiDraft} onChange={(value) => setOptions((current) => ({ ...current, includeAiDraft: value }))} />
+          <Option label="含全文总结" checked={options.includeSummary} onChange={(value) => setOptions((current) => ({ ...current, includeSummary: value }))} />
+          <Option label="含精华页" checked={options.includeHighlights} onChange={(value) => setOptions((current) => ({ ...current, includeHighlights: value }))} />
+          <Option label="追加到当天 Daily Note" checked={options.appendDailyNote} onChange={(value) => setOptions((current) => ({ ...current, appendDailyNote: value }))} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+            保存配置
+          </Button>
+          <Button type="button" variant="outline" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending || !vaultPath.trim()}>
+            立即同步全部
+          </Button>
+          <Button type="button" variant="outline" disabled={!vaultPath.trim()} onClick={() => toast({ tone: "info", message: vaultPath })}>
+            打开 Vault 文件夹
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Option({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      {label}
+    </label>
+  );
+}

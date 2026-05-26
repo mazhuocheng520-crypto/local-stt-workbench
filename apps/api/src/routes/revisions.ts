@@ -2,11 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   applyRevision,
+  acceptHallucinationSegment,
   createFullRevision,
   createSegmentRevision,
   estimateJobRevision,
   getRevision,
   listRevisions,
+  regenerateHallucinationSegment,
+  rejectHallucinationSegment,
   updateRevisionDiff,
 } from "../services/revisions.js";
 import { createAuditLog } from "../services/audit.js";
@@ -22,6 +25,10 @@ const diffUpdateSchema = z.object({
       accepted: z.boolean().nullable(),
     })
   ),
+});
+
+const hallucinationActionSchema = z.object({
+  segmentId: z.string().uuid(),
 });
 
 const revisionModeSchema = z.object({
@@ -109,5 +116,44 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
       changes: { applied: result.applied },
     });
     return result;
+  });
+
+  app.post("/api/revisions/:id/hallucinations/accept", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = hallucinationActionSchema.parse(request.body);
+    const revision = acceptHallucinationSegment(params.id, body.segmentId);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: params.id,
+      changes: { hallucinationAction: "accept", segmentId: body.segmentId },
+    });
+    return revision;
+  });
+
+  app.post("/api/revisions/:id/hallucinations/reject", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = hallucinationActionSchema.parse(request.body);
+    const revision = rejectHallucinationSegment(params.id, body.segmentId);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: params.id,
+      changes: { hallucinationAction: "reject", segmentId: body.segmentId },
+    });
+    return revision;
+  });
+
+  app.post("/api/revisions/:id/hallucinations/regenerate", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = hallucinationActionSchema.parse(request.body);
+    const revision = await regenerateHallucinationSegment(params.id, body.segmentId);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: params.id,
+      changes: { hallucinationAction: "regenerate", segmentId: body.segmentId },
+    });
+    return revision;
   });
 }

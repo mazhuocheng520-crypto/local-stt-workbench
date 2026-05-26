@@ -39,6 +39,7 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Star,
   Volume2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -77,11 +78,15 @@ import {
   getFrequentTerms,
   listProjectTerms,
   listJobRevisions,
+  updateSegmentMark,
   updateSegment,
   createDictionaryEntry,
   listDictionaries,
   recordPendingAction,
   listPromptTemplates,
+  acceptHallucinationSegment,
+  rejectHallucinationSegment,
+  regenerateHallucinationSegment,
   type TranscriptExportOptions,
   type TranscriptExportFormat,
 } from "@/lib/api";
@@ -448,6 +453,31 @@ export function JobPage() {
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "应用修订失败") }),
   });
 
+  const markSegmentMutation = useMutation({
+    mutationFn: (input: { segmentId: string; isMarked?: boolean; reviewerNote?: string | null }) =>
+      updateSegmentMark(input.segmentId, { isMarked: input.isMarked, reviewerNote: input.reviewerNote }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "标记保存失败") }),
+  });
+
+  const hallucinationActionMutation = useMutation({
+    mutationFn: (input: { revisionId: string; segmentId: string; action: "accept" | "reject" | "regenerate" }) => {
+      if (input.action === "accept") {
+        return acceptHallucinationSegment(input.revisionId, input.segmentId);
+      }
+      if (input.action === "reject") {
+        return rejectHallucinationSegment(input.revisionId, input.segmentId);
+      }
+      return regenerateHallucinationSegment(input.revisionId, input.segmentId);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 自检处理失败") }),
+  });
+
   const selectedRevisionCanApply = selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "fluent";
   const anyRevisionBusy = (revisionsQuery.data ?? []).some(
     (revision) => revision.status === "pending" || revision.status === "running"
@@ -633,6 +663,22 @@ export function JobPage() {
   }, [showProjectTermMarks]);
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "r" || !focusedSegmentId || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      const segment = deferredSegments.find((item) => item.id === focusedSegmentId);
+      if (!segment) {
+        return;
+      }
+      event.preventDefault();
+      markSegmentMutation.mutate({ segmentId: segment.id, isMarked: !segment.isMarked });
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deferredSegments, focusedSegmentId, markSegmentMutation]);
+
+  useEffect(() => {
     safeWriteStorage("workbench.exportPreference", JSON.stringify(exportPreference));
   }, [exportPreference]);
 
@@ -727,6 +773,12 @@ export function JobPage() {
               <Badge variant="outline" className="font-normal">自动保存</Badge>
             </div>
           </div>
+          <Button asChild variant="outline">
+            <Link to={`/app/jobs/${job.id}/highlights`}>
+              <Star className="mr-2 h-4 w-4" />
+              精华页
+            </Link>
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" disabled={exportMutation.isPending || exportSelectedMutation.isPending || segments.length === 0}>
@@ -1112,6 +1164,9 @@ export function JobPage() {
                       onFocusRelative={focusRelativeSegment}
                       onJump={seekToMs}
                       onRevise={(segmentId) => setSegmentRevisionTarget(segmentId)}
+                      onToggleMarked={(segment) =>
+                        markSegmentMutation.mutate({ segmentId: segment.id, isMarked: !segment.isMarked })
+                      }
                       revisingSegmentId={segmentRevisionMutation.isPending ? segmentRevisionMutation.variables?.segmentId ?? null : null}
                       projectTerms={showProjectTermMarks ? projectTermMarks : []}
                       onContextMenu={(event, selectedSegment) => {
@@ -1250,6 +1305,9 @@ export function JobPage() {
               segments={deferredSegments}
               loading={revisionsQuery.isLoading}
               onJumpToSegment={jumpToSegment}
+              onHallucinationAction={(segmentId, action) =>
+                hallucinationActionMutation.mutate({ revisionId: selectedRevision.id, segmentId, action })
+              }
             />
           )}
         </section>
@@ -1270,7 +1328,7 @@ export function JobPage() {
           >
             <RotateCcw className="mr-2 h-4 w-4" />
             重置为原文
-          </button>
+            </button>
         </div>
       )}
 
@@ -1332,6 +1390,7 @@ type SegmentRowProps = {
   onFocusRelative: (segmentId: string, offset: number) => void;
   onJump: (ms: number) => void;
   onRevise: (segmentId: string) => void;
+  onToggleMarked: (segment: TranscriptSegment) => void;
   revisingSegmentId: string | null;
   projectTerms: ProjectTerm[];
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, segment: TranscriptSegment) => void;
@@ -1445,11 +1504,13 @@ function ContinuousRevisionArticle({
   segments,
   loading,
   onJumpToSegment,
+  onHallucinationAction,
 }: {
   revision: TranscriptRevision;
   segments: TranscriptSegment[];
   loading: boolean;
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
   if (loading || revision.status === "pending" || revision.status === "running") {
     return <p className="p-4 text-sm text-muted-foreground">AI 整理中...</p>;
@@ -1459,6 +1520,7 @@ function ContinuousRevisionArticle({
   }
 
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  const hallucinationBySegmentId = new Map((revision.hallucinationSegments ?? []).map((item) => [item.segmentId, item]));
   const items = revision.diff.filter((item) => item.kind !== "question");
   if (items.length === 0) {
     return <p className="p-4 text-sm text-muted-foreground">暂无整理稿内容。</p>;
@@ -1468,16 +1530,34 @@ function ContinuousRevisionArticle({
     <article className="h-[calc(100dvh-330px)] min-h-[460px] overflow-auto p-4 text-base leading-8">
       {items.map((item, index) => {
         const segment = segmentById.get(item.segmentId);
+        const flagged = hallucinationBySegmentId.has(item.segmentId);
         return (
-          <button
-            key={`${item.segmentId}-${index}`}
+          <span key={`${item.segmentId}-${index}`} className="group relative inline">
+            <button
             type="button"
-            className="mr-1 rounded px-1 text-left align-baseline hover:bg-accent focus:bg-accent focus:outline-none"
+            className={cn(
+              "mr-1 rounded px-1 text-left align-baseline hover:bg-accent focus:bg-accent focus:outline-none",
+              flagged && "bg-yellow-200"
+            )}
             title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "跳到原文段"}
             onClick={() => onJumpToSegment(item.segmentId, segment?.startMs, "doubt", item.revisedText)}
           >
             {item.revisedText}
-          </button>
+            </button>
+            {flagged && (
+              <span className="absolute -top-8 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover px-1 py-1 text-xs shadow group-hover:inline-flex">
+                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
+                  ✓ 接受
+                </button>
+                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
+                  ✗ 拒绝
+                </button>
+                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
+                  🔄 重生
+                </button>
+              </span>
+            )}
+          </span>
         );
       })}
     </article>
@@ -1496,6 +1576,7 @@ function SegmentRow({
   onFocusRelative,
   onJump,
   onRevise,
+  onToggleMarked,
   revisingSegmentId,
   projectTerms,
   onContextMenu,
@@ -1555,7 +1636,8 @@ function SegmentRow({
       <div
         className={cn(
           "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors sm:grid-cols-[84px_minmax(0,1fr)_86px]",
-          isCurrent && "border-blue-200 bg-blue-50 dark:border-primary/50 dark:bg-primary/10"
+          isCurrent && "border-blue-200 bg-blue-50 dark:border-primary/50 dark:bg-primary/10",
+          segment.isMarked && "border-yellow-300 bg-yellow-50"
         )}
       >
         <button
@@ -1607,6 +1689,16 @@ function SegmentRow({
           />
         </div>
         <div className="flex items-start justify-start gap-2 pt-1 sm:justify-center sm:pt-3">
+          <button
+            className={cn(
+              "rounded p-1 hover:bg-accent",
+              segment.isMarked ? "text-yellow-600" : "text-muted-foreground hover:text-foreground"
+            )}
+            title={segment.isMarked ? "取消精华标记" : "标记为精华"}
+            onClick={() => onToggleMarked(segment)}
+          >
+            <Star className={cn("h-4 w-4", segment.isMarked && "fill-current")} />
+          </button>
           <button
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             title="AI 校对此段"

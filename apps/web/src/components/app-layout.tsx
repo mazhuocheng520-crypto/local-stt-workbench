@@ -10,6 +10,7 @@ import {
   Cloud,
   FileText,
   FolderOpen,
+  ListChecks,
   Menu,
   Plus,
   Search,
@@ -19,7 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
-import { listProjects, listRecentTranscriptJobs } from "@/lib/api";
+import { listBatchJobs, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 function openQuickSearch() {
@@ -156,6 +157,14 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
         />
         <SidebarMenuLink
           collapsed={collapsed}
+          active={location.pathname.startsWith("/app/batch-jobs")}
+          to="/app/batch-jobs"
+          onNavigate={onNavigate}
+          title="批处理任务"
+          icon={<ListChecks className="h-4 w-4" />}
+        />
+        <SidebarMenuLink
+          collapsed={collapsed}
           active={location.pathname.startsWith("/app/obsidian")}
           to="/app/obsidian"
           onNavigate={onNavigate}
@@ -240,8 +249,15 @@ export function AppLayout() {
     location.pathname === "/app" ||
     location.pathname.startsWith("/app/projects/") ||
     location.pathname.startsWith("/app/dictionaries") ||
+    location.pathname.startsWith("/app/batch-jobs") ||
     location.pathname.startsWith("/app/obsidian");
   const desktopSidebarWidth = desktopCollapsed ? "xl:pl-20" : "xl:pl-72";
+  const batchJobsQuery = useQuery({
+    queryKey: ["batch-jobs", "global-toast"],
+    queryFn: listBatchJobs,
+    refetchInterval: 2000,
+  });
+  const activeBatchJob = (batchJobsQuery.data ?? []).find((job) => job.status === "pending" || job.status === "running");
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -301,6 +317,14 @@ export function AppLayout() {
           )}
         >
           <Outlet />
+          {activeBatchJob && (
+            <Link
+              to="/app/batch-jobs"
+              className="fixed bottom-4 right-4 z-50 rounded-lg border bg-card px-4 py-3 text-sm shadow-lg hover:bg-accent"
+            >
+              批处理进行中：{activeBatchJob.done + activeBatchJob.failed}/{activeBatchJob.total}
+            </Link>
+          )}
         </div>
       </div>
     </div>
