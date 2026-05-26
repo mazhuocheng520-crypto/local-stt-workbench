@@ -167,9 +167,11 @@ export function getJob(jobId: string) {
   }
 
   const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
+  const project = media ? db.select({ name: projects.name }).from(projects).where(eq(projects.id, media.projectId)).get() : null;
   return {
     ...job,
     projectId: media?.projectId ?? null,
+    projectName: project?.name ?? null,
     mediaName: media?.originalName ?? "",
     durationSec: media?.durationSec ?? null,
     audioSizeBytes: media?.audioSizeBytes ?? null,

@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BookOpen,
+  Brain,
+  Cloud,
   FileText,
   FolderPlus,
   Loader2,
   Moon,
   Search,
   Settings,
+  Sparkles,
   Sun,
   X,
 } from "lucide-react";
@@ -19,22 +22,25 @@ import { cn } from "@/lib/utils";
 type SearchResult = {
   id: string;
   name: string;
-  description?: string;
-  projectName?: string;
-  type: "project" | "transcript" | "dictionary";
+  description?: string | null;
+  projectName?: string | null;
+  type: "project" | "transcript" | "revision" | "dictionary" | "reference" | "memory";
   href: string;
 };
 
 type SearchResponse = {
-  projects: SearchResult[];
-  transcripts: SearchResult[];
-  dictionaries: SearchResult[];
+  projects?: SearchResult[];
+  transcripts?: SearchResult[];
+  revisions?: SearchResult[];
+  dictionaries?: SearchResult[];
+  references?: SearchResult[];
+  memories?: SearchResult[];
 };
 
 type CommandItem = {
   id: string;
   title: string;
-  description?: string;
+  description?: string | null;
   group: string;
   icon: ReactNode;
   onSelect: () => void;
@@ -59,6 +65,9 @@ function normalizeHref(href: string) {
   if (href === "/settings") {
     return "/app/settings";
   }
+  if (href === "/obsidian") {
+    return "/app/obsidian";
+  }
   if (href.startsWith("/jobs/")) {
     return href.replace("/jobs/", "/app/jobs/");
   }
@@ -72,16 +81,21 @@ function resultIcon(type: SearchResult["type"]) {
   if (type === "dictionary") {
     return <BookOpen className="h-4 w-4" />;
   }
+  if (type === "reference") {
+    return <Brain className="h-4 w-4" />;
+  }
+  if (type === "memory") {
+    return <Sparkles className="h-4 w-4" />;
+  }
   return <FileText className="h-4 w-4" />;
 }
 
 function resultGroup(type: SearchResult["type"]) {
-  if (type === "project") {
-    return "项目";
-  }
-  if (type === "dictionary") {
-    return "词典";
-  }
+  if (type === "project") return "项目";
+  if (type === "dictionary") return "词典";
+  if (type === "reference") return "参考资料";
+  if (type === "memory") return "个人记忆";
+  if (type === "revision") return "AI 整理";
   return "转写";
 }
 
@@ -95,17 +109,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const { theme, setTheme } = useTheme();
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     const trimmed = query.trim();
     const abortController = new AbortController();
     const timer = window.setTimeout(async () => {
@@ -126,9 +136,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         setResults((await response.json()) as SearchResponse);
         setSelectedIndex(0);
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
+        if (error instanceof DOMException && error.name === "AbortError") return;
         setResults(null);
       } finally {
         if (!abortController.signal.aborted) {
@@ -162,10 +170,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       {
         id: "dictionaries",
         title: "打开记忆中心",
-        description: "维护词典、错词本和个人记忆",
+        description: "维护通用词汇、参考资料、错词本和个人记忆",
         group: "操作",
         icon: <BookOpen className="h-4 w-4" />,
         onSelect: () => navigate("/app/dictionaries"),
+      },
+      {
+        id: "obsidian",
+        title: "打开 Obsidian 同步",
+        description: "配置 Vault 和 Markdown 同步",
+        group: "操作",
+        icon: <Cloud className="h-4 w-4" />,
+        onSelect: () => navigate("/app/obsidian"),
       },
       {
         id: "settings",
@@ -188,7 +204,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const resultItems: CommandItem[] = [
       ...(results?.projects ?? []),
       ...(results?.transcripts ?? []),
+      ...(results?.revisions ?? []),
       ...(results?.dictionaries ?? []),
+      ...(results?.references ?? []),
+      ...(results?.memories ?? []),
     ].map((result) => ({
       id: `${result.type}-${result.id}`,
       title: result.name,
@@ -206,9 +225,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const runSelected = () => {
     const item = items[selectedIndex];
-    if (!item) {
-      return;
-    }
+    if (!item) return;
     item.onSelect();
     close();
   };
@@ -248,7 +265,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 close();
               }
             }}
-            placeholder="搜索项目、词典、转写，或输入要执行的操作..."
+            placeholder="搜索项目、转写、AI 整理、词典词、参考资料或个人记忆..."
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
           {loading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <Kbd>Esc</Kbd>}

@@ -7,6 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Cloud,
+  FileText,
   FolderOpen,
   Menu,
   Plus,
@@ -19,6 +21,10 @@ import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
 import { listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+function openQuickSearch() {
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+}
 
 function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
@@ -44,6 +50,27 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
       </div>
 
       <nav className={cn("flex-1 space-y-5 overflow-y-auto px-3 py-4", collapsed && "px-2")} aria-label="工作区导航">
+        <button
+          type="button"
+          className={cn(
+            "flex w-full items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+            collapsed && "justify-center px-2"
+          )}
+          onClick={openQuickSearch}
+          title="快速搜索"
+        >
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <Search className="h-4 w-4 shrink-0" />
+            {!collapsed && <span className="truncate">快速搜索</span>}
+          </span>
+          {!collapsed && (
+            <span className="inline-flex items-center gap-1 text-xs">
+              <ModKey />
+              <Kbd>K</Kbd>
+            </span>
+          )}
+        </button>
+
         <Link
           to="/app/projects/new"
           onClick={onNavigate}
@@ -70,11 +97,12 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
                     to={`/app/projects/${project.id}`}
                     onClick={onNavigate}
                     className={cn(
-                      "block truncate rounded-md px-3 py-2 text-sm transition-colors",
+                      "flex min-w-0 items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors",
                       active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
                     )}
                   >
-                    {project.name}
+                    <FileText className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{project.name}</span>
                   </Link>
                 );
               })}
@@ -107,59 +135,68 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
             </div>
           )}
         </SidebarSection>
-
-        <Link
-          to="/app/dictionaries"
-          onClick={onNavigate}
-          title="记忆中心"
-          className={cn(
-            "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-            location.pathname.startsWith("/app/dictionaries")
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            collapsed && "justify-center px-2"
-          )}
-        >
-          <BookOpen className="h-4 w-4" />
-          {!collapsed && "记忆中心"}
-        </Link>
       </nav>
 
-      <div className={cn("space-y-3 border-t border-border p-3", collapsed && "px-2")}>
-        <Link
+      <div className={cn("space-y-2 border-t border-border p-3", collapsed && "px-2")}>
+        <SidebarMenuLink
+          collapsed={collapsed}
+          active={location.pathname.startsWith("/app/settings")}
           to="/app/settings"
-          onClick={onNavigate}
+          onNavigate={onNavigate}
           title="设置"
-          className={cn(
-            "flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
-            location.pathname.startsWith("/app/settings")
-              ? "bg-accent text-foreground"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            collapsed && "justify-center px-2"
-          )}
-        >
-          <Settings className="h-4 w-4" />
-          {!collapsed && "设置"}
-        </Link>
-        {!collapsed && (
-          <button
-            type="button"
-            className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
-            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Search className="h-3.5 w-3.5" />
-              快速搜索
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <ModKey />
-              <Kbd>K</Kbd>
-            </span>
-          </button>
-        )}
+          icon={<Settings className="h-4 w-4" />}
+        />
+        <SidebarMenuLink
+          collapsed={collapsed}
+          active={location.pathname.startsWith("/app/dictionaries")}
+          to="/app/dictionaries"
+          onNavigate={onNavigate}
+          title="记忆中心"
+          icon={<BookOpen className="h-4 w-4" />}
+        />
+        <SidebarMenuLink
+          collapsed={collapsed}
+          active={location.pathname.startsWith("/app/obsidian")}
+          to="/app/obsidian"
+          onNavigate={onNavigate}
+          title="Obsidian 同步"
+          icon={<Cloud className="h-4 w-4" />}
+        />
         <ThemeSwitcher compact={collapsed} />
       </div>
     </div>
+  );
+}
+
+function SidebarMenuLink({
+  collapsed,
+  active,
+  to,
+  onNavigate,
+  title,
+  icon,
+}: {
+  collapsed: boolean;
+  active: boolean;
+  to: string;
+  onNavigate?: () => void;
+  title: string;
+  icon: ReactNode;
+}) {
+  return (
+    <Link
+      to={to}
+      onClick={onNavigate}
+      title={title}
+      className={cn(
+        "flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
+        active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+        collapsed && "justify-center px-2"
+      )}
+    >
+      {icon}
+      {!collapsed && title}
+    </Link>
   );
 }
 
@@ -202,7 +239,8 @@ export function AppLayout() {
     isWorkbench ||
     location.pathname === "/app" ||
     location.pathname.startsWith("/app/projects/") ||
-    location.pathname.startsWith("/app/dictionaries");
+    location.pathname.startsWith("/app/dictionaries") ||
+    location.pathname.startsWith("/app/obsidian");
   const desktopSidebarWidth = desktopCollapsed ? "xl:pl-20" : "xl:pl-72";
 
   return (

@@ -42,6 +42,7 @@ export const transcriptJobSchema = z.object({
   id: z.string().uuid(),
   mediaFileId: z.string().uuid(),
   projectId: z.string().uuid().nullable().optional(),
+  projectName: z.string().nullable().optional(),
   mediaName: z.string().optional(),
   provider: z.string(),
   providerTaskId: z.string().nullable(),
