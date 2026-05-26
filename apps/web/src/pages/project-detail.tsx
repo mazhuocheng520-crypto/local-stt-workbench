@@ -387,16 +387,16 @@ export function ProjectDictionariesPanel({ projectId, dictionaries }: { projectI
   return (
     <section className="rounded-lg border bg-card">
       <div className="border-b px-5 py-4">
-        <h2 className="text-lg font-medium">关联词典</h2>
+        <h2 className="text-lg font-medium">关联参考词库</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          这里选择本项目要使用的专业词典。开始转写时，系统会自动把关联词典里的词合并进热词。
+          这里选择本项目要使用的参考词库。开始转写时，系统会自动把关联词库里的词合并进热词。
         </p>
       </div>
       {associationsQuery.isLoading ? (
-        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载关联词典...</p>
+        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载关联词库...</p>
       ) : dictionaries.length === 0 ? (
         <div className="px-5 py-6 text-sm text-muted-foreground">
-          还没有专业词典。先到 <Link className="underline" to="/app/dictionaries">记忆中心</Link> 新建「专业词典」。
+          还没有参考词库。先到 <Link className="underline" to="/app/dictionaries">记忆中心</Link> 新建「参考词库」。
         </div>
       ) : (
         <div className="space-y-4 p-5">
@@ -419,7 +419,7 @@ export function ProjectDictionariesPanel({ projectId, dictionaries }: { projectI
             ))}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">已选择 {draftIds.length} 个专业词典。</p>
+            <p className="text-xs text-muted-foreground">已选择 {draftIds.length} 个参考词库。</p>
             <Button type="button" disabled={!dirty || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
               {saveMutation.isPending ? "保存中..." : "保存关联"}
             </Button>
@@ -479,7 +479,7 @@ function ProjectReferencesPanel({ projectId }: { projectId: string }) {
         <p className="px-5 py-6 text-sm text-muted-foreground">正在加载参考资料...</p>
       ) : references.length === 0 ? (
         <div className="px-5 py-6 text-sm text-muted-foreground">
-          还没有参考资料。旧专业词典和旧项目资料会在数据库迁移后显示在这里。
+          还没有参考资料。旧专业词库和旧项目资料会在数据库迁移后显示在这里。
         </div>
       ) : (
         <div className="space-y-4 p-5">
@@ -738,7 +738,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
         <div className="rounded-lg border p-4">
           <div className="mb-3">
             <p className="font-medium">项目术语管理</p>
-            <p className="text-xs text-muted-foreground">这里汇总本项目全部术语，可搜索、启用、编辑、删除或批量加入专业词典。</p>
+            <p className="text-xs text-muted-foreground">这里汇总本项目全部术语，可搜索、启用、编辑、删除或批量加入参考词库。</p>
           </div>
           <ProjectTermsTable
             terms={terms}
@@ -753,7 +753,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
         </div>
 
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
-          <span className="text-sm text-muted-foreground">批量加入专业词典</span>
+          <span className="text-sm text-muted-foreground">批量加入参考词库</span>
           <select className="h-9 rounded-md border bg-background px-2 text-sm" value={bulkDictId} onChange={(event) => setBulkDictId(event.target.value)}>
             <option value="">选择目标分类</option>
             {dictionaries.map((dictionary) => (

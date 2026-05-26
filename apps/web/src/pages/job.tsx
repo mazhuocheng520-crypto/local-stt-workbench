@@ -350,7 +350,7 @@ export function JobPage() {
     },
     onSuccess: (input) => {
       setIgnoredPendingKeys((current) => [...current, `${input.source}:${input.term}:${input.segmentId ?? ""}`]);
-      toast({ tone: "success", message: "已加入专业词典" });
+      toast({ tone: "success", message: "已加入参考词库" });
       void queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
     },
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "加入词典失败") }),
@@ -1950,13 +1950,13 @@ function FrequentTermsPanel({
               {open ? "收起" : "展开"}
             </Button>
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
-              专业词典
+              参考词库
               <select
                 className="h-9 min-w-40 rounded-md border bg-background px-2 text-sm text-foreground"
                 value={targetDictionaryId}
                 onChange={(event) => onTargetDictionaryChange(event.target.value)}
               >
-                {dictionaries.length === 0 ? <option value="">暂无专业词典</option> : null}
+                {dictionaries.length === 0 ? <option value="">暂无参考词库</option> : null}
                 {dictionaries.map((dictionary) => (
                   <option key={dictionary.id} value={dictionary.id}>
                     {dictionary.name}

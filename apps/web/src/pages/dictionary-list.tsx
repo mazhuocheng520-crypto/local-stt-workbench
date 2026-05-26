@@ -126,11 +126,11 @@ export function DictionaryListPage() {
     visibleDictionaries.find((dictionary) => dictionary.id === selectedDictionaryId) ?? defaultDictionary;
   const dictionaryLabels = activeDictionaryKind === "professional"
     ? {
-        title: "专业词典",
-        description: "中心化维护跨项目共用的专业词典，项目通过“关联词典”选择使用，转写时会合并为热词。",
-        categoryTitle: "专业词典",
-        newPlaceholder: "新专业词典名称",
-        newDescription: "专业词典",
+        title: "参考词库",
+        description: "中心化维护跨项目共用的参考词库，项目通过关联参考资料选择使用，转写时会合并为热词。",
+        categoryTitle: "参考词库",
+        newPlaceholder: "新参考词库名称",
+        newDescription: "参考词库",
       }
     : {
         title: "通用词汇",
@@ -1024,7 +1024,7 @@ function ReferenceMaterialsMemoryPanel({ references, loading }: { references: Re
         <div>
           <h2 className="text-xl font-semibold">参考资料</h2>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            这里集中维护参考资料。旧专业词典和旧项目资料迁移后都会出现在这里，项目通过「关联参考资料」使用。
+            这里集中维护参考资料。旧专业词库和旧项目资料迁移后都会出现在这里，项目通过「关联参考资料」使用。
           </p>
         </div>
         <Badge variant="secondary">{references.length} 组资料</Badge>
@@ -1032,7 +1032,7 @@ function ReferenceMaterialsMemoryPanel({ references, loading }: { references: Re
       {loading ? (
         <p className="px-5 py-6 text-sm text-muted-foreground">正在加载参考资料...</p>
       ) : references.length === 0 ? (
-        <p className="px-5 py-6 text-sm text-muted-foreground">还没有参考资料。完成 v2-A 数据迁移后，旧专业词典会自动并入这里。</p>
+        <p className="px-5 py-6 text-sm text-muted-foreground">还没有参考资料。完成 v2-A 数据迁移后，旧专业词库会自动并入这里。</p>
       ) : (
         <div className="divide-y">
           {references.map((reference) => (

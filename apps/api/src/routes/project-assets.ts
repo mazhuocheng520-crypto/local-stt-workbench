@@ -38,7 +38,7 @@ const listTermsQuerySchema = z.object({
   source: z.enum(["extracted", "manual"]).optional(),
   q: z.string().optional(),
   page: z.coerce.number().int().positive().optional(),
-  size: z.coerce.number().int().positive().max(1000).optional(),
+  size: z.coerce.number().int().positive().max(5000).optional(),
 });
 
 const createTermsBodySchema = z.object({

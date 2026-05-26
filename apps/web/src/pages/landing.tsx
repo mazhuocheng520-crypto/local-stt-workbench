@@ -42,7 +42,7 @@ const workflowSteps = [
 
 const featureBlocks = [
   {
-    title: "专业词典 + 个人记忆",
+    title: "参考资料 + 个人记忆",
     text: "把品牌词、人名、地名、业务背景和常用表达放进记忆中心，校对和 AI 整理时更贴近你的真实语境。",
     image: "/marketing/feature-memory.png",
     aspect: "aspect-[754/239]",
