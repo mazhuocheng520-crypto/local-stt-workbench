@@ -25,7 +25,7 @@ import {
   validateStandardCredentials,
 } from "./settings.js";
 import { shouldKeepFrequentTerm as shouldKeepFrequentTermShared } from "./term-extraction.js";
-import { listProjectAssociatedDictionaryIds } from "./dictionaries.js";
+import { collectProjectReferenceHotwords } from "./reference-materials.js";
 import type { TranscriptSegment, TranscriptTransport } from "./transcript-provider.js";
 
 const flashMaxDurationSec = 90 * 60;
@@ -67,15 +67,16 @@ export async function createTranscriptJob(
   const settings = readEffectiveSettings();
   const provider = getActiveTranscriptProvider(settings["provider.active"]);
   const creds = buildTranscriptCredentials(settings);
-  const associatedDictionaryIds = listProjectAssociatedDictionaryIds(media.projectId);
   const requestedDictionaryIds = options.dictionaryIds ?? [];
-  const baseDictionaryHotwords = collectHotwords(requestedDictionaryIds.length > 0 ? requestedDictionaryIds : undefined);
-  const associatedDictionaryHotwords = associatedDictionaryIds.length > 0 ? collectHotwords(associatedDictionaryIds) : [];
+  const commonDictionaryHotwords = collectCommonDictionaryHotwords();
+  const requestedDictionaryHotwords = requestedDictionaryIds.length > 0 ? collectHotwordsByDictionaryIds(requestedDictionaryIds) : [];
+  const referenceHotwordRows = collectProjectReferenceHotwords(media.projectId);
   const projectHotwordRows =
     options.includeProjectTerms === false ? [] : collectProjectTermHotwords(media.projectId);
   const hotwords = normalizeHotwordRows([
-    ...baseDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
-    ...associatedDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...commonDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...requestedDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...referenceHotwordRows,
     ...projectHotwordRows,
   ]);
   const missing =
@@ -873,7 +874,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
 }
 
 export function collectGlobalHotwords(): string[] {
-  return collectHotwords();
+  return collectCommonDictionaryHotwords();
 }
 
 export function collectHotwords(dictionaryIds?: string[]): string[] {
@@ -881,6 +882,10 @@ export function collectHotwords(dictionaryIds?: string[]): string[] {
     return collectHotwordsByDictionaryIds(dictionaryIds);
   }
 
+  return collectCommonDictionaryHotwords();
+}
+
+export function collectCommonDictionaryHotwords(): string[] {
   const rows = db
     .select({
       word: dictEntries.pattern,
@@ -888,7 +893,14 @@ export function collectHotwords(dictionaryIds?: string[]): string[] {
     })
     .from(dictEntries)
     .innerJoin(dictionaries, eq(dictEntries.dictId, dictionaries.id))
-    .where(and(eq(dictionaries.scope, "global"), eq(dictionaries.enabled, true), eq(dictEntries.enabled, true)))
+    .where(
+      and(
+        eq(dictionaries.scope, "global"),
+        eq(dictionaries.kind, "common"),
+        eq(dictionaries.enabled, true),
+        eq(dictEntries.enabled, true)
+      )
+    )
     .orderBy(desc(dictEntries.createdAt))
     .all();
 

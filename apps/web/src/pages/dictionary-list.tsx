@@ -7,6 +7,7 @@ import type {
   DictEntry,
   Dictionary,
   ProjectTerm,
+  ReferenceMaterial,
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ import {
   listDictionaryEntries,
   listProjects,
   listProjectTerms,
+  listReferenceMaterials,
   savePersonalMemory,
   updateProjectTerm,
   updateDictionary,
@@ -71,7 +73,7 @@ export function DictionaryListPage() {
   useDocumentTitle(`记忆 · ${appTitle}`);
   const queryClient = useQueryClient();
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const [memoryTab, setMemoryTab] = useState<"common" | "professional" | "errors" | "project-terms" | "personal">("common");
+  const [memoryTab, setMemoryTab] = useState<"common" | "professional" | "references" | "errors" | "project-terms" | "personal">("common");
   const [wordDraft, setWordDraft] = useState("");
   const [wordError, setWordError] = useState("");
   const [selectedDictionaryId, setSelectedDictionaryId] = useState<string | null>(null);
@@ -94,6 +96,7 @@ export function DictionaryListPage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteConfirmValue, setBatchDeleteConfirmValue] = useState("");
   const dictionariesQuery = useQuery({ queryKey: ["dictionaries"], queryFn: () => listDictionaries() });
+  const referenceMaterialsQuery = useQuery({ queryKey: ["reference-materials"], queryFn: () => listReferenceMaterials() });
   const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   const errorCorrectionsQuery = useQuery({
     queryKey: ["error-corrections", "pending"],
@@ -110,10 +113,7 @@ export function DictionaryListPage() {
     () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common").length,
     [dictionariesQuery.data]
   );
-  const professionalDictionaryCount = useMemo(
-    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "professional").length,
-    [dictionariesQuery.data]
-  );
+  const referenceMaterialCount = referenceMaterialsQuery.data?.length ?? 0;
   const visibleDictionaries = useMemo(
     () =>
       (dictionariesQuery.data ?? []).filter(
@@ -415,11 +415,11 @@ export function DictionaryListPage() {
       <PageHeader
         eyebrow={[{ label: "工作区", to: "/app" }, { label: "记忆中心" }]}
         title="记忆中心"
-        description="统一管理通用词典、校对错词、项目词典和个人记忆，让转写和 AI 整理更贴近你的真实业务。"
+        description="统一管理通用词汇、参考资料、校对错词和个人记忆，让转写和 AI 整理更贴近你的真实业务。"
         actions={
           <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
             <Badge variant="outline">通用 {commonDictionaryCount} 个</Badge>
-            <Badge variant="outline">专业 {professionalDictionaryCount} 个</Badge>
+            <Badge variant="outline">参考资料 {referenceMaterialCount} 个</Badge>
             <Badge variant="outline">{pendingCorrections.length} 条错词</Badge>
           </div>
         }
@@ -428,7 +428,7 @@ export function DictionaryListPage() {
       <div className="panel flex w-fit flex-wrap p-1">
         {[
           { key: "common", label: "通用词汇", icon: BookOpen },
-          { key: "professional", label: "专业词典", icon: LibraryBig },
+          { key: "references", label: "参考资料", icon: LibraryBig },
           { key: "errors", label: "错词本", icon: Brain },
           { key: "personal", label: "个人记忆", icon: Brain },
         ].map((tab) => {
@@ -452,7 +452,11 @@ export function DictionaryListPage() {
 
       {dictionariesQuery.isLoading && <LoadingSkeleton variant="detail" />}
       {dictionariesQuery.isError && <p className="text-sm text-destructive">记忆加载失败</p>}
-      {memoryTab !== "common" && memoryTab !== "professional" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
+      {memoryTab !== "common" && memoryTab !== "professional" && memoryTab !== "references" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
+
+      {memoryTab === "references" && (
+        <ReferenceMaterialsMemoryPanel references={referenceMaterialsQuery.data ?? []} loading={referenceMaterialsQuery.isLoading} />
+      )}
 
       {memoryTab === "personal" && (
         <section className="rounded-lg border bg-card">
@@ -1010,6 +1014,75 @@ export function DictionaryListPage() {
         />
       )}
     </div>
+  );
+}
+
+function ReferenceMaterialsMemoryPanel({ references, loading }: { references: ReferenceMaterial[]; loading: boolean }) {
+  return (
+    <section className="rounded-lg border bg-card">
+      <div className="flex flex-col gap-3 border-b px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-xl font-semibold">参考资料</h2>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            这里集中维护参考资料。旧专业词典和旧项目资料迁移后都会出现在这里，项目通过「关联参考资料」使用。
+          </p>
+        </div>
+        <Badge variant="secondary">{references.length} 组资料</Badge>
+      </div>
+      {loading ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载参考资料...</p>
+      ) : references.length === 0 ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">还没有参考资料。完成 v2-A 数据迁移后，旧专业词典会自动并入这里。</p>
+      ) : (
+        <div className="divide-y">
+          {references.map((reference) => (
+            <article key={reference.id} className="grid gap-4 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_220px]">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="truncate text-base font-semibold">{reference.name}</h3>
+                  <Badge variant="outline">{reference.termCount ?? 0} 个词</Badge>
+                  <Badge variant="outline">{reference.fileCount ?? 0} 个文件</Badge>
+                </div>
+                {reference.description && (
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{reference.description}</p>
+                )}
+                {reference.terms?.length ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {reference.terms.slice(0, 18).map((term) => (
+                      <span
+                        key={term.id}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 text-xs",
+                          term.enabled ? "bg-background" : "bg-muted text-muted-foreground line-through"
+                        )}
+                      >
+                        {term.term}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-muted-foreground">暂无关键词。</p>
+                )}
+              </div>
+              <aside className="rounded-lg border bg-background p-3 text-sm">
+                <p className="font-medium">关联项目</p>
+                {reference.associatedProjects?.length ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {reference.associatedProjects.map((project) => (
+                      <span key={project.id} className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
+                        {project.name}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">暂未关联项目</p>
+                )}
+              </aside>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

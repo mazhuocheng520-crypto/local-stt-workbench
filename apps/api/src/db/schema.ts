@@ -88,6 +88,68 @@ export const projectTerms = sqliteTable(
   })
 );
 
+export const referenceMaterials = sqliteTable("reference_materials", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const referenceMaterialFiles = sqliteTable(
+  "reference_material_files",
+  {
+    id: text("id").primaryKey(),
+    referenceId: text("reference_id")
+      .notNull()
+      .references(() => referenceMaterials.id, { onDelete: "cascade" }),
+    type: text("type", { enum: ["text", "document", "image"] }).notNull(),
+    filePath: text("file_path"),
+    originalName: text("original_name").notNull(),
+    extractedText: text("extracted_text"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    referenceIdx: index("reference_material_files_reference_id_idx").on(table.referenceId),
+  })
+);
+
+export const referenceMaterialTerms = sqliteTable(
+  "reference_material_terms",
+  {
+    id: text("id").primaryKey(),
+    referenceId: text("reference_id")
+      .notNull()
+      .references(() => referenceMaterials.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    source: text("source", { enum: ["ai", "manual"] }).notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    referenceTermUnique: uniqueIndex("reference_material_terms_reference_term_unique").on(table.referenceId, table.term),
+    referenceIdx: index("reference_material_terms_reference_id_idx").on(table.referenceId),
+  })
+);
+
+export const projectReferenceAssociations = sqliteTable(
+  "project_reference_associations",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id")
+      .notNull()
+      .references(() => referenceMaterials.id, { onDelete: "cascade" }),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    uniqueAssociation: uniqueIndex("project_reference_associations_unique").on(table.projectId, table.referenceId),
+    projectIdx: index("project_reference_associations_project_id_idx").on(table.projectId),
+    referenceIdx: index("project_reference_associations_reference_id_idx").on(table.referenceId),
+  })
+);
+
 export const appSettings = sqliteTable("app_settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
@@ -275,6 +337,7 @@ export const projectsRelations = relations(projects, ({ many }) => ({
   projectAssets: many(projectAssets),
   projectTerms: many(projectTerms),
   dictionaryAssociations: many(projectDictionaryAssociations),
+  referenceAssociations: many(projectReferenceAssociations),
 }));
 
 export const mediaFilesRelations = relations(mediaFiles, ({ one, many }) => ({
@@ -301,6 +364,37 @@ export const projectTermsRelations = relations(projectTerms, ({ one }) => ({
   asset: one(projectAssets, {
     fields: [projectTerms.assetId],
     references: [projectAssets.id],
+  }),
+}));
+
+export const referenceMaterialsRelations = relations(referenceMaterials, ({ many }) => ({
+  files: many(referenceMaterialFiles),
+  terms: many(referenceMaterialTerms),
+  projectAssociations: many(projectReferenceAssociations),
+}));
+
+export const referenceMaterialFilesRelations = relations(referenceMaterialFiles, ({ one }) => ({
+  reference: one(referenceMaterials, {
+    fields: [referenceMaterialFiles.referenceId],
+    references: [referenceMaterials.id],
+  }),
+}));
+
+export const referenceMaterialTermsRelations = relations(referenceMaterialTerms, ({ one }) => ({
+  reference: one(referenceMaterials, {
+    fields: [referenceMaterialTerms.referenceId],
+    references: [referenceMaterials.id],
+  }),
+}));
+
+export const projectReferenceAssociationsRelations = relations(projectReferenceAssociations, ({ one }) => ({
+  project: one(projects, {
+    fields: [projectReferenceAssociations.projectId],
+    references: [projects.id],
+  }),
+  reference: one(referenceMaterials, {
+    fields: [projectReferenceAssociations.referenceId],
+    references: [referenceMaterials.id],
   }),
 }));
 
@@ -405,6 +499,10 @@ export type ProjectRow = typeof projects.$inferSelect;
 export type MediaFileRow = typeof mediaFiles.$inferSelect;
 export type ProjectAssetRow = typeof projectAssets.$inferSelect;
 export type ProjectTermRow = typeof projectTerms.$inferSelect;
+export type ReferenceMaterialRow = typeof referenceMaterials.$inferSelect;
+export type ReferenceMaterialFileRow = typeof referenceMaterialFiles.$inferSelect;
+export type ReferenceMaterialTermRow = typeof referenceMaterialTerms.$inferSelect;
+export type ProjectReferenceAssociationRow = typeof projectReferenceAssociations.$inferSelect;
 export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
 export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;

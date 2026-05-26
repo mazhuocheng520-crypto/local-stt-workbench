@@ -28,10 +28,13 @@ import {
   importMediaFromUrl,
   listDictionaries,
   listProjectDictionaries,
+  listProjectReferences,
+  listReferenceMaterials,
   listProjectAssets,
   listProjectTerms,
   reextractProjectAsset,
   setProjectDictionaries,
+  setProjectReferences,
   transcribeMediaWithDictionaries,
   updateProjectTerm,
   uploadMedia,
@@ -48,7 +51,7 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
-  const [projectTab, setProjectTab] = useState<"media" | "assets" | "dictionaries" | "settings">("media");
+  const [projectTab, setProjectTab] = useState<"media" | "assets" | "settings">("media");
   const [importUrl, setImportUrl] = useState("");
   const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
 
@@ -119,7 +122,7 @@ export function ProjectDetailPage() {
       <PageHeader
         eyebrow={[{ label: "项目", to: "/app" }, { label: projectQuery.data?.name ?? "项目详情" }]}
         title={projectQuery.data?.name ?? "项目详情"}
-        description={projectQuery.data?.description || "管理媒体文件、参考资料、关联词典和转写任务。"}
+        description={projectQuery.data?.description || "管理媒体文件、关联参考资料和转写任务。"}
       />
 
       {(projectQuery.data?.projectType || projectQuery.data?.speaker) && (
@@ -145,8 +148,7 @@ export function ProjectDetailPage() {
           <div className="panel flex w-fit flex-wrap p-1">
             {[
               { key: "media", label: "媒体文件" },
-              { key: "assets", label: "参考资料" },
-              { key: "dictionaries", label: "关联词典" },
+              { key: "assets", label: "关联参考资料" },
               { key: "settings", label: "设置" },
             ].map((tab) => (
               <button
@@ -159,9 +161,6 @@ export function ProjectDetailPage() {
             ))}
           </div>
           {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={professionalDictionaries} />}
-          {projectTab === "dictionaries" && (
-            <ProjectDictionariesPanel projectId={id!} dictionaries={professionalDictionaries} />
-          )}
           {projectTab === "settings" && (
             <section className="rounded-lg border bg-card p-5">
               <h2 className="text-lg font-medium">项目设置</h2>
@@ -283,7 +282,7 @@ function ProjectFlowTrail({
   );
 }
 
-function ProjectDictionariesPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
+export function ProjectDictionariesPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
   const queryClient = useQueryClient();
   const associationsQuery = useQuery({
     queryKey: ["project", projectId, "dictionaries"],
@@ -365,7 +364,109 @@ function ProjectDictionariesPanel({ projectId, dictionaries }: { projectId: stri
   );
 }
 
-function ProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
+function ProjectReferencesPanel({ projectId }: { projectId: string }) {
+  const queryClient = useQueryClient();
+  const referencesQuery = useQuery({ queryKey: ["reference-materials"], queryFn: () => listReferenceMaterials() });
+  const associationsQuery = useQuery({
+    queryKey: ["project", projectId, "references"],
+    queryFn: () => listProjectReferences(projectId),
+  });
+  const associatedIds = useMemo(() => new Set((associationsQuery.data ?? []).map((reference) => reference.id)), [associationsQuery.data]);
+  const [draftIds, setDraftIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setDraftIds((associationsQuery.data ?? []).map((reference) => reference.id));
+  }, [associationsQuery.data]);
+
+  const saveMutation = useMutation({
+    mutationFn: () => setProjectReferences(projectId, draftIds),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["project", projectId, "references"] }),
+        queryClient.invalidateQueries({ queryKey: ["projects", "sidebar"] }),
+      ]);
+    },
+  });
+
+  const toggleReference = (referenceId: string, checked: boolean) => {
+    setDraftIds((current) => {
+      if (checked) {
+        return Array.from(new Set([...current, referenceId]));
+      }
+      return current.filter((id) => id !== referenceId);
+    });
+  };
+
+  const dirty = draftIds.length !== associatedIds.size || draftIds.some((referenceId) => !associatedIds.has(referenceId));
+  const references = referencesQuery.data ?? [];
+
+  return (
+    <section className="rounded-lg border bg-card">
+      <div className="border-b px-5 py-4">
+        <h2 className="text-lg font-medium">关联参考资料</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          通用词汇默认全局生效。这里额外选择本项目要使用的参考资料，转写时会把资料里的关键词合并进热词。
+        </p>
+      </div>
+      {referencesQuery.isLoading || associationsQuery.isLoading ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载参考资料...</p>
+      ) : references.length === 0 ? (
+        <div className="px-5 py-6 text-sm text-muted-foreground">
+          还没有参考资料。旧专业词典和旧项目资料会在数据库迁移后显示在这里。
+        </div>
+      ) : (
+        <div className="space-y-4 p-5">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-200">
+            默认自动关联：通用词汇（全局生效，不需要手动勾选）
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {references.map((reference) => (
+              <label key={reference.id} className="flex min-h-32 items-start gap-3 rounded-lg border bg-background p-4 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  checked={draftIds.includes(reference.id)}
+                  onChange={(event) => toggleReference(reference.id, event.target.checked)}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{reference.name}</span>
+                  {reference.description && (
+                    <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">{reference.description}</span>
+                  )}
+                  <span className="mt-2 block text-xs text-muted-foreground">
+                    {reference.termCount ?? 0} 个词 · {reference.fileCount ?? 0} 个文件
+                  </span>
+                  {reference.terms?.length ? (
+                    <span className="mt-2 flex flex-wrap gap-1">
+                      {reference.terms.slice(0, 6).map((term) => (
+                        <span key={term.id} className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                          {term.term}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">已选择 {draftIds.length} 个参考资料。</p>
+            <Button type="button" disabled={!dirty || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+              {saveMutation.isPending ? "保存中..." : "保存关联"}
+            </Button>
+          </div>
+          {saveMutation.isError && <p className="text-sm text-destructive">{toUserErrorMessage(saveMutation.error)}</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ProjectAssetsPanel(props: { projectId: string; dictionaries: Dictionary[] }) {
+  return <ProjectReferencesPanel projectId={props.projectId} />;
+}
+
+export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
   const queryClient = useQueryClient();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedAssetId, setExpandedAssetId] = useState<string | null>(null);
@@ -1060,7 +1161,7 @@ function MediaRow({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setRetryPanelOpen(true)}>选择参考词库后重新转写</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setRetryPanelOpen(true)}>查看热词来源后重新转写</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -1228,15 +1329,7 @@ function ReferenceTranscribeDialog({
   );
 }
 
-function ReferenceDictionarySelector({
-  dictionaries,
-  projectTermCount,
-  includeProjectTerms,
-  selectedIds,
-  disabled,
-  onIncludeProjectTermsChange,
-  onSelectedIdsChange,
-}: {
+function ReferenceDictionarySelector(props: {
   dictionaries: Dictionary[];
   projectTermCount: number;
   includeProjectTerms: boolean;
@@ -1245,54 +1338,28 @@ function ReferenceDictionarySelector({
   onIncludeProjectTermsChange: (checked: boolean) => void;
   onSelectedIdsChange: (ids: string[]) => void;
 }) {
-  const toggleDictionary = (id: string, checked: boolean) => {
-    if (checked) {
-      onSelectedIdsChange(Array.from(new Set([...selectedIds, id])));
-      return;
-    }
-    onSelectedIdsChange(selectedIds.filter((selectedId) => selectedId !== id));
-  };
+  const { dictionaries, projectTermCount } = props;
 
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium">参考词库</p>
-        <span className="text-xs text-muted-foreground">已选 {selectedIds.length} 个</span>
+        <p className="text-sm font-medium">热词来源</p>
+        <span className="text-xs text-muted-foreground">自动生效</span>
       </div>
-      {dictionaries.length === 0 ? (
-        <p className="mt-2 text-xs text-muted-foreground">暂无可用参考词库，转写时不会额外传热词。</p>
-      ) : (
-        <div className="mt-2 space-y-2">
-          <label className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
-            <span className="flex min-w-0 items-center gap-2">
-              <input
-                type="checkbox"
-                className="h-4 w-4"
-                checked={includeProjectTerms}
-                disabled={disabled}
-                onChange={(event) => onIncludeProjectTermsChange(event.target.checked)}
-              />
-              <span className="truncate">本项目术语</span>
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground">{projectTermCount} 个词</span>
-          </label>
-          {dictionaries.map((dictionary) => (
-            <label key={dictionary.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
-              <span className="flex min-w-0 items-center gap-2">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4"
-                  checked={selectedIds.includes(dictionary.id)}
-                  disabled={disabled}
-                  onChange={(event) => toggleDictionary(dictionary.id, event.target.checked)}
-                />
-                <span className="truncate">{dictionary.name}</span>
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">{dictionary.entryCount ?? 0} 个词</span>
-            </label>
-          ))}
+      <div className="mt-2 space-y-2 text-sm">
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+          <span>通用词汇</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{dictionaries.length} 个分组，全局自动用</span>
         </div>
-      )}
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+          <span>关联参考资料</span>
+          <span className="shrink-0 text-xs text-muted-foreground">按项目关联自动用</span>
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+          <span>旧项目术语</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{projectTermCount} 个词，兼容自动用</span>
+        </div>
+      </div>
     </div>
   );
 }

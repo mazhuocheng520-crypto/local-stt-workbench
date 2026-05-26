@@ -27,6 +27,8 @@ export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "fluent", "summary", "doubts"]);
 export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
+export const referenceMaterialFileTypeSchema = z.enum(["text", "document", "image"]);
+export const referenceMaterialTermSourceSchema = z.enum(["ai", "manual"]);
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 
 export const transcriptChapterSchema = z.object({
@@ -271,6 +273,48 @@ export const projectTermListResponseSchema = z.object({
   size: z.number().int().positive(),
 });
 
+export const referenceMaterialFileSchema = z.object({
+  id: z.string().uuid(),
+  referenceId: z.string().uuid(),
+  type: referenceMaterialFileTypeSchema,
+  filePath: z.string().nullable(),
+  originalName: z.string(),
+  extractedText: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const referenceMaterialTermSchema = z.object({
+  id: z.string().uuid(),
+  referenceId: z.string().uuid(),
+  term: z.string(),
+  source: referenceMaterialTermSourceSchema,
+  enabled: z.boolean(),
+  createdAt: z.string(),
+});
+
+export const referenceMaterialSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  fileCount: z.number().int().nonnegative().optional(),
+  termCount: z.number().int().nonnegative().optional(),
+  associatedProjectCount: z.number().int().nonnegative().optional(),
+  associatedProjects: z.array(projectSchema.pick({ id: true, name: true })).optional(),
+  files: z.array(referenceMaterialFileSchema).optional(),
+  terms: z.array(referenceMaterialTermSchema).optional(),
+});
+
+export const createReferenceMaterialRequestSchema = z.object({
+  name: z.string().trim().min(1, "参考资料名称不能为空").max(120),
+  description: z.string().trim().max(2000).nullable().optional(),
+});
+
+export const projectReferenceAssociationRequestSchema = z.object({
+  referenceIds: z.array(z.string().uuid()).default([]),
+});
+
 export const createProjectTermsRequestSchema = z
   .object({
     term: z.string().trim().optional(),
@@ -449,6 +493,13 @@ export type PromptTemplate = z.infer<typeof promptTemplateSchema>;
 export type UpsertPromptTemplateRequest = z.infer<typeof upsertPromptTemplateRequestSchema>;
 export type ProjectTerm = z.infer<typeof projectTermSchema>;
 export type ProjectTermListResponse = z.infer<typeof projectTermListResponseSchema>;
+export type ReferenceMaterialFileType = z.infer<typeof referenceMaterialFileTypeSchema>;
+export type ReferenceMaterialTermSource = z.infer<typeof referenceMaterialTermSourceSchema>;
+export type ReferenceMaterialFile = z.infer<typeof referenceMaterialFileSchema>;
+export type ReferenceMaterialTerm = z.infer<typeof referenceMaterialTermSchema>;
+export type ReferenceMaterial = z.infer<typeof referenceMaterialSchema>;
+export type CreateReferenceMaterialRequest = z.infer<typeof createReferenceMaterialRequestSchema>;
+export type ProjectReferenceAssociationRequest = z.infer<typeof projectReferenceAssociationRequestSchema>;
 export type CreateProjectTermsRequest = z.infer<typeof createProjectTermsRequestSchema>;
 export type UpdateProjectTermRequest = z.infer<typeof updateProjectTermRequestSchema>;
 export type BulkProjectTermsToDictRequest = z.infer<typeof bulkProjectTermsToDictRequestSchema>;

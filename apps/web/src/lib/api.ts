@@ -23,6 +23,8 @@ import {
   personalMemorySchema,
   promptTemplateSchema,
   upsertPromptTemplateRequestSchema,
+  createReferenceMaterialRequestSchema,
+  referenceMaterialSchema,
   revisionEstimateSchema,
   transcriptRevisionSchema,
   transcriptJobSchema,
@@ -47,6 +49,8 @@ import {
   type Project,
   type ProjectAsset,
   type ProjectListItem,
+  type ReferenceMaterial,
+  type CreateReferenceMaterialRequest,
   type ProjectTerm,
   type ProjectTermListResponse,
   type ProjectDetail,
@@ -543,6 +547,38 @@ export async function listProjectTerms(
   return projectTermListResponseSchema.parse(data);
 }
 
+export async function listReferenceMaterials(options: { q?: string } = {}): Promise<ReferenceMaterial[]> {
+  const params = new URLSearchParams();
+  if (options.q) {
+    params.set("q", options.q);
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/reference-materials${query ? `?${query}` : ""}`);
+  return referenceMaterialSchema.array().parse(data);
+}
+
+export async function createReferenceMaterial(input: CreateReferenceMaterialRequest): Promise<ReferenceMaterial> {
+  const body = createReferenceMaterialRequestSchema.parse(input);
+  const data = await requestJson<unknown>("/api/reference-materials", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return referenceMaterialSchema.parse(data);
+}
+
+export async function listProjectReferences(projectId: string): Promise<ReferenceMaterial[]> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/references`);
+  return referenceMaterialSchema.array().parse(data);
+}
+
+export async function setProjectReferences(projectId: string, referenceIds: string[]): Promise<ReferenceMaterial[]> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/references`, {
+    method: "PUT",
+    body: JSON.stringify({ referenceIds }),
+  });
+  return referenceMaterialSchema.array().parse(data);
+}
+
 export async function createProjectTerms(projectId: string, terms: string[]): Promise<ProjectTermListResponse> {
   const data = await requestJson<unknown>(`/api/projects/${projectId}/terms`, {
     method: "POST",
@@ -857,6 +893,7 @@ export type EntityType =
   | "error_correction"
   | "project_asset"
   | "project_term"
+  | "reference_material"
   | "personal_memory"
   | "settings";
 

@@ -19,6 +19,7 @@ import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
 import { registerPromptTemplateRoutes } from "./routes/prompt-templates.js";
 import { registerProjectAssetRoutes } from "./routes/project-assets.js";
 import { registerProjectRoutes } from "./routes/projects.js";
+import { registerReferenceMaterialRoutes } from "./routes/reference-materials.js";
 import { registerRevisionRoutes } from "./routes/revisions.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -90,6 +91,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerMetricsRoutes(app);
   await registerMediaImportRoutes(app);
   await registerProjectAssetRoutes(app);
+  await registerReferenceMaterialRoutes(app);
   await registerPersonalMemoryRoutes(app);
   await registerPromptTemplateRoutes(app);
   await registerRevisionRoutes(app);

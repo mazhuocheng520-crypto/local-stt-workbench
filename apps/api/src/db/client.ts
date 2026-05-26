@@ -198,6 +198,59 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "content_json", "text");
   addColumnIfMissing("transcript_revisions", "result_json", "text");
   addColumnIfMissing("transcript_revisions", "final_cost", "real");
+
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS reference_materials (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      description text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS reference_material_files (
+      id text PRIMARY KEY NOT NULL,
+      reference_id text NOT NULL REFERENCES reference_materials(id) ON DELETE CASCADE,
+      type text NOT NULL,
+      file_path text,
+      original_name text NOT NULL,
+      extracted_text text,
+      created_at text NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS reference_material_files_reference_id_idx
+      ON reference_material_files(reference_id);
+
+    CREATE TABLE IF NOT EXISTS reference_material_terms (
+      id text PRIMARY KEY NOT NULL,
+      reference_id text NOT NULL REFERENCES reference_materials(id) ON DELETE CASCADE,
+      term text NOT NULL,
+      source text NOT NULL,
+      enabled integer NOT NULL DEFAULT 1,
+      created_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS reference_material_terms_reference_term_unique
+      ON reference_material_terms(reference_id, term);
+
+    CREATE INDEX IF NOT EXISTS reference_material_terms_reference_id_idx
+      ON reference_material_terms(reference_id);
+
+    CREATE TABLE IF NOT EXISTS project_reference_associations (
+      project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      reference_id text NOT NULL REFERENCES reference_materials(id) ON DELETE CASCADE,
+      created_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS project_reference_associations_unique
+      ON project_reference_associations(project_id, reference_id);
+
+    CREATE INDEX IF NOT EXISTS project_reference_associations_project_id_idx
+      ON project_reference_associations(project_id);
+
+    CREATE INDEX IF NOT EXISTS project_reference_associations_reference_id_idx
+      ON project_reference_associations(reference_id);
+  `);
 }
 
 function addColumnIfMissing(tableName: string, columnName: string, definition: string) {
