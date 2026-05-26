@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, like, ne } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, ne } from "drizzle-orm";
 import { createDictEntryRequestSchema, createDictionaryRequestSchema } from "@local-stt/shared";
 import { db } from "../db/client.js";
-import { dictEntries, dictionaries, projects, type DictEntryRow } from "../db/schema.js";
+import {
+  dictEntries,
+  dictionaries,
+  projectDictionaryAssociations,
+  projects,
+  type DictEntryRow,
+} from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 
 type DictionaryInput = {
   name: string;
   scope: "global" | "project";
+  kind?: "common" | "professional";
   projectId?: string | null;
   description?: string | null;
   enabled?: boolean;
@@ -48,6 +55,7 @@ export function ensureDefaultGlobalDictionary() {
     id: randomUUID(),
     name: defaultGlobalDictionaryName,
     scope: "global" as const,
+    kind: "common" as const,
     projectId: null,
     description: "所有项目默认参考的固定词库",
     enabled: true,
@@ -60,10 +68,13 @@ export function ensureDefaultGlobalDictionary() {
   return row;
 }
 
-export function listDictionaries(filters: { scope?: "global" | "project"; projectId?: string } = {}) {
+export function listDictionaries(filters: { scope?: "global" | "project"; kind?: "common" | "professional"; projectId?: string } = {}) {
   const conditions = [];
   if (filters.scope) {
     conditions.push(eq(dictionaries.scope, filters.scope));
+  }
+  if (filters.kind) {
+    conditions.push(eq(dictionaries.kind, filters.kind));
   }
   if (filters.projectId) {
     conditions.push(eq(dictionaries.projectId, filters.projectId));
@@ -103,12 +114,14 @@ export function createDictionary(input: DictionaryInput) {
   const body = createDictionaryRequestSchema.parse(input);
   ensureProjectScopeIsValid(body.scope, body.projectId ?? null);
   ensureDictionaryNameAvailable(body.name);
+  const kind = body.kind ?? (body.scope === "project" ? "professional" : "common");
 
   const timestamp = nowIso();
   const row = {
     id: randomUUID(),
     name: body.name,
     scope: body.scope,
+    kind,
     projectId: body.scope === "project" ? body.projectId ?? null : null,
     description: body.description ?? null,
     enabled: body.enabled ?? true,
@@ -135,6 +148,7 @@ export function updateDictionary(id: string, input: Partial<DictionaryInput>) {
     .set({
       name: input.name ?? existing.name,
       scope: nextScope,
+      kind: input.kind ?? existing.kind,
       projectId: nextScope === "project" ? nextProjectId ?? null : null,
       description: input.description === undefined ? existing.description : input.description,
       enabled: input.enabled ?? existing.enabled,
@@ -153,6 +167,79 @@ export function deleteDictionary(id: string) {
     throw badRequest("通用词汇是系统固定词库，不能删除");
   }
   db.delete(dictionaries).where(eq(dictionaries.id, id)).run();
+}
+
+export function listProjectDictionaryAssociations(projectId: string) {
+  ensureProjectExists(projectId);
+  const rows = db
+    .select({
+      id: dictionaries.id,
+      name: dictionaries.name,
+      scope: dictionaries.scope,
+      kind: dictionaries.kind,
+      projectId: dictionaries.projectId,
+      description: dictionaries.description,
+      enabled: dictionaries.enabled,
+      priority: dictionaries.priority,
+      createdAt: dictionaries.createdAt,
+      updatedAt: dictionaries.updatedAt,
+      associatedAt: projectDictionaryAssociations.createdAt,
+    })
+    .from(projectDictionaryAssociations)
+    .innerJoin(dictionaries, eq(projectDictionaryAssociations.dictionaryId, dictionaries.id))
+    .where(eq(projectDictionaryAssociations.projectId, projectId))
+    .orderBy(desc(projectDictionaryAssociations.createdAt))
+    .all();
+
+  const counts = db
+    .select({ dictId: dictEntries.dictId, total: count() })
+    .from(dictEntries)
+    .groupBy(dictEntries.dictId)
+    .all();
+  const countMap = new Map(counts.map((item) => [item.dictId, item.total]));
+
+  return rows.map((row) => ({
+    ...row,
+    entryCount: countMap.get(row.id) ?? 0,
+  }));
+}
+
+export function setProjectDictionaryAssociations(projectId: string, dictionaryIds: string[]) {
+  ensureProjectExists(projectId);
+  const uniqueIds = Array.from(new Set(dictionaryIds));
+  if (uniqueIds.length > 0) {
+    const dictionariesFound = db
+      .select()
+      .from(dictionaries)
+      .where(and(inArray(dictionaries.id, uniqueIds), eq(dictionaries.kind, "professional")))
+      .all();
+    if (dictionariesFound.length !== uniqueIds.length) {
+      throw badRequest("只能关联已存在的专业词典");
+    }
+  }
+
+  const timestamp = nowIso();
+  db.transaction((tx) => {
+    tx.delete(projectDictionaryAssociations)
+      .where(eq(projectDictionaryAssociations.projectId, projectId))
+      .run();
+    if (uniqueIds.length > 0) {
+      tx.insert(projectDictionaryAssociations)
+        .values(uniqueIds.map((dictionaryId) => ({ projectId, dictionaryId, createdAt: timestamp })))
+        .run();
+    }
+  });
+
+  return listProjectDictionaryAssociations(projectId);
+}
+
+export function listProjectAssociatedDictionaryIds(projectId: string) {
+  return db
+    .select({ dictionaryId: projectDictionaryAssociations.dictionaryId })
+    .from(projectDictionaryAssociations)
+    .where(eq(projectDictionaryAssociations.projectId, projectId))
+    .all()
+    .map((row) => row.dictionaryId);
 }
 
 export function listEntries(
@@ -428,6 +515,13 @@ function ensureProjectScopeIsValid(scope: "global" | "project", projectId: strin
   const project = db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get();
   if (!project) {
     throw badRequest("项目不存在，无法创建项目词库");
+  }
+}
+
+function ensureProjectExists(projectId: string) {
+  const project = db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get();
+  if (!project) {
+    throw badRequest("项目不存在，无法关联专业词典");
   }
 }
 

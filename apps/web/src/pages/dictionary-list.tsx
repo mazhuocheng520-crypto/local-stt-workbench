@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Brain, FolderTree, Trash2 } from "lucide-react";
+import { BookOpen, Brain, LibraryBig, Trash2 } from "lucide-react";
 import type {
   CreateDictEntryRequest,
   CreateDictionaryRequest,
@@ -71,7 +71,7 @@ export function DictionaryListPage() {
   useDocumentTitle(`记忆 · ${appTitle}`);
   const queryClient = useQueryClient();
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const [memoryTab, setMemoryTab] = useState<"dictionary" | "errors" | "project-terms" | "personal">("dictionary");
+  const [memoryTab, setMemoryTab] = useState<"common" | "professional" | "errors" | "project-terms" | "personal">("common");
   const [wordDraft, setWordDraft] = useState("");
   const [wordError, setWordError] = useState("");
   const [selectedDictionaryId, setSelectedDictionaryId] = useState<string | null>(null);
@@ -105,13 +105,40 @@ export function DictionaryListPage() {
     queryFn: () => listProjectTerms(selectedProjectId!, { size: professionalWordLimit }),
     enabled: Boolean(selectedProjectId),
   });
-  const globalDictionaries = useMemo(
-    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global"),
+  const activeDictionaryKind = memoryTab === "professional" ? "professional" : "common";
+  const commonDictionaryCount = useMemo(
+    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common").length,
     [dictionariesQuery.data]
   );
-  const defaultDictionary = globalDictionaries.find((dictionary) => dictionary.name === "通用词汇") ?? globalDictionaries[0] ?? null;
+  const professionalDictionaryCount = useMemo(
+    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "professional").length,
+    [dictionariesQuery.data]
+  );
+  const visibleDictionaries = useMemo(
+    () =>
+      (dictionariesQuery.data ?? []).filter(
+        (dictionary) => dictionary.scope === "global" && dictionary.kind === activeDictionaryKind
+      ),
+    [activeDictionaryKind, dictionariesQuery.data]
+  );
+  const defaultDictionary = visibleDictionaries.find((dictionary) => dictionary.name === "通用词汇") ?? visibleDictionaries[0] ?? null;
   const selectedDictionary =
-    globalDictionaries.find((dictionary) => dictionary.id === selectedDictionaryId) ?? defaultDictionary;
+    visibleDictionaries.find((dictionary) => dictionary.id === selectedDictionaryId) ?? defaultDictionary;
+  const dictionaryLabels = activeDictionaryKind === "professional"
+    ? {
+        title: "专业词典",
+        description: "中心化维护跨项目共用的专业词典，项目通过“关联词典”选择使用，转写时会合并为热词。",
+        categoryTitle: "专业词典",
+        newPlaceholder: "新专业词典名称",
+        newDescription: "专业词典",
+      }
+    : {
+        title: "通用词汇",
+        description: "维护所有项目默认可用的通用词汇，适合人名、地名、常见品牌等跨场景词。",
+        categoryTitle: "通用分组",
+        newPlaceholder: "新分组名称",
+        newDescription: "通用词汇分组",
+      };
   const commonEntriesQuery = useQuery({
     queryKey: ["dictionary", selectedDictionary?.id, "entries", "all"],
     queryFn: () => listDictionaryEntries(selectedDictionary!.id, { size: professionalWordLimit }),
@@ -136,10 +163,10 @@ export function DictionaryListPage() {
       setSelectedDictionaryId(defaultDictionary.id);
       return;
     }
-    if (selectedDictionaryId && !globalDictionaries.some((dictionary) => dictionary.id === selectedDictionaryId)) {
+    if (selectedDictionaryId && !visibleDictionaries.some((dictionary) => dictionary.id === selectedDictionaryId)) {
       setSelectedDictionaryId(defaultDictionary?.id ?? null);
     }
-  }, [defaultDictionary?.id, globalDictionaries, selectedDictionaryId]);
+  }, [defaultDictionary?.id, visibleDictionaries, selectedDictionaryId]);
 
   useEffect(() => {
     if (!selectedProjectId && projects[0]?.id) {
@@ -255,7 +282,8 @@ export function DictionaryListPage() {
       createDictionary({
         name,
         scope: "global",
-        description: "通用词汇分组",
+        kind: activeDictionaryKind,
+        description: dictionaryLabels.newDescription,
         enabled: true,
         priority: 100,
       }),
@@ -317,7 +345,12 @@ export function DictionaryListPage() {
     },
   });
   const personalMemoryMutation = useMutation({
-    mutationFn: savePersonalMemory,
+    mutationFn: (content: string) =>
+      savePersonalMemory(content, {
+        identity: personalMemoryForm.identity,
+        terminology: personalMemoryForm.terminology,
+        styleGuide: personalMemoryForm.styleGuide,
+      }),
     onMutate: () => setPersonalMemorySaveState("saving"),
     onSuccess: async (saved) => {
       const parsed = parsePersonalMemoryMarkdown(saved.content);
@@ -385,7 +418,8 @@ export function DictionaryListPage() {
         description="统一管理通用词典、校对错词、项目词典和个人记忆，让转写和 AI 整理更贴近你的真实业务。"
         actions={
           <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-            <Badge variant="outline">{globalDictionaries.length} 个词典</Badge>
+            <Badge variant="outline">通用 {commonDictionaryCount} 个</Badge>
+            <Badge variant="outline">专业 {professionalDictionaryCount} 个</Badge>
             <Badge variant="outline">{pendingCorrections.length} 条错词</Badge>
           </div>
         }
@@ -393,9 +427,9 @@ export function DictionaryListPage() {
 
       <div className="panel flex w-fit flex-wrap p-1">
         {[
-          { key: "dictionary", label: "词典", icon: BookOpen },
+          { key: "common", label: "通用词汇", icon: BookOpen },
+          { key: "professional", label: "专业词典", icon: LibraryBig },
           { key: "errors", label: "错词本", icon: Brain },
-          { key: "project-terms", label: "项目词典", icon: FolderTree },
           { key: "personal", label: "个人记忆", icon: Brain },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -418,20 +452,20 @@ export function DictionaryListPage() {
 
       {dictionariesQuery.isLoading && <LoadingSkeleton variant="detail" />}
       {dictionariesQuery.isError && <p className="text-sm text-destructive">记忆加载失败</p>}
-      {memoryTab !== "dictionary" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
+      {memoryTab !== "common" && memoryTab !== "professional" && actionError && <p className="text-sm text-destructive">{actionError}</p>}
 
       {memoryTab === "personal" && (
         <section className="rounded-lg border bg-card">
           <div className="border-b px-5 py-4">
             <h2 className="text-xl font-semibold">个人记忆</h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              这里填写你的个人背景、业务领域、常用词汇，AI 校对和整理时会自动参考。例如：“我叫马卓成，做农资生意，公司叫久龙农资，主推状元398和京科271，客户主要是黑龙江巴彦县周边的种植大户。”
+              这里保留 3 个长期记忆区，AI 校对和整理时会自动参考，不需要在项目里单独勾选。
             </p>
           </div>
           <div className="p-5">
             <div className="grid gap-4 lg:grid-cols-2">
               {personalMemorySections.map((section) => (
-                <label key={section.key} className={cn("block", section.key === "free" && "lg:col-span-2")}>
+                <label key={section.key} className={cn("block", section.key === "styleGuide" && "lg:col-span-2")}>
                   <span className="text-sm font-medium">{section.title}</span>
                   <textarea
                     className="mt-2 min-h-28 w-full resize-y rounded-md border px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-ring"
@@ -472,33 +506,33 @@ export function DictionaryListPage() {
         </section>
       )}
 
-      {memoryTab === "dictionary" && <section className="rounded-lg border bg-card">
+      {(memoryTab === "common" || memoryTab === "professional") && <section className="rounded-lg border bg-card">
         <div className="border-b px-5 py-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div className="max-w-3xl">
-              <h2 className="text-xl font-semibold">词典 · 通用词汇分组</h2>
+              <h2 className="text-xl font-semibold">{dictionaryLabels.title}</h2>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                按场景自由分组管理专业词，转写前可以勾选要参考的分组。比如品牌词、品种词、直播口头词都可以分开管。
+                {dictionaryLabels.description}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 带数字或英文字母的词建议改成汉字表达，如“奥迪A4L → 奥迪A四L”，识别更准。
               </p>
             </div>
-            <Badge variant="secondary">当前分组 {commonEntriesQuery.data?.total ?? selectedDictionary?.entryCount ?? 0} 个词，上限 5000</Badge>
+            <Badge variant="secondary">当前词典 {commonEntriesQuery.data?.total ?? selectedDictionary?.entryCount ?? 0} 个词，上限 5000</Badge>
           </div>
         </div>
         <div className="grid gap-5 p-5 xl:grid-cols-[300px_minmax(0,380px)_minmax(0,1fr)]">
           <aside className="rounded-lg border bg-background p-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-medium">分组</h3>
-              <Badge variant="outline">{globalDictionaries.length} 个</Badge>
+              <h3 className="font-medium">{dictionaryLabels.categoryTitle}</h3>
+              <Badge variant="outline">{visibleDictionaries.length} 个</Badge>
             </div>
-            {globalDictionaries.length <= 1 && (
+            {memoryTab === "common" && visibleDictionaries.length <= 1 && (
               <div className="mt-3 rounded-md border border-dashed bg-muted/20 p-3">
                 <p className="text-xs text-muted-foreground">建议按场景分组管理，点击下方按钮快速创建：</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {suggestedDictionaryCategories
-                    .filter((name) => !globalDictionaries.some((dictionary) => dictionary.name === name))
+                    .filter((name) => !visibleDictionaries.some((dictionary) => dictionary.name === name))
                     .map((name) => (
                       <Button
                         key={name}
@@ -515,7 +549,7 @@ export function DictionaryListPage() {
               </div>
             )}
             <div className="mt-3 space-y-2">
-              {globalDictionaries.map((dictionary) => {
+              {visibleDictionaries.map((dictionary) => {
                 const isSelected = selectedDictionary?.id === dictionary.id;
                 const isDefault = dictionary.name === "通用词汇";
                 return (
@@ -605,7 +639,7 @@ export function DictionaryListPage() {
                 className="h-10 min-w-0 flex-1 rounded-md border px-3 text-sm"
                 value={newCategoryName}
                 onChange={(event) => setNewCategoryName(event.target.value)}
-                placeholder="新分组名称"
+                placeholder={dictionaryLabels.newPlaceholder}
               />
               <Button
                 type="button"

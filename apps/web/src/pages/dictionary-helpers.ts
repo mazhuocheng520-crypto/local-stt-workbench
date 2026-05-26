@@ -1,13 +1,9 @@
 import type { CreateDictEntryRequest, ErrorCorrection } from "@local-stt/shared";
 
 export const personalMemorySections = [
-  { key: "who", title: "我是谁 / 公司是谁", heading: "我是谁" },
-  { key: "business", title: "我的业务领域", heading: "业务领域" },
-  { key: "products", title: "常用产品 / 品种 / 品牌", heading: "常用产品、品种、品牌" },
-  { key: "customers", title: "常见客户 / 地区", heading: "常见客户和地区" },
-  { key: "style", title: "AI 整理时要注意的表达习惯", heading: "表达习惯" },
-  { key: "protected", title: "不要乱改的词", heading: "不要乱改的词" },
-  { key: "free", title: "自由补充", heading: "自由补充" },
+  { key: "identity", title: "我是谁 / 我在做什么", heading: "我是谁 / 我在做什么" },
+  { key: "terminology", title: "我常用的术语和品牌", heading: "我常用的术语和品牌" },
+  { key: "styleGuide", title: "AI 整理时要注意的事", heading: "AI 整理时要注意的事" },
 ] as const;
 
 export type PersonalMemorySectionKey = (typeof personalMemorySections)[number]["key"];
@@ -84,27 +80,19 @@ export function parsePersonalMemoryMarkdown(content: string): PersonalMemoryForm
   }
 
   if (!matched) {
-    form.free = trimmed;
+    form.identity = trimmed;
   }
   return form;
 }
 
 export function getPersonalMemoryPlaceholder(key: PersonalMemorySectionKey) {
   switch (key) {
-    case "who":
-      return "例如：我叫马卓成，公司叫久龙农资，主要做农资生意。";
-    case "business":
-      return "例如：玉米品种、农药、肥料、种植户服务、直播讲课。";
-    case "products":
-      return "例如：状元398、京科271、2甲4氯、BB肥。";
-    case "customers":
-      return "例如：黑龙江巴彦县周边种植大户、农资零售店、合作社。";
-    case "style":
-      return "例如：整理时保留农民能听懂的话，不要写得太官方。";
-    case "protected":
-      return "例如：久龙农资、状元398、京科271这些词不要乱改。";
-    case "free":
-      return "其他你希望 AI 长期记住的背景。";
+    case "identity":
+      return "例如：我是一家 80 人 SaaS 公司的 CEO，主要做企业级 CRM 产品，客户是 50-500 人的中小企业。";
+    case "terminology":
+      return "例如：常提：飞书、企业微信、Notion、HubSpot。常用术语：MRR、LTV、客单价、转化漏斗、北极星指标、OKR。";
+    case "styleGuide":
+      return '例如：保留决策语气和强调点，关键数字和结论用粗体。专业术语保持英文，不要翻译。不要把"我觉得"替换成"建议"。';
   }
 }
 

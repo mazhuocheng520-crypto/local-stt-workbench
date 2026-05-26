@@ -10,7 +10,11 @@ export async function registerPersonalMemoryRoutes(app: FastifyInstance) {
 
   app.put("/api/personal-memory", async (request) => {
     const body = upsertPersonalMemoryRequestSchema.parse(request.body);
-    const memory = savePersonalMemory(body.content);
+    const memory = savePersonalMemory(body.content, {
+      identity: body.identity,
+      terminology: body.terminology,
+      styleGuide: body.styleGuide,
+    });
     createAuditLog({
       action: "update",
       entityType: "personal_memory",

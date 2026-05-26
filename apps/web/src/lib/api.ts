@@ -31,6 +31,7 @@ import {
   type DictEntry,
   type DictEntryListResponse,
   type Dictionary,
+  type DictionaryKind,
   type DictionaryScope,
   type ErrorCorrection,
   type ErrorCorrectionListResponse,
@@ -135,10 +136,13 @@ export async function batchDeleteProjects(ids: string[]): Promise<{ deletedCount
   return data as { deletedCount: number; deletedIds: string[] };
 }
 
-export async function listDictionaries(filters: { scope?: DictionaryScope; projectId?: string } = {}): Promise<Dictionary[]> {
+export async function listDictionaries(filters: { scope?: DictionaryScope; kind?: DictionaryKind; projectId?: string } = {}): Promise<Dictionary[]> {
   const params = new URLSearchParams();
   if (filters.scope) {
     params.set("scope", filters.scope);
+  }
+  if (filters.kind) {
+    params.set("kind", filters.kind);
   }
   if (filters.projectId) {
     params.set("projectId", filters.projectId);
@@ -175,6 +179,19 @@ export async function deleteDictionary(id: string): Promise<void> {
   if (!response.ok) {
     throw new Error(await readErrorMessage(response));
   }
+}
+
+export async function listProjectDictionaries(projectId: string): Promise<Dictionary[]> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/dictionaries`);
+  return dictionarySchema.array().parse(data);
+}
+
+export async function setProjectDictionaries(projectId: string, dictionaryIds: string[]): Promise<Dictionary[]> {
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/dictionaries`, {
+    method: "PUT",
+    body: JSON.stringify({ dictionaryIds }),
+  });
+  return dictionarySchema.array().parse(data);
 }
 
 export async function listDictionaryEntries(
@@ -408,10 +425,13 @@ export async function getPersonalMemory(): Promise<PersonalMemory> {
   return personalMemorySchema.parse(data);
 }
 
-export async function savePersonalMemory(content: string): Promise<PersonalMemory> {
+export async function savePersonalMemory(
+  content: string,
+  sections?: { identity?: string; terminology?: string; styleGuide?: string }
+): Promise<PersonalMemory> {
   const data = await requestJson<unknown>("/api/personal-memory", {
     method: "PUT",
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, ...sections }),
   });
   return personalMemorySchema.parse(data);
 }

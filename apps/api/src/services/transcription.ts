@@ -24,6 +24,7 @@ import {
   validateStandardCredentials,
 } from "./settings.js";
 import { shouldKeepFrequentTerm as shouldKeepFrequentTermShared } from "./term-extraction.js";
+import { listProjectAssociatedDictionaryIds } from "./dictionaries.js";
 import type { TranscriptSegment, TranscriptTransport } from "./transcript-provider.js";
 
 const flashMaxDurationSec = 90 * 60;
@@ -65,11 +66,15 @@ export async function createTranscriptJob(
   const settings = readEffectiveSettings();
   const provider = getActiveTranscriptProvider(settings["provider.active"]);
   const creds = buildTranscriptCredentials(settings);
-  const dictionaryHotwords = collectHotwords(options.dictionaryIds);
+  const associatedDictionaryIds = listProjectAssociatedDictionaryIds(media.projectId);
+  const requestedDictionaryIds = options.dictionaryIds ?? [];
+  const baseDictionaryHotwords = collectHotwords(requestedDictionaryIds.length > 0 ? requestedDictionaryIds : undefined);
+  const associatedDictionaryHotwords = associatedDictionaryIds.length > 0 ? collectHotwords(associatedDictionaryIds) : [];
   const projectHotwordRows =
     options.includeProjectTerms === false ? [] : collectProjectTermHotwords(media.projectId);
   const hotwords = normalizeHotwordRows([
-    ...dictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...baseDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
+    ...associatedDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
     ...projectHotwordRows,
   ]);
   const missing =

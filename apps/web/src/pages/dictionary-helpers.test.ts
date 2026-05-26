@@ -13,22 +13,22 @@ import {
 describe("dictionary helpers", () => {
   it("把个人记忆表单序列化并解析回来", () => {
     const form = emptyPersonalMemoryForm();
-    form.who = "久龙农资";
-    form.products = "状元398";
-    form.style = "保留农民能听懂的话";
+    form.identity = "久龙农资";
+    form.terminology = "状元398";
+    form.styleGuide = "保留农民能听懂的话";
 
     const markdown = buildPersonalMemoryMarkdown(form);
     const parsed = parsePersonalMemoryMarkdown(markdown);
 
-    expect(parsed.who).toBe("久龙农资");
-    expect(parsed.products).toBe("状元398");
-    expect(parsed.style).toBe("保留农民能听懂的话");
+    expect(parsed.identity).toBe("久龙农资");
+    expect(parsed.terminology).toBe("状元398");
+    expect(parsed.styleGuide).toBe("保留农民能听懂的话");
   });
 
-  it("没有标准标题的旧内容进入自由补充", () => {
+  it("没有标准标题的旧内容进入身份区", () => {
     const parsed = parsePersonalMemoryMarkdown("这是一段旧版自由记忆");
 
-    expect(parsed.free).toBe("这是一段旧版自由记忆");
+    expect(parsed.identity).toBe("这是一段旧版自由记忆");
   });
 
   it("按行生成专业词条并拒绝非法词", () => {

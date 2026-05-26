@@ -12,9 +12,11 @@ import {
   exportEntriesCsv,
   getDictionary,
   getEntry,
+  listProjectDictionaryAssociations,
   listDictionaries,
   listEntries,
   parseEntriesCsv,
+  setProjectDictionaryAssociations,
   updateDictionary,
   updateEntry,
 } from "../services/dictionaries.js";
@@ -25,7 +27,12 @@ const idParamsSchema = z.object({
 
 const listDictionariesQuerySchema = z.object({
   scope: z.enum(["global", "project"]).optional(),
+  kind: z.enum(["common", "professional"]).optional(),
   projectId: z.string().uuid().optional(),
+});
+
+const projectDictionaryBodySchema = z.object({
+  dictionaryIds: z.array(z.string().uuid()).default([]),
 });
 
 const listEntriesQuerySchema = z.object({
@@ -47,6 +54,24 @@ export async function registerDictionaryRoutes(app: FastifyInstance) {
   app.get("/api/dictionaries", async (request) => {
     const query = listDictionariesQuerySchema.parse(request.query);
     return listDictionaries(query);
+  });
+
+  app.get("/api/projects/:id/dictionaries", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return listProjectDictionaryAssociations(params.id);
+  });
+
+  app.put("/api/projects/:id/dictionaries", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = projectDictionaryBodySchema.parse(request.body);
+    const result = setProjectDictionaryAssociations(params.id, body.dictionaryIds);
+    createAuditLog({
+      action: "update",
+      entityType: "dictionary",
+      entityId: params.id,
+      changes: { projectId: params.id, dictionaryIds: body.dictionaryIds },
+    });
+    return result;
   });
 
   app.post("/api/dictionaries", async (request, reply) => {

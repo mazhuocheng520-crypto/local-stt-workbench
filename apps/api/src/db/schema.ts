@@ -82,6 +82,10 @@ export const appSettings = sqliteTable("app_settings", {
 export const personalMemories = sqliteTable("personal_memories", {
   id: text("id").primaryKey().default("singleton"),
   content: text("content").notNull().default(""),
+  identity: text("identity").notNull().default(""),
+  terminology: text("terminology").notNull().default(""),
+  styleGuide: text("style_guide").notNull().default(""),
+  legacyBackup: text("legacy_backup"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -145,6 +149,7 @@ export const dictionaries = sqliteTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     scope: text("scope", { enum: ["global", "project"] }).notNull(),
+    kind: text("kind", { enum: ["common", "professional"] }).notNull().default("common"),
     projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
     description: text("description"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
@@ -154,6 +159,24 @@ export const dictionaries = sqliteTable(
   },
   (table) => ({
     nameUnique: uniqueIndex("dictionaries_name_unique").on(table.name),
+  })
+);
+
+export const projectDictionaryAssociations = sqliteTable(
+  "project_dictionary_associations",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    dictionaryId: text("dictionary_id")
+      .notNull()
+      .references(() => dictionaries.id, { onDelete: "cascade" }),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    uniqueAssociation: uniqueIndex("project_dictionary_associations_unique").on(table.projectId, table.dictionaryId),
+    projectIdx: index("project_dictionary_associations_project_id_idx").on(table.projectId),
+    dictionaryIdx: index("project_dictionary_associations_dictionary_id_idx").on(table.dictionaryId),
   })
 );
 
@@ -235,6 +258,7 @@ export const projectsRelations = relations(projects, ({ many }) => ({
   mediaFiles: many(mediaFiles),
   projectAssets: many(projectAssets),
   projectTerms: many(projectTerms),
+  dictionaryAssociations: many(projectDictionaryAssociations),
 }));
 
 export const mediaFilesRelations = relations(mediaFiles, ({ one, many }) => ({
@@ -296,6 +320,18 @@ export const dictionariesRelations = relations(dictionaries, ({ one, many }) => 
     references: [projects.id],
   }),
   entries: many(dictEntries),
+  projectAssociations: many(projectDictionaryAssociations),
+}));
+
+export const projectDictionaryAssociationsRelations = relations(projectDictionaryAssociations, ({ one }) => ({
+  project: one(projects, {
+    fields: [projectDictionaryAssociations.projectId],
+    references: [projects.id],
+  }),
+  dictionary: one(dictionaries, {
+    fields: [projectDictionaryAssociations.dictionaryId],
+    references: [dictionaries.id],
+  }),
 }));
 
 export const dictEntriesRelations = relations(dictEntries, ({ one }) => ({
@@ -358,6 +394,7 @@ export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
 export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
 export type DictionaryRow = typeof dictionaries.$inferSelect;
+export type ProjectDictionaryAssociationRow = typeof projectDictionaryAssociations.$inferSelect;
 export type DictEntryRow = typeof dictEntries.$inferSelect;
 export type ErrorCorrectionRow = typeof errorCorrections.$inferSelect;
 export type ErrorReportRow = typeof errorReports.$inferSelect;

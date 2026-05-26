@@ -150,7 +150,11 @@ describe("api routes", () => {
       payload: { content: "常用表达：集成测试" },
     });
     expect(updateMemory.statusCode).toBe(200);
-    expect(updateMemory.json()).toMatchObject({ content: "常用表达：集成测试" });
+    expect(updateMemory.json()).toMatchObject({
+      identity: "常用表达：集成测试",
+      terminology: "",
+      styleGuide: "",
+    });
 
     const createTerms = await app.inject({
       method: "POST",

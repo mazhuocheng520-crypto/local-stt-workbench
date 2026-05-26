@@ -26,9 +26,11 @@ import {
   getProject,
   getSettings,
   listDictionaries,
+  listProjectDictionaries,
   listProjectAssets,
   listProjectTerms,
   reextractProjectAsset,
+  setProjectDictionaries,
   transcribeMediaWithDictionaries,
   updateProjectTerm,
   uploadMedia,
@@ -45,7 +47,7 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
-  const [projectTab, setProjectTab] = useState<"media" | "assets">("media");
+  const [projectTab, setProjectTab] = useState<"media" | "assets" | "dictionaries" | "settings">("media");
 
   const projectQuery = useQuery({
     queryKey: ["project", id],
@@ -73,8 +75,15 @@ export function ProjectDetailPage() {
 
   const mediaFiles = projectQuery.data?.mediaFiles ?? [];
   const standardReady = isStandardConfigured(settingsQuery.data?.settings ?? {});
-  const referenceDictionaries = useMemo(
-    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.enabled),
+  const commonDictionaries = useMemo(
+    () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common" && dictionary.enabled),
+    [dictionariesQuery.data]
+  );
+  const professionalDictionaries = useMemo(
+    () =>
+      (dictionariesQuery.data ?? []).filter(
+        (dictionary) => dictionary.scope === "global" && dictionary.kind === "professional" && dictionary.enabled
+      ),
     [dictionariesQuery.data]
   );
   const projectTermCount = projectTermsQuery.data?.total ?? 0;
@@ -87,7 +96,7 @@ export function ProjectDetailPage() {
       <PageHeader
         eyebrow={[{ label: "项目", to: "/app" }, { label: projectQuery.data?.name ?? "项目详情" }]}
         title={projectQuery.data?.name ?? "项目详情"}
-        description={projectQuery.data?.description || "管理媒体文件、参考资料、项目词典和转写任务。"}
+        description={projectQuery.data?.description || "管理媒体文件、参考资料、关联词典和转写任务。"}
       />
 
       {(projectQuery.data?.projectType || projectQuery.data?.speaker) && (
@@ -110,21 +119,32 @@ export function ProjectDetailPage() {
             hasFinishedTranscript={hasFinishedTranscript}
           />
 
-          <div className="panel flex w-fit p-1">
-            <button
-              className={cn("rounded-md px-4 py-2 text-sm", projectTab === "media" ? "bg-background shadow-sm" : "text-muted-foreground")}
-              onClick={() => setProjectTab("media")}
-            >
-              媒体文件
-            </button>
-            <button
-              className={cn("rounded-md px-4 py-2 text-sm", projectTab === "assets" ? "bg-background shadow-sm" : "text-muted-foreground")}
-              onClick={() => setProjectTab("assets")}
-            >
-              参考资料
-            </button>
+          <div className="panel flex w-fit flex-wrap p-1">
+            {[
+              { key: "media", label: "媒体文件" },
+              { key: "assets", label: "参考资料" },
+              { key: "dictionaries", label: "关联词典" },
+              { key: "settings", label: "设置" },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                className={cn("rounded-md px-4 py-2 text-sm", projectTab === tab.key ? "bg-background shadow-sm" : "text-muted-foreground")}
+                onClick={() => setProjectTab(tab.key as typeof projectTab)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-          {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={referenceDictionaries} />}
+          {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={professionalDictionaries} />}
+          {projectTab === "dictionaries" && (
+            <ProjectDictionariesPanel projectId={id!} dictionaries={professionalDictionaries} />
+          )}
+          {projectTab === "settings" && (
+            <section className="rounded-lg border bg-card p-5">
+              <h2 className="text-lg font-medium">项目设置</h2>
+              <p className="mt-2 text-sm text-muted-foreground">项目名称、描述和主讲人沿用创建时配置；后续可在这里补编辑入口。</p>
+            </section>
+          )}
           {projectTab === "media" && (
             <>
               <MediaUploadArea
@@ -166,7 +186,7 @@ export function ProjectDetailPage() {
                         media={media}
                         projectId={id!}
                         standardReady={standardReady}
-                        referenceDictionaries={referenceDictionaries}
+                        referenceDictionaries={commonDictionaries}
                         projectTermCount={projectTermCount}
                         expanded={expandedMediaId === media.id}
                         onTogglePreview={() => setExpandedMediaId((current) => (current === media.id ? null : media.id))}
@@ -222,6 +242,88 @@ function ProjectFlowTrail({
           </div>
         ))}
       </div>
+    </section>
+  );
+}
+
+function ProjectDictionariesPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
+  const queryClient = useQueryClient();
+  const associationsQuery = useQuery({
+    queryKey: ["project", projectId, "dictionaries"],
+    queryFn: () => listProjectDictionaries(projectId),
+  });
+  const associatedIds = useMemo(() => new Set((associationsQuery.data ?? []).map((dictionary) => dictionary.id)), [associationsQuery.data]);
+  const [draftIds, setDraftIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setDraftIds((associationsQuery.data ?? []).map((dictionary) => dictionary.id));
+  }, [associationsQuery.data]);
+
+  const saveMutation = useMutation({
+    mutationFn: () => setProjectDictionaries(projectId, draftIds),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["project", projectId, "dictionaries"] }),
+        queryClient.invalidateQueries({ queryKey: ["projects", "sidebar"] }),
+      ]);
+    },
+  });
+
+  const toggleDictionary = (dictionaryId: string, checked: boolean) => {
+    setDraftIds((current) => {
+      if (checked) {
+        return Array.from(new Set([...current, dictionaryId]));
+      }
+      return current.filter((id) => id !== dictionaryId);
+    });
+  };
+
+  const dirty =
+    draftIds.length !== associatedIds.size || draftIds.some((dictionaryId) => !associatedIds.has(dictionaryId));
+
+  return (
+    <section className="rounded-lg border bg-card">
+      <div className="border-b px-5 py-4">
+        <h2 className="text-lg font-medium">关联词典</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          这里选择本项目要使用的专业词典。开始转写时，系统会自动把关联词典里的词合并进热词。
+        </p>
+      </div>
+      {associationsQuery.isLoading ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载关联词典...</p>
+      ) : dictionaries.length === 0 ? (
+        <div className="px-5 py-6 text-sm text-muted-foreground">
+          还没有专业词典。先到 <Link className="underline" to="/app/dictionaries">记忆中心</Link> 新建「专业词典」。
+        </div>
+      ) : (
+        <div className="space-y-4 p-5">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {dictionaries.map((dictionary) => (
+              <label key={dictionary.id} className="flex items-start gap-3 rounded-lg border bg-background p-4 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  checked={draftIds.includes(dictionary.id)}
+                  onChange={(event) => toggleDictionary(dictionary.id, event.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{dictionary.name}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">
+                    {dictionary.entryCount ?? 0} 个词{dictionary.description ? ` · ${dictionary.description}` : ""}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">已选择 {draftIds.length} 个专业词典。</p>
+            <Button type="button" disabled={!dirty || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+              {saveMutation.isPending ? "保存中..." : "保存关联"}
+            </Button>
+          </div>
+          {saveMutation.isError && <p className="text-sm text-destructive">{toUserErrorMessage(saveMutation.error)}</p>}
+        </div>
+      )}
     </section>
   );
 }
@@ -409,7 +511,7 @@ function ProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; di
         <div className="rounded-lg border p-4">
           <div className="mb-3">
             <p className="font-medium">项目术语管理</p>
-            <p className="text-xs text-muted-foreground">这里汇总本项目全部术语，可搜索、启用、编辑、删除或批量加入通用词汇。</p>
+            <p className="text-xs text-muted-foreground">这里汇总本项目全部术语，可搜索、启用、编辑、删除或批量加入专业词典。</p>
           </div>
           <ProjectTermsTable
             terms={terms}
@@ -424,7 +526,7 @@ function ProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; di
         </div>
 
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
-          <span className="text-sm text-muted-foreground">批量加入通用词汇分类</span>
+          <span className="text-sm text-muted-foreground">批量加入专业词典</span>
           <select className="h-9 rounded-md border bg-background px-2 text-sm" value={bulkDictId} onChange={(event) => setBulkDictId(event.target.value)}>
             <option value="">选择目标分类</option>
             {dictionaries.map((dictionary) => (

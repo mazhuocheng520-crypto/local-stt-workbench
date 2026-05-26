@@ -1,88 +1,201 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { BookOpen, FolderKanban, Home, Menu, Search, Settings, X } from "lucide-react";
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  FolderOpen,
+  Menu,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
+import { listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const navItems = [
-  { label: "项目", to: "/app", icon: FolderKanban, exact: true },
-  { label: "记忆", to: "/app/dictionaries", icon: BookOpen, exact: false },
-  { label: "设置", to: "/app/settings", icon: Settings, exact: false },
-] as const;
-
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const location = useLocation();
+  const projectsQuery = useQuery({ queryKey: ["projects", "sidebar"], queryFn: listProjects });
+  const recentJobsQuery = useQuery({ queryKey: ["recent-jobs", "sidebar"], queryFn: listRecentTranscriptJobs });
+  const projects = projectsQuery.data ?? [];
+  const recentJobs = (recentJobsQuery.data ?? []).slice(0, 5);
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-16 items-center gap-3 border-b border-border px-4">
-        <Link to="/" className="flex min-w-0 items-center gap-3" onClick={onNavigate}>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-sm">
+      <div className={cn("flex h-16 items-center gap-3 border-b border-border px-4", collapsed && "justify-center px-2")}>
+        <Link to="/app" className="flex min-w-0 items-center gap-3" onClick={onNavigate} title="听课记">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm">
             听
           </span>
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold text-foreground">听课记</span>
-            <span className="block truncate text-xs text-muted-foreground">本地版工作台</span>
-          </span>
+          {!collapsed && (
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold text-foreground">听课记</span>
+              <span className="block truncate text-xs text-muted-foreground">本地版工作区</span>
+            </span>
+          )}
         </Link>
       </div>
 
-      <nav className="flex-1 space-y-1 px-3 py-4" aria-label="工作区导航">
+      <nav className={cn("flex-1 space-y-5 overflow-y-auto px-3 py-4", collapsed && "px-2")} aria-label="工作区导航">
         <Link
-          to="/"
+          to="/app/projects/new"
           onClick={onNavigate}
-          className="mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          title="新项目"
+          className={cn(
+            "flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90",
+            collapsed && "justify-center px-2"
+          )}
         >
-          <Home className="h-4 w-4" />
-          Landing
+          <Plus className="h-4 w-4" />
+          {!collapsed && "新项目"}
         </Link>
-        {navItems.map((item) => {
-          const active = item.exact ? location.pathname === item.to : location.pathname.startsWith(item.to);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                active
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
-              )}
-            >
-              <Icon className="h-4 w-4" />
-              {item.label}
-            </Link>
-          );
-        })}
+
+        <SidebarSection collapsed={collapsed} icon={<FolderOpen className="h-4 w-4" />} title="我的项目">
+          {projects.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-muted-foreground">还没有项目</p>
+          ) : (
+            <div className="space-y-1">
+              {projects.slice(0, 12).map((project) => {
+                const active = location.pathname === `/app/projects/${project.id}`;
+                return (
+                  <Link
+                    key={project.id}
+                    to={`/app/projects/${project.id}`}
+                    onClick={onNavigate}
+                    className={cn(
+                      "block truncate rounded-md px-3 py-2 text-sm transition-colors",
+                      active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    )}
+                  >
+                    {project.name}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </SidebarSection>
+
+        <SidebarSection collapsed={collapsed} icon={<Clock3 className="h-4 w-4" />} title="最近转写">
+          {recentJobs.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-muted-foreground">暂无转写</p>
+          ) : (
+            <div className="space-y-1">
+              {recentJobs.map((job) => {
+                const active = location.pathname === `/app/jobs/${job.id}`;
+                return (
+                  <Link
+                    key={job.id}
+                    to={`/app/jobs/${job.id}`}
+                    onClick={onNavigate}
+                    className={cn(
+                      "block rounded-md px-3 py-2 text-sm transition-colors",
+                      active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    )}
+                  >
+                    <span className="block truncate">{job.mediaName}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{job.projectName}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </SidebarSection>
+
+        <Link
+          to="/app/dictionaries"
+          onClick={onNavigate}
+          title="记忆中心"
+          className={cn(
+            "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+            location.pathname.startsWith("/app/dictionaries")
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            collapsed && "justify-center px-2"
+          )}
+        >
+          <BookOpen className="h-4 w-4" />
+          {!collapsed && "记忆中心"}
+        </Link>
       </nav>
 
-      <div className="space-y-3 border-t border-border p-3">
-        <button
-          type="button"
-          className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
-          onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
+      <div className={cn("space-y-3 border-t border-border p-3", collapsed && "px-2")}>
+        <Link
+          to="/app/settings"
+          onClick={onNavigate}
+          title="设置"
+          className={cn(
+            "flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
+            location.pathname.startsWith("/app/settings")
+              ? "bg-accent text-foreground"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            collapsed && "justify-center px-2"
+          )}
         >
-          <span className="inline-flex items-center gap-2">
-            <Search className="h-3.5 w-3.5" />
-            快速搜索
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <ModKey />
-            <Kbd>K</Kbd>
-          </span>
-        </button>
-        <ThemeSwitcher />
+          <Settings className="h-4 w-4" />
+          {!collapsed && "设置"}
+        </Link>
+        {!collapsed && (
+          <button
+            type="button"
+            className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
+            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
+          >
+            <span className="inline-flex items-center gap-2">
+              <Search className="h-3.5 w-3.5" />
+              快速搜索
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <ModKey />
+              <Kbd>K</Kbd>
+            </span>
+          </button>
+        )}
+        <ThemeSwitcher compact={collapsed} />
       </div>
     </div>
   );
 }
 
+function SidebarSection({
+  collapsed,
+  icon,
+  title,
+  children,
+}: {
+  collapsed: boolean;
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+}) {
+  if (collapsed) {
+    return (
+      <div className="flex justify-center rounded-lg px-2 py-2 text-muted-foreground" title={title}>
+        {icon}
+      </div>
+    );
+  }
+
+  return (
+    <section>
+      <div className="mb-2 flex items-center gap-2 px-3 text-xs font-medium text-muted-foreground">
+        {icon}
+        <span>{title}</span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const location = useLocation();
   const isWorkbench = location.pathname.startsWith("/app/jobs/");
   const isWideWorkspace =
@@ -90,11 +203,27 @@ export function AppLayout() {
     location.pathname === "/app" ||
     location.pathname.startsWith("/app/projects/") ||
     location.pathname.startsWith("/app/dictionaries");
+  const desktopSidebarWidth = desktopCollapsed ? "xl:pl-20" : "xl:pl-72";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 border-r border-border bg-card/95 backdrop-blur xl:block">
-        <SidebarContent />
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 hidden border-r border-border bg-card/95 backdrop-blur xl:block",
+          desktopCollapsed ? "w-20" : "w-72"
+        )}
+      >
+        <SidebarContent collapsed={desktopCollapsed} />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="absolute -right-4 top-20 h-8 w-8 rounded-full bg-background"
+          onClick={() => setDesktopCollapsed((current) => !current)}
+          aria-label={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+        >
+          {desktopCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+        </Button>
       </aside>
 
       {sidebarOpen && (
@@ -116,7 +245,7 @@ export function AppLayout() {
         </div>
       )}
 
-      <div className="xl:pl-64">
+      <div className={desktopSidebarWidth}>
         <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/85 px-4 backdrop-blur xl:hidden">
           <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} aria-label="打开侧边栏">
             <Menu className="h-5 w-5" />

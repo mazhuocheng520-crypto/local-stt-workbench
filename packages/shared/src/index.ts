@@ -21,6 +21,7 @@ export const mediaStatusSchema = z.enum(["uploaded", "converting", "converted", 
 export const transcriptTransportSchema = z.enum(["flash", "standard"]);
 export const transcriptJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed"]);
 export const dictionaryScopeSchema = z.enum(["global", "project"]);
+export const dictionaryKindSchema = z.enum(["common", "professional"]);
 export const dictMatchTypeSchema = z.enum(["exact", "contains"]);
 export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "fluent", "summary", "doubts"]);
@@ -188,12 +189,19 @@ export const revisionEstimateSchema = z.object({
 export const personalMemorySchema = z.object({
   id: z.string(),
   content: z.string(),
+  identity: z.string().optional().default(""),
+  terminology: z.string().optional().default(""),
+  styleGuide: z.string().optional().default(""),
+  legacyBackup: z.string().nullable().optional(),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
 });
 
 export const upsertPersonalMemoryRequestSchema = z.object({
   content: z.string().max(20000),
+  identity: z.string().max(8000).optional(),
+  terminology: z.string().max(8000).optional(),
+  styleGuide: z.string().max(8000).optional(),
 });
 
 export const settingsResponseSchema = z.object({
@@ -285,6 +293,7 @@ export const dictionarySchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   scope: dictionaryScopeSchema,
+  kind: dictionaryKindSchema,
   projectId: z.string().uuid().nullable(),
   description: z.string().nullable(),
   enabled: z.boolean(),
@@ -353,6 +362,7 @@ export const dictEntryListResponseSchema = z.object({
 export const createDictionaryRequestSchema = z.object({
   name: z.string().trim().min(1).max(120),
   scope: dictionaryScopeSchema,
+  kind: dictionaryKindSchema.optional(),
   projectId: z.string().uuid().nullable().optional(),
   description: z.string().trim().max(2000).nullable().optional(),
   enabled: z.boolean().optional(),
@@ -399,6 +409,7 @@ export type ProjectDetail = z.infer<typeof projectDetailSchema>;
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type SettingsResponse = z.infer<typeof settingsResponseSchema>;
 export type DictionaryScope = z.infer<typeof dictionaryScopeSchema>;
+export type DictionaryKind = z.infer<typeof dictionaryKindSchema>;
 export type DictMatchType = z.infer<typeof dictMatchTypeSchema>;
 export type Dictionary = z.infer<typeof dictionarySchema>;
 export type DictEntry = z.infer<typeof dictEntrySchema>;
