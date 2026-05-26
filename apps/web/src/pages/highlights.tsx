@@ -34,7 +34,7 @@ export function HighlightsPage() {
     mutationFn: () => exportJobHighlights(id!),
     onSuccess: (result) => {
       triggerBrowserDownload(result.blob, result.filename);
-      toast({ tone: "success", message: "精华 Markdown 已导出" });
+      toast({ tone: "success", message: "精华笔记格式 (.md) 已导出" });
     },
     onError: () => toast({ tone: "error", message: "精华导出失败" }),
   });
@@ -57,7 +57,7 @@ export function HighlightsPage() {
         </div>
         <Button type="button" disabled={highlights.length === 0 || exportMutation.isPending} onClick={() => exportMutation.mutate()}>
           <Download className="mr-2 h-4 w-4" />
-          导出精华 MD
+          导出精华笔记 (.md)
         </Button>
       </header>
 

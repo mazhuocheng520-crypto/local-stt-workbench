@@ -39,14 +39,16 @@ export class ErrorBoundary extends Component<Props, State> {
             </p>
             <div className="mt-6 flex justify-center gap-3">
               <button
+                type="button"
                 onClick={() => window.location.reload()}
-                className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white shadow-sm transition-all hover:bg-slate-800 hover:shadow-md"
+                className="min-h-11 rounded-lg bg-slate-900 px-5 py-2.5 text-base font-medium text-white shadow-sm transition-all hover:bg-slate-800 hover:shadow-md"
               >
                 刷新页面
               </button>
               <button
+                type="button"
                 onClick={() => (window.location.href = "/")}
-                className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700 transition-all hover:bg-slate-50"
+                className="min-h-11 rounded-lg border border-slate-300 px-5 py-2.5 text-base font-medium text-slate-700 transition-all hover:bg-slate-50"
               >
                 返回首页
               </button>

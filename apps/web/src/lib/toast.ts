@@ -7,6 +7,7 @@ export type ToastInput = {
   message: string;
   tone?: ToastTone;
   durationMs?: number;
+  technicalDetails?: string;
 };
 
 export type ToastContextValue = {

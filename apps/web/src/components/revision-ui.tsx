@@ -269,7 +269,7 @@ function SummaryResultView({ revision, onJumpToMs }: { revision: TranscriptRevis
                 }
               >
                 <FileDown className="mr-2 h-4 w-4" />
-                导出 Markdown
+                导出笔记格式 (.md)
               </Button>
             </div>
           </div>

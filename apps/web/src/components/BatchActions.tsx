@@ -28,7 +28,7 @@ export function BatchActionBar({ selectedCount, onClear, onDelete, deleting }: B
             variant="ghost"
             onClick={onClear}
             disabled={deleting}
-            className="h-8"
+            className="h-10"
           >
             取消选择
           </Button>
@@ -37,7 +37,7 @@ export function BatchActionBar({ selectedCount, onClear, onDelete, deleting }: B
             variant="destructive"
             onClick={onDelete}
             disabled={deleting}
-            className="h-8 gap-1.5"
+            className="h-10 gap-1.5"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {deleting ? "删除中..." : "删除"}
@@ -59,8 +59,9 @@ export function BatchCheckbox({ checked, onCheckedChange, className }: CheckboxP
     <button
       type="button"
       onClick={() => onCheckedChange(!checked)}
+      aria-label={checked ? "取消选择" : "选择"}
       className={cn(
-        "flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors",
+        "flex h-10 w-10 shrink-0 items-center justify-center rounded border transition-colors",
         checked
           ? "border-slate-900 bg-slate-900 text-white"
           : "border-slate-300 bg-white text-transparent hover:border-slate-400",

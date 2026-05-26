@@ -91,8 +91,8 @@ export function ProjectListPage() {
   const onboardingSteps = useMemo<OnboardingStep[]>(
     () => [
       {
-        title: "配置 ASR / TOS / AI",
-        description: "先把转写、对象存储和 AI 整理凭证连通，后面上传才不会卡住。",
+        title: "配置语音识别 / 火山云盘 / AI 服务",
+        description: "先把转写、火山云盘和 AI 整理接入信息连通，后面上传才不会卡住。",
         done: configurationReady,
         to: "/app/settings",
         actionLabel: "去设置",
@@ -172,7 +172,7 @@ export function ProjectListPage() {
                 <button
                   type="button"
                   className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
+                    "inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
                     projectViewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
                   )}
                   onClick={() => changeProjectViewMode("list")}
@@ -183,7 +183,7 @@ export function ProjectListPage() {
                 <button
                   type="button"
                   className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
+                    "inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
                     projectViewMode === "card" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
                   )}
                   onClick={() => changeProjectViewMode("card")}
@@ -732,8 +732,8 @@ function buildSystemStatusItems(health: HealthResponse | undefined) {
 
   return [
     { label: "本地数据库", ok: health.db === "ok" },
-    { label: "FFmpeg", ok: health.ffmpegAvailable },
-    { label: "豆包语音 ASR", ok: health.asrConfigured },
-    { label: "TOS 对象存储", ok: health.tosConfigured },
+    { label: "音视频处理器 (FFmpeg)", ok: health.ffmpegAvailable },
+    { label: "豆包语音识别 (ASR)", ok: health.asrConfigured },
+    { label: "火山云盘 (TOS)", ok: health.tosConfigured },
   ];
 }

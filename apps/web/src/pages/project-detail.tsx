@@ -212,7 +212,7 @@ export function ProjectDetailPage() {
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    ASR 或 TOS 配置还不完整。文件可以先上传，但开始转写前需要先去设置页补齐并测试连接。
+                    语音识别或火山云盘配置还不完整。文件可以先上传，但开始转写前需要先去设置页补齐并测试连接。
                   </span>
                 </Link>
               )}
@@ -754,7 +754,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
 
         <div className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
           <span className="text-sm text-muted-foreground">批量加入参考词库</span>
-          <select className="h-9 rounded-md border bg-background px-2 text-sm" value={bulkDictId} onChange={(event) => setBulkDictId(event.target.value)}>
+          <select className="h-11 rounded-md border bg-background px-3 text-base" value={bulkDictId} onChange={(event) => setBulkDictId(event.target.value)}>
             <option value="">选择目标分类</option>
             {dictionaries.map((dictionary) => (
               <option key={dictionary.id} value={dictionary.id}>
@@ -771,7 +771,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
       {manualOpen && (
         <SimpleDialog title="手工添加项目术语" onClose={() => setManualOpen(false)}>
           <textarea
-            className="min-h-40 w-full rounded-md border px-3 py-2 text-sm leading-6"
+            className="min-h-40 w-full rounded-md border px-3 py-2 text-base leading-6"
             placeholder="每行一个术语"
             value={manualDraft}
             onChange={(event) => setManualDraft(event.target.value)}
@@ -791,7 +791,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
       {editingTerm && (
         <SimpleDialog title="编辑项目术语" onClose={() => setEditingTerm(null)}>
           <input
-            className="h-10 w-full rounded-md border px-3 text-sm"
+            className="h-11 w-full rounded-md border px-3 text-base"
             defaultValue={editingTerm.term}
             autoFocus
             onKeyDown={(event) => {
@@ -849,7 +849,7 @@ function ProjectTermsTable({
   return (
     <div className="rounded-lg border">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
-        <input className="h-9 rounded-md border px-3 text-sm" placeholder="搜索术语" value={search} onChange={(event) => onSearchChange(event.target.value)} />
+        <input className="h-11 rounded-md border px-3 text-base" placeholder="搜索术语" value={search} onChange={(event) => onSearchChange(event.target.value)} />
         <Button
           type="button"
           variant="outline"
@@ -1181,7 +1181,7 @@ function MediaRow({
   }, [liveMedia.status, media.status, projectId, queryClient]);
 
   const startDisabled = liveMedia.status !== "converted" || !standardReady || transcribeMutation.isPending;
-  const disabledTitle = !standardReady ? "请先到设置页填写豆包 ASR 和 TOS 凭证" : undefined;
+  const disabledTitle = !standardReady ? "请先到设置页填写豆包语音识别和火山云盘接入信息" : undefined;
   const latestJobIsFinished = latestJob?.status === "succeeded";
   const latestJobIsActive = latestJob?.status === "pending" || latestJob?.status === "running";
   const startTranscribe = (transport: TranscriptTransport) => {

@@ -14,7 +14,7 @@ describe("error message helpers", () => {
   it("从 fetch Response 读取友好错误", async () => {
     const response = new Response(JSON.stringify({ error: { message: "403 forbidden" } }), { status: 403 });
 
-    await expect(readFriendlyResponseError(response)).resolves.toBe("凭证错误，请检查相关设置");
+    await expect(readFriendlyResponseError(response)).resolves.toBe("接入密码不对，请到设置检查");
   });
 
   it("从 XHR 文本读取友好错误", () => {

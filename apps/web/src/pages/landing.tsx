@@ -19,7 +19,7 @@ const capabilities = [
   {
     icon: FileAudio,
     title: "保真转写",
-    text: "上传音频或视频，先转成稳定的 MP3，再走豆包 ASR 生成逐字稿。",
+    text: "上传音频或视频，先转成稳定的 MP3，再用豆包语音识别生成逐字稿。",
   },
   {
     icon: PencilLine,
@@ -35,9 +35,9 @@ const capabilities = [
 
 const workflowSteps = [
   { icon: Upload, title: "上传", text: "音视频文件进入本机项目" },
-  { icon: Workflow, title: "转写", text: "FFmpeg + 豆包 ASR 自动处理" },
+  { icon: Workflow, title: "转写", text: "音视频处理器 (FFmpeg) + 豆包语音识别自动处理" },
   { icon: PencilLine, title: "校对", text: "边听边改，自动沉淀错词本" },
-  { icon: Download, title: "导出", text: "Markdown / TXT 直接拿走" },
+  { icon: Download, title: "导出", text: "笔记格式 (.md) / TXT 直接拿走" },
 ] as const;
 
 const featureBlocks = [
@@ -69,10 +69,10 @@ const featureBlocks = [
 
 const faqItems = [
   ["数据存在哪？", "默认在项目根目录的 data/ 下，数据库是本机 SQLite，项目文件按项目 ID 分目录保存。"],
-  ["需要联网吗？", "本机界面和数据库不需要公网服务；调用豆包 ASR、TOS、LLM 时需要联网。"],
-  ["一小时录音大约多少钱？", "费用取决于你自己的豆包 ASR 和大模型配置，本工具不内置收费或额度系统。"],
-  ["转写失败怎么办？", "先看设置页的 ASR / TOS 测试，再看操作历史和后端日志。失败任务不会删除原始文件。"],
-  ["能用 OpenAI Whisper 吗？", "当前主线是豆包 ASR。后续可以在 provider 层扩展 Whisper 或本地模型。"],
+  ["需要联网吗？", "本机界面和数据库不需要公网服务；调用豆包语音识别、火山云盘和 AI 服务时需要联网。"],
+  ["一小时录音大约多少钱？", "费用取决于你自己的豆包语音识别和 AI 服务配置，本工具不内置收费或额度系统。"],
+  ["转写失败怎么办？", "先看设置页的语音识别 / 火山云盘测试，再看操作历史和后端日志。失败任务不会删除原始文件。"],
+  ["能用 OpenAI Whisper 吗？", "当前主线是豆包语音识别。后续可以扩展 Whisper 或本地模型。"],
 ] as const;
 
 export function LandingPage() {
@@ -99,7 +99,7 @@ export function LandingPage() {
                 把录音变成可以慢慢校对的逐字稿
               </h1>
               <p className="mt-6 max-w-[21rem] break-words text-base leading-7 text-slate-600 sm:max-w-2xl sm:text-lg sm:leading-8 dark:text-slate-200">
-                课程、访谈、会议录音上传到本机，自动转 MP3、走豆包 ASR、边听边改、AI 整理。全程在你电脑上完成。
+                课程、访谈、会议录音上传到本机，自动转 MP3、用豆包语音识别、边听边改、AI 整理。全程在你电脑上完成。
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Button asChild size="lg" className="h-11 bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-inner hover:from-indigo-600 hover:to-indigo-700">
@@ -199,7 +199,7 @@ export function LandingPage() {
           <div className="mx-auto w-full max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
             <p className="text-sm font-medium text-muted-foreground">技术栈</p>
             <div className="mt-5 flex flex-wrap gap-3">
-              {["React", "Vite", "Fastify", "SQLite", "豆包 ASR", "TOS", "FFmpeg"].map((item) => (
+              {["React", "Vite", "Fastify", "SQLite", "豆包语音识别 (ASR)", "火山云盘 (TOS)", "音视频处理器 (FFmpeg)"].map((item) => (
                 <span key={item} className="rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-sm">
                   {item}
                 </span>

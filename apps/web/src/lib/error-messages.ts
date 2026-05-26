@@ -3,7 +3,14 @@ const defaultMessage = "操作失败，请稍后重试";
 const rawMessageMap: Array<[RegExp, string]> = [
   [/项目名称不能为空/, "请填写项目名称"],
   [/Unsupported media type|不支持的文件类型/i, "暂不支持这个文件格式，请上传 MP3 / MP4 / WAV / M4A"],
-  [/401|403|unauthorized|forbidden|凭证/i, "凭证错误，请检查相关设置"],
+  [/ENOENT/i, "文件没找到，请检查文件是否还在"],
+  [/ECONNREFUSED/i, "连不上后端服务，请确认服务还在运行（重启 pnpm dev）"],
+  [/ETIMEDOUT/i, "网络请求超时，请检查网络或稍后再试"],
+  [/EACCES/i, "没有读写权限，请检查文件夹权限"],
+  [/NODE_MODULE_VERSION/i, "Node 版本不对，请用 nvm use 20.18.1"],
+  [/豆包.*(?:401|unauthorized)|(?:401|403|unauthorized|forbidden|凭证)/i, "接入密码不对，请到设置检查"],
+  [/豆包.*429|429|too many requests/i, "请求太频繁，等 1 分钟再试"],
+  [/TOS.*上传失败|云盘.*上传失败|bucket|Bucket/i, "云盘上传失败，请检查云盘配置和网络"],
 ];
 
 const technicalPatterns = [
@@ -90,7 +97,7 @@ function normalizeErrorMessage(raw: string, fallback = defaultMessage) {
 
 function messageForStatus(status: number) {
   if (status === 401 || status === 403) {
-    return "凭证错误，请检查相关设置";
+    return "接入密码不对，请到设置检查";
   }
   if (status >= 500) {
     return "服务处理失败，请稍后重试";

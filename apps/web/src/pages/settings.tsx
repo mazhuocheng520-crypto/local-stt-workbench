@@ -5,6 +5,7 @@ import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
+import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
 import {
@@ -29,6 +30,7 @@ import { appTitle, useDocumentTitle } from "./_shared";
 type SettingField = {
   key: string;
   label: string;
+  technicalTerm?: string;
   secret?: boolean;
   checkbox?: boolean;
   help?: string;
@@ -46,10 +48,10 @@ type SettingGroup = {
 
 const navItems = [
   { key: "general", label: "通用", icon: Settings2 },
-  { key: "llm", label: "AI 大模型", icon: Sparkles },
+  { key: "llm", label: "AI 服务", icon: Sparkles },
   { key: "prompt-templates", label: "AI 整理模板", icon: Sparkles },
   { key: "asr", label: "语音识别", icon: Mic2 },
-  { key: "tos", label: "对象存储", icon: ServerCog },
+  { key: "tos", label: "火山云盘", icon: ServerCog },
   { key: "data", label: "数据", icon: Database },
   { key: "errors", label: "最近错误", icon: AlertTriangle },
   { key: "about", label: "关于", icon: ShieldCheck },
@@ -59,12 +61,12 @@ const settingGroups: SettingGroup[] = [
   {
     id: "llm",
     navKey: "llm",
-    title: "AI 大模型",
+    title: "AI 服务",
     description: "用于校对、摘要、复习笔记和导出稿整理。",
     test: "llm",
     fields: [
-      { key: "llm.active", label: "大模型服务商（LLM Provider）", placeholder: "volcengine" },
-      { key: "volcengine.llm.apiKey", label: "API 密钥（API Key）", secret: true, help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。" },
+      { key: "llm.active", label: "AI 服务商", technicalTerm: "LLM Provider", placeholder: "volcengine" },
+      { key: "volcengine.llm.apiKey", label: "接入密码", technicalTerm: "API Key", secret: true, help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。" },
       {
         key: "volcengine.llm.model",
         label: "模型代码（Model）",
@@ -73,57 +75,60 @@ const settingGroups: SettingGroup[] = [
       },
       {
         key: "volcengine.llm.endpoint",
-        label: "接口地址（Endpoint）",
+        label: "接口网址",
+        technicalTerm: "Endpoint",
         placeholder: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
       },
       {
         key: "volcengine.llm.thinkingEnabled",
-        label: "启用深度思考",
+        label: "慢想模式（更准但更慢）",
+        technicalTerm: "thinking",
         checkbox: true,
-        help: "校对默认不需要深度思考，关闭更省 token。",
+        help: "校对通常不用打开；关闭会更快，也更省费用。",
       },
     ],
   },
   {
     id: "asr-basic",
     navKey: "asr",
-    title: "豆包 ASR · 通用凭证",
-    description: "标准转写需要这些凭证；长录音建议优先使用标准转写。",
+    title: "豆包语音识别 · 通用接入信息",
+    description: "标准转写需要这些接入信息；长录音建议优先使用标准转写。",
     test: "asr",
     fields: [
-      { key: "volcengine.asr.appId", label: "应用 ID（App ID）", secret: true, help: "豆包 ASR 控制台里的应用 ID，用于标准转写鉴权。" },
-      { key: "volcengine.asr.appKey", label: "应用密钥（App Key）", secret: true, help: "与 App ID 配套，填错会导致 ASR 测试失败。" },
-      { key: "volcengine.asr.accessKey", label: "访问密钥（Access Key）", secret: true, help: "火山引擎访问密钥，不要粘贴到聊天或截图里。" },
-      { key: "volcengine.asr.resourceId", label: "资源 ID（Resource ID）", help: "控制台分配的 ASR 资源 ID。没有它，标准转写无法创建任务。" },
-      { key: "volcengine.asr.engineType", label: "引擎类型（Engine Type）", help: "通常使用控制台给出的默认引擎类型；不确定时先留空测试。" },
+      { key: "volcengine.asr.appId", label: "应用编号", technicalTerm: "App ID", secret: true, help: "豆包语音识别控制台里的应用编号，用于标准转写登录。" },
+      { key: "volcengine.asr.appKey", label: "应用密码", technicalTerm: "App Key", secret: true, help: "和应用编号配套，填错会导致语音识别测试失败。" },
+      { key: "volcengine.asr.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true, help: "火山引擎访问密码，不要粘贴到聊天或截图里。" },
+      { key: "volcengine.asr.resourceId", label: "资源编号", technicalTerm: "Resource ID", help: "控制台分配的语音识别资源编号。没有它，标准转写无法创建任务。" },
+      { key: "volcengine.asr.engineType", label: "识别引擎", technicalTerm: "Engine Type", help: "通常使用控制台给出的默认识别引擎；不确定时先留空测试。" },
     ],
   },
   {
     id: "asr-flash",
     navKey: "asr",
-    title: "豆包 ASR · 新版 API Key",
-    description: "极速转写优先使用新版 API Key，适合较短 MP3。",
+    title: "豆包语音识别 · 极速版接入密码",
+    description: "极速转写优先使用新版接入密码，适合较短 MP3。",
     fields: [
       {
         key: "volcengine.asr.flashApiKey",
-        label: "极速版 API 密钥（X-Api-Key）",
+        label: "极速版接入密码",
+        technicalTerm: "X-Api-Key",
         secret: true,
-        help: "新版控制台 API Key。填写后标准转写和极速转写都会优先使用它。",
+        help: "新版控制台接入密码。填写后标准转写和极速转写都会优先使用它。",
       },
     ],
   },
   {
     id: "tos",
     navKey: "tos",
-    title: "TOS 对象存储",
-    description: "标准转写会把音频临时上传到你配置的 TOS bucket。",
+    title: "火山云盘",
+    description: "标准转写会把音频临时上传到你配置的火山云盘。",
     test: "tos",
     fields: [
-      { key: "volcengine.tos.accessKey", label: "访问密钥（Access Key）", secret: true, help: "用于把转码后的 MP3 临时上传到你的 TOS bucket。" },
-      { key: "volcengine.tos.secretKey", label: "访问密钥 Secret（Secret Key）", secret: true, help: "与 Access Key 配套，保存后会脱敏显示。" },
-      { key: "volcengine.tos.region", label: "地域（Region）", help: "例如 cn-beijing。要和 bucket 所在地域一致。" },
-      { key: "volcengine.tos.bucket", label: "存储桶名称（Bucket）", help: "标准转写会读取这里的临时音频文件。" },
-      { key: "volcengine.tos.endpoint", label: "访问域名（Endpoint）", placeholder: "留空使用 tos-{region}.volces.com", help: "如果你的 bucket 使用特殊 endpoint，再填写这里。" },
+      { key: "volcengine.tos.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true, help: "用于把转码后的 MP3 临时上传到你的火山云盘。" },
+      { key: "volcengine.tos.secretKey", label: "访问密码 Secret", technicalTerm: "Secret Key", secret: true, help: "和访问密码配套，保存后会脱敏显示。" },
+      { key: "volcengine.tos.region", label: "数据中心地区", technicalTerm: "Region", help: "例如 cn-beijing。要和云盘所在地区一致。" },
+      { key: "volcengine.tos.bucket", label: "云盘名称", technicalTerm: "Bucket", help: "标准转写会读取这里的临时音频文件。" },
+      { key: "volcengine.tos.endpoint", label: "云盘网址", technicalTerm: "Endpoint", placeholder: "留空使用 tos-{region}.volces.com", help: "如果你的云盘使用特殊网址，再填写这里。" },
     ],
   },
 ];
@@ -138,6 +143,7 @@ export function SettingsPage() {
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
+  const [confirmClearErrors, setConfirmClearErrors] = useState(false);
 
   useEffect(() => {
     if (settingsQuery.data?.settings) {
@@ -159,12 +165,12 @@ export function SettingsPage() {
   const asrTestMutation = useMutation({
     mutationFn: testAsrSettings,
     onSuccess: (result) => {
-      const message = result.message ?? (result.ok ? "ASR 测试成功" : "ASR 测试失败");
+      const message = result.message ?? (result.ok ? "语音识别测试成功" : "语音识别测试失败");
       setTestMessage(message);
       toast({ tone: result.ok ? "success" : "warning", message });
     },
     onError: (error) => {
-      const message = toUserErrorMessage(error, "ASR 测试失败");
+      const message = toUserErrorMessage(error, "语音识别测试失败");
       setTestMessage(message);
       toast({ tone: "error", message });
     },
@@ -173,12 +179,12 @@ export function SettingsPage() {
   const tosTestMutation = useMutation({
     mutationFn: testTosSettings,
     onSuccess: (result) => {
-      const message = result.message ?? (result.ok ? "TOS 测试成功" : "TOS 测试失败");
+      const message = result.message ?? (result.ok ? "火山云盘测试成功" : "火山云盘测试失败");
       setTestMessage(message);
       toast({ tone: result.ok ? "success" : "warning", message });
     },
     onError: (error) => {
-      const message = toUserErrorMessage(error, "TOS 测试失败");
+      const message = toUserErrorMessage(error, "火山云盘测试失败");
       setTestMessage(message);
       toast({ tone: "error", message });
     },
@@ -187,12 +193,12 @@ export function SettingsPage() {
   const llmTestMutation = useMutation({
     mutationFn: testLlmSettings,
     onSuccess: (result) => {
-      const message = result.message ?? (result.ok ? "AI 大模型测试成功" : "AI 大模型测试失败");
+      const message = result.message ?? (result.ok ? "AI 服务测试成功" : "AI 服务测试失败");
       setTestMessage(message);
       toast({ tone: result.ok ? "success" : "warning", message });
     },
     onError: (error) => {
-      const message = toUserErrorMessage(error, "AI 大模型测试失败");
+      const message = toUserErrorMessage(error, "AI 服务测试失败");
       setTestMessage(message);
       toast({ tone: "error", message });
     },
@@ -212,7 +218,7 @@ export function SettingsPage() {
       <PageHeader
         eyebrow={[{ label: "工作区", to: "/app" }, { label: "设置" }]}
         title="设置"
-        description="连接你的 ASR、TOS 和 AI 大模型。敏感字段保存在本机 SQLite，不放在 .env 文件里。"
+        description="连接你的语音识别、火山云盘和 AI 服务。敏感字段只保存在本机数据库里。"
         actions={
           <>
             <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
@@ -314,7 +320,7 @@ export function SettingsPage() {
                     type="button"
                     variant="outline"
                     disabled={clearErrorReportsMutation.isPending || (errorReportsQuery.data?.items.length ?? 0) === 0}
-                    onClick={() => clearErrorReportsMutation.mutate()}
+                    onClick={() => setConfirmClearErrors(true)}
                   >
                     <Trash2 className="h-4 w-4" />
                     清空
@@ -356,6 +362,19 @@ export function SettingsPage() {
           {testMessage && (
             <p className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">{testMessage}</p>
           )}
+          {confirmClearErrors && (
+            <SimpleConfirmDialog
+              title="确认清空最近错误？"
+              description="清空后，这些错误记录不会再出现在设置页。正在排查问题时，建议先确认已经看完。"
+              busy={clearErrorReportsMutation.isPending}
+              confirmLabel="清空"
+              onCancel={() => setConfirmClearErrors(false)}
+              onConfirm={() => {
+                setConfirmClearErrors(false);
+                clearErrorReportsMutation.mutate();
+              }}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -373,6 +392,7 @@ function PromptTemplatesPanel({
 }) {
   const { toast } = useToast();
   const [editing, setEditing] = useState<PromptTemplate | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PromptTemplate | null>(null);
   const [draft, setDraft] = useState({ name: "", description: "", content: "" });
 
   const resetDraft = (template?: PromptTemplate | null) => {
@@ -416,94 +436,110 @@ function PromptTemplatesPanel({
   });
 
   return (
-    <SettingsSection
-      id="prompt-templates"
-      title="AI 整理模板"
-      description="内置模板可查看和编辑，不能删除；自定义模板会出现在工作台整理下拉里。"
-      icon={<Sparkles className="h-5 w-5" />}
-      action={
-        <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
-          新建
-        </Button>
-      }
-    >
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-3">
-          {loading ? (
-            <LoadingSkeleton variant="list" />
-          ) : (
-            templates.map((template) => (
-              <div key={template.id} className="rounded-lg border bg-background p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-medium">
-                      {template.name}
-                      {template.isBuiltIn ? <span className="ml-2 text-xs text-muted-foreground">内置</span> : null}
-                    </p>
-                    <p className="mt-1 text-sm text-muted-foreground">{template.description || "无描述"}</p>
+    <>
+      <SettingsSection
+        id="prompt-templates"
+        title="AI 整理模板"
+        description="内置模板可查看和编辑，不能删除；自定义模板会出现在工作台整理下拉里。"
+        icon={<Sparkles className="h-5 w-5" />}
+        action={
+          <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
+            新建
+          </Button>
+        }
+      >
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="space-y-3">
+            {loading ? (
+              <LoadingSkeleton variant="list" />
+            ) : (
+              templates.map((template) => (
+                <div key={template.id} className="rounded-lg border bg-background p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <p className="font-medium">
+                        {template.name}
+                        {template.isBuiltIn ? <span className="ml-2 text-sm text-muted-foreground">内置</span> : null}
+                      </p>
+                      <p className="mt-1 text-sm text-muted-foreground">{template.description || "无描述"}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => resetDraft(template)}>
+                        编辑
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => duplicateMutation.mutate(template.id)}>
+                        复制
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={template.isBuiltIn || deleteMutation.isPending}
+                        onClick={() => setDeleteTarget(template)}
+                      >
+                        删除
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => resetDraft(template)}>
-                      编辑
-                    </Button>
-                    <Button type="button" size="sm" variant="outline" onClick={() => duplicateMutation.mutate(template.id)}>
-                      复制
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      disabled={template.isBuiltIn || deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(template.id)}
-                    >
-                      删除
-                    </Button>
-                  </div>
+                  <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 text-sm leading-5">
+                    {template.content}
+                  </pre>
                 </div>
-                <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 text-xs leading-5">
-                  {template.content}
-                </pre>
-              </div>
-            ))
-          )}
-        </div>
-        <div className="rounded-lg border bg-background p-4">
-          <p className="font-medium">{editing ? `编辑：${editing.name}` : "新建模板"}</p>
-          <label className="mt-3 block">
-            <span className="text-sm font-medium">名称</span>
-            <input
-              className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
-              value={draft.name}
-              onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-            />
-          </label>
-          <label className="mt-3 block">
-            <span className="text-sm font-medium">描述</span>
-            <input
-              className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
-              value={draft.description}
-              onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))}
-            />
-          </label>
-          <label className="mt-3 block">
-            <span className="text-sm font-medium">Prompt 内容</span>
-            <textarea
-              className="mt-2 min-h-56 w-full resize-y rounded-md border bg-background px-3 py-2 text-sm leading-6"
-              value={draft.content}
-              onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))}
-            />
-          </label>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
-              清空
-            </Button>
-            <Button type="button" disabled={saveMutation.isPending || !draft.name.trim() || !draft.content.trim()} onClick={() => saveMutation.mutate()}>
-              {saveMutation.isPending ? "保存中..." : "保存模板"}
-            </Button>
+              ))
+            )}
+          </div>
+          <div className="rounded-lg border bg-background p-4">
+            <p className="font-medium">{editing ? `编辑：${editing.name}` : "新建模板"}</p>
+            <label className="mt-3 block">
+              <span className="text-base font-medium">名称</span>
+              <input
+                className="mt-2 h-11 w-full rounded-md border bg-background px-3 text-base"
+                value={draft.name}
+                onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </label>
+            <label className="mt-3 block">
+              <span className="text-base font-medium">描述</span>
+              <input
+                className="mt-2 h-11 w-full rounded-md border bg-background px-3 text-base"
+                value={draft.description}
+                onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))}
+              />
+            </label>
+            <label className="mt-3 block">
+              <span className="text-base font-medium">整理说明</span>
+              <span className="ml-1 text-sm text-muted-foreground">(Prompt)</span>
+              <textarea
+                className="mt-2 min-h-56 w-full resize-y rounded-md border bg-background px-3 py-2 text-base leading-6"
+                value={draft.content}
+                onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))}
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
+                清空
+              </Button>
+              <Button type="button" disabled={saveMutation.isPending || !draft.name.trim() || !draft.content.trim()} onClick={() => saveMutation.mutate()}>
+                {saveMutation.isPending ? "保存中..." : "保存模板"}
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
-    </SettingsSection>
+      </SettingsSection>
+      {deleteTarget && (
+        <SimpleConfirmDialog
+          title={`确认删除模板「${deleteTarget.name}」？`}
+          description="删除后，这个自定义模板不会再出现在工作台整理下拉里。"
+          busy={deleteMutation.isPending}
+          confirmLabel="删除模板"
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => {
+            deleteMutation.mutate(deleteTarget.id);
+            setDeleteTarget(null);
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -524,7 +560,7 @@ function SettingsGroup({
   return (
     <SettingsSection id={group.id} title={group.title} description={group.description} icon={icon} action={testButton}>
       {missingFields.length > 0 && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
           待补充：{missingFields.map((field) => field.label).join("、")}
         </div>
       )}
@@ -569,7 +605,7 @@ function SettingsSection({
         </div>
         {action}
       </div>
-      <div className="p-5">{children}</div>
+      <div className="p-5 text-base">{children}</div>
     </section>
   );
 }
@@ -585,13 +621,14 @@ function SettingFieldControl({
 }) {
   return (
     <label className="block">
-      <span className="text-sm font-medium">{field.label}</span>
+      <span className="text-base font-medium">{field.label}</span>
+      {field.technicalTerm && <span className="ml-1 text-sm text-muted-foreground">({field.technicalTerm})</span>}
       {field.secret ? (
         <SecretInput value={value} placeholder={field.placeholder} onChange={onChange} />
       ) : field.checkbox ? (
-        <span className="mt-3 flex items-center gap-2 text-sm">
+        <span className="mt-3 flex items-center gap-2 text-base">
           <input
-            className="h-4 w-4 rounded border-input text-primary focus:ring-primary/40"
+            className="h-5 w-5 rounded border-input text-primary focus:ring-primary/40"
             type="checkbox"
             checked={(value || "false") === "true"}
             onChange={(event) => onChange(event.target.checked ? "true" : "false")}
@@ -600,13 +637,13 @@ function SettingFieldControl({
         </span>
       ) : (
         <input
-          className="mt-2 h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none transition focus:ring-2 focus:ring-primary/40"
+          className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
           value={value}
           placeholder={field.placeholder}
           onChange={(event) => onChange(event.target.value)}
         />
       )}
-      {field.help && <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{field.help}</p>}
+      {field.help && <p className="mt-1.5 text-sm leading-5 text-muted-foreground">{field.help}</p>}
     </label>
   );
 }
@@ -622,9 +659,9 @@ function SecretInput({
 }) {
   const [visible, setVisible] = useState(false);
   return (
-    <div className="mt-2 flex h-10 items-center rounded-md border border-input bg-background transition focus-within:ring-2 focus-within:ring-primary/40">
+    <div className="mt-2 flex h-11 items-center rounded-md border border-input bg-background transition focus-within:ring-2 focus-within:ring-primary/40">
       <input
-        className="h-full min-w-0 flex-1 rounded-l-md bg-transparent px-3 text-sm outline-none"
+        className="h-full min-w-0 flex-1 rounded-l-md bg-transparent px-3 text-base outline-none"
         type={visible ? "text" : "password"}
         value={value}
         placeholder={placeholder}
@@ -634,7 +671,7 @@ function SecretInput({
         type="button"
         variant="ghost"
         size="icon"
-        className="h-9 w-9 shrink-0"
+        className="shrink-0"
         onClick={() => setVisible((current) => !current)}
         aria-label={visible ? "隐藏" : "显示"}
       >
@@ -647,8 +684,8 @@ function SecretInput({
 function InfoCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-muted/30 p-4">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 break-all font-mono text-sm text-foreground">{value}</p>
+      <p className="text-sm text-muted-foreground">{label}</p>
+      <p className="mt-1 break-all font-mono text-base text-foreground">{value}</p>
     </div>
   );
 }

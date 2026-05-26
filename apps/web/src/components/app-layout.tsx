@@ -272,7 +272,7 @@ export function AppLayout() {
           type="button"
           variant="outline"
           size="icon"
-          className="absolute -right-4 top-20 h-8 w-8 rounded-full bg-background"
+          className="absolute -right-5 top-20 h-10 w-10 rounded-full bg-background"
           onClick={() => setDesktopCollapsed((current) => !current)}
           aria-label={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
         >

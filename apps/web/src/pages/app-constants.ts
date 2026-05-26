@@ -23,6 +23,7 @@ export type PersonalMemoryForm = Record<PersonalMemorySectionKey, string>;
 export type SettingField = {
   key: string;
   label: string;
+  technicalTerm?: string;
   secret?: boolean;
   checkbox?: boolean;
   help?: string;
@@ -37,11 +38,11 @@ export type SettingGroup = {
 
 export const settingGroups: SettingGroup[] = [
   {
-    title: "AI 大模型",
+    title: "AI 服务",
     test: "llm" as const,
     fields: [
-      { key: "llm.active", label: "大模型服务商（LLM Provider）", placeholder: "volcengine" },
-      { key: "volcengine.llm.apiKey", label: "API 密钥（API Key）", secret: true },
+      { key: "llm.active", label: "AI 服务商", technicalTerm: "LLM Provider", placeholder: "volcengine" },
+      { key: "volcengine.llm.apiKey", label: "接入密码", technicalTerm: "API Key", secret: true },
       {
         key: "volcengine.llm.model",
         label: "模型代码（Model）",
@@ -50,48 +51,51 @@ export const settingGroups: SettingGroup[] = [
       },
       {
         key: "volcengine.llm.endpoint",
-        label: "接口地址（Endpoint）",
+        label: "接口网址",
+        technicalTerm: "Endpoint",
         placeholder: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
       },
       {
         key: "volcengine.llm.thinkingEnabled",
-        label: "启用深度思考",
+        label: "慢想模式（更准但更慢）",
+        technicalTerm: "thinking",
         checkbox: true,
-        help: "校对默认不需要深度思考，关闭更省 token。",
+        help: "校对通常不用打开；关闭会更快，也更省费用。",
       },
     ],
   },
   {
-    title: "豆包 ASR · 通用凭证",
+    title: "豆包语音识别 · 通用接入信息",
     test: "asr" as const,
     fields: [
-      { key: "volcengine.asr.appId", label: "应用 ID（App ID）", secret: true },
-      { key: "volcengine.asr.appKey", label: "应用密钥（App Key）", secret: true },
-      { key: "volcengine.asr.accessKey", label: "访问密钥（Access Key）", secret: true },
-      { key: "volcengine.asr.resourceId", label: "资源 ID（Resource ID）" },
-      { key: "volcengine.asr.engineType", label: "引擎类型（Engine Type）" },
+      { key: "volcengine.asr.appId", label: "应用编号", technicalTerm: "App ID", secret: true },
+      { key: "volcengine.asr.appKey", label: "应用密码", technicalTerm: "App Key", secret: true },
+      { key: "volcengine.asr.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true },
+      { key: "volcengine.asr.resourceId", label: "资源编号", technicalTerm: "Resource ID" },
+      { key: "volcengine.asr.engineType", label: "识别引擎", technicalTerm: "Engine Type" },
     ],
   },
   {
-    title: "豆包 ASR · 新版 API Key",
+    title: "豆包语音识别 · 极速版接入密码",
     fields: [
       {
         key: "volcengine.asr.flashApiKey",
-        label: "极速版 API 密钥（X-Api-Key）",
+        label: "极速版接入密码",
+        technicalTerm: "X-Api-Key",
         secret: true,
-        help: "新版控制台 API Key。填写后标准转写和极速转写都会优先使用它。",
+        help: "新版控制台接入密码。填写后标准转写和极速转写都会优先使用它。",
       },
     ],
   },
   {
-    title: "TOS 对象存储",
+    title: "火山云盘",
     test: "tos" as const,
     fields: [
-      { key: "volcengine.tos.accessKey", label: "访问密钥（Access Key）", secret: true },
-      { key: "volcengine.tos.secretKey", label: "访问密钥 Secret（Secret Key）", secret: true },
-      { key: "volcengine.tos.region", label: "地域（Region）" },
-      { key: "volcengine.tos.bucket", label: "存储桶名称（Bucket）" },
-      { key: "volcengine.tos.endpoint", label: "访问域名（Endpoint）", placeholder: "留空使用 tos-{region}.volces.com" },
+      { key: "volcengine.tos.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true },
+      { key: "volcengine.tos.secretKey", label: "访问密码 Secret", technicalTerm: "Secret Key", secret: true },
+      { key: "volcengine.tos.region", label: "数据中心地区", technicalTerm: "Region" },
+      { key: "volcengine.tos.bucket", label: "云盘名称", technicalTerm: "Bucket" },
+      { key: "volcengine.tos.endpoint", label: "云盘网址", technicalTerm: "Endpoint", placeholder: "留空使用 tos-{region}.volces.com" },
     ],
   },
 ];

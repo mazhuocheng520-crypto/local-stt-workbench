@@ -24,7 +24,7 @@ const iconMap = {
 };
 
 function defaultDuration(tone: ToastTone) {
-  return tone === "warning" || tone === "error" ? 5000 : 3000;
+  return tone === "warning" || tone === "error" ? 12000 : 8000;
 }
 
 export function ToastProvider({ children }: PropsWithChildren) {
@@ -74,19 +74,28 @@ export function ToastProvider({ children }: PropsWithChildren) {
           return (
             <div
               key={item.id}
+              role={item.tone === "error" ? "alert" : "status"}
               className={cn("animate-scale-in rounded-xl border p-4 shadow-xl backdrop-blur", toneClass[item.tone])}
             >
               <div className="flex items-start gap-3">
-                <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+                <Icon className="mt-0.5 h-5 w-5 shrink-0" />
                 <div className="min-w-0 flex-1">
-                  {item.title && <p className="text-sm font-semibold">{item.title}</p>}
-                  <p className="text-sm leading-5">{item.message}</p>
+                  {item.title && <p className="text-base font-semibold">{item.title}</p>}
+                  <p className="text-base leading-6">{item.message}</p>
+                  {item.technicalDetails && (
+                    <details className="mt-2 text-sm leading-5">
+                      <summary className="cursor-pointer font-medium">查看技术详情</summary>
+                      <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded-md bg-black/5 p-2 font-mono text-sm dark:bg-white/10">
+                        {item.technicalDetails}
+                      </pre>
+                    </details>
+                  )}
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 shrink-0 hover:bg-black/5 dark:hover:bg-white/10"
+                  className="shrink-0 hover:bg-black/5 dark:hover:bg-white/10"
                   onClick={() => dismiss(item.id)}
                   aria-label="关闭通知"
                 >

@@ -438,7 +438,7 @@ export function DictionaryListPage() {
               key={tab.key}
               type="button"
               className={cn(
-                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm transition-colors",
+                "inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm transition-colors",
                 memoryTab === tab.key ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-foreground"
               )}
               onClick={() => setMemoryTab(tab.key as typeof memoryTab)}
@@ -590,7 +590,7 @@ export function DictionaryListPage() {
                       <>
                         <button
                           type="button"
-                          className="w-full text-left"
+                          className="min-h-10 w-full text-left"
                           onClick={() => setSelectedDictionaryId(dictionary.id)}
                         >
                           <span className="block truncate font-medium">{dictionary.name}</span>
@@ -759,7 +759,7 @@ export function DictionaryListPage() {
                       type="button"
                       size="icon"
                       variant="ghost"
-                      className="h-8 w-8 text-destructive"
+                      className="text-destructive"
                       onClick={() => setEntryDeleteTarget(entry)}
                       aria-label={`删除 ${entry.pattern}`}
                     >

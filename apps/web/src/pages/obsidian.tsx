@@ -42,19 +42,19 @@ export function ObsidianPage() {
   const syncMutation = useMutation({
     mutationFn: syncAllToObsidian,
     onSuccess: (result) => toast({ tone: "success", message: `同步完成：${result.results.length} 个任务` }),
-    onError: () => toast({ tone: "error", message: "同步失败，请检查 Vault 路径和权限" }),
+    onError: () => toast({ tone: "error", message: "同步失败，请检查笔记本文件夹路径和权限" }),
   });
 
   return (
     <div className="space-y-4 animate-fade-in">
       <header className="rounded-lg border bg-card p-4">
         <h1 className="text-2xl font-semibold">Obsidian 同步</h1>
-        <p className="mt-1 text-sm text-muted-foreground">把转写结果写入本地 Vault，并自动添加 YAML 和 Wiki 链接。</p>
+        <p className="mt-1 text-sm text-muted-foreground">把转写结果写入本地笔记本文件夹 (Vault)，并自动添加笔记属性 (YAML) 和双向链接 (Wiki)。</p>
       </header>
 
       <section className="space-y-4 rounded-lg border bg-card p-4">
         <label className="block text-sm font-medium">
-          Vault 路径
+          笔记本文件夹路径 <span className="text-sm text-muted-foreground">(Vault)</span>
           <input
             className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary"
             value={vaultPath}
@@ -79,17 +79,17 @@ export function ObsidianPage() {
           <Option label="含 AI 整理" checked={options.includeAiDraft} onChange={(value) => setOptions((current) => ({ ...current, includeAiDraft: value }))} />
           <Option label="含全文总结" checked={options.includeSummary} onChange={(value) => setOptions((current) => ({ ...current, includeSummary: value }))} />
           <Option label="含精华页" checked={options.includeHighlights} onChange={(value) => setOptions((current) => ({ ...current, includeHighlights: value }))} />
-          <Option label="追加到当天 Daily Note" checked={options.appendDailyNote} onChange={(value) => setOptions((current) => ({ ...current, appendDailyNote: value }))} />
+          <Option label="追加到当天日记 (Daily Note)" checked={options.appendDailyNote} onChange={(value) => setOptions((current) => ({ ...current, appendDailyNote: value }))} />
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-            保存配置
+            保存设置
           </Button>
           <Button type="button" variant="outline" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending || !vaultPath.trim()}>
             立即同步全部
           </Button>
           <Button type="button" variant="outline" disabled={!vaultPath.trim()} onClick={() => toast({ tone: "info", message: vaultPath })}>
-            打开 Vault 文件夹
+            打开笔记本文件夹
           </Button>
         </div>
       </section>

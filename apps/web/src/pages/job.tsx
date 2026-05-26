@@ -832,7 +832,7 @@ export function JobPage() {
               >
                 按偏好导出
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>仅导出 Markdown</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>仅导出笔记格式 (.md)</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
@@ -1044,10 +1044,10 @@ export function JobPage() {
               </label>
               <label className="text-xs text-muted-foreground">
                 音量
-                <div className="mt-1 flex h-9 items-center gap-2 rounded-md border px-2">
+                <div className="mt-1 flex h-11 items-center gap-2 rounded-md border px-2">
                   <button
                     type="button"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={() => setVolume((current) => (current === 0 ? 1 : 0))}
                     aria-label={volume === 0 ? "取消静音" : "静音"}
                   >
@@ -1546,14 +1546,14 @@ function ContinuousRevisionArticle({
             </button>
             {flagged && (
               <span className="absolute -top-8 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover px-1 py-1 text-xs shadow group-hover:inline-flex">
-                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
+                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
                   ✓ 接受
                 </button>
-                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
+                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
                   ✗ 拒绝
                 </button>
-                <button className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
-                  🔄 重生
+                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
+                  重新生成
                 </button>
               </span>
             )}
@@ -1690,18 +1690,22 @@ function SegmentRow({
         </div>
         <div className="flex items-start justify-start gap-2 pt-1 sm:justify-center sm:pt-3">
           <button
+            type="button"
             className={cn(
-              "rounded p-1 hover:bg-accent",
+              "flex h-10 w-10 items-center justify-center rounded hover:bg-accent",
               segment.isMarked ? "text-yellow-600" : "text-muted-foreground hover:text-foreground"
             )}
             title={segment.isMarked ? "取消精华标记" : "标记为精华"}
+            aria-label={segment.isMarked ? "取消精华标记" : "标记为精华"}
             onClick={() => onToggleMarked(segment)}
           >
             <Star className={cn("h-4 w-4", segment.isMarked && "fill-current")} />
           </button>
           <button
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            type="button"
+            className="flex h-10 w-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             title="AI 校对此段"
+            aria-label="AI 校对此段"
             onClick={() => onRevise(segment.id)}
             disabled={revisingSegmentId === segment.id}
           >
@@ -1714,7 +1718,13 @@ function SegmentRow({
           {saveMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : saveError ? (
-            <button title={saveError} onClick={() => saveMutation.mutate({ value: draft, beforeText: serverText })}>
+            <button
+              type="button"
+              className="flex h-10 w-10 items-center justify-center rounded hover:bg-accent"
+              title={saveError}
+              aria-label="重试保存这一段"
+              onClick={() => saveMutation.mutate({ value: draft, beforeText: serverText })}
+            >
               <AlertCircle className="h-4 w-4 text-destructive" />
             </button>
           ) : (
@@ -2539,7 +2549,7 @@ function toggleExportFormat(current: TranscriptExportFormat[], format: Transcrip
 
 function formatExportName(format: TranscriptExportFormat) {
   if (format === "md") {
-    return "Markdown";
+    return "笔记格式 (.md)";
   }
   if (format === "txt") {
     return "TXT";

@@ -178,7 +178,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       {
         id: "obsidian",
         title: "打开 Obsidian 同步",
-        description: "配置 Vault 和 Markdown 同步",
+        description: "配置笔记本文件夹 (Vault) 和笔记格式 (.md) 同步",
         group: "操作",
         icon: <Cloud className="h-4 w-4" />,
         onSelect: () => navigate("/app/obsidian"),
@@ -186,7 +186,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       {
         id: "settings",
         title: "打开设置",
-        description: "配置 ASR、TOS、AI 大模型和主题",
+        description: "配置语音识别、火山云盘、AI 服务和主题",
         group: "操作",
         icon: <Settings className="h-4 w-4" />,
         onSelect: () => navigate("/app/settings"),
@@ -269,7 +269,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
           {loading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <Kbd>Esc</Kbd>}
-          <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={close} aria-label="关闭命令面板">
+          <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="关闭命令面板">
             <X className="h-4 w-4" />
           </Button>
         </div>
