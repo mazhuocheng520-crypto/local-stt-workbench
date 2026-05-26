@@ -9,6 +9,7 @@ export type TranscriptSegment = {
   startMs: number;
   endMs: number;
   text: string;
+  speakerId?: string | null;
 };
 
 export interface TranscriptProvider {

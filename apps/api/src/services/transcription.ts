@@ -172,6 +172,7 @@ export function getJob(jobId: string) {
     durationSec: media?.durationSec ?? null,
     audioSizeBytes: media?.audioSizeBytes ?? null,
     hotwordCount: readHotwordCount(job.rawResultJson),
+    chapters: parseChapters(media?.chaptersJson ?? null),
   };
 }
 
@@ -313,7 +314,7 @@ export function batchReplaceTranscriptTerm(jobId: string, from: string, to: stri
   return { updatedCount: updated.length, segments: updated };
 }
 
-export function exportTranscriptJob(jobId: string, format: "md" | "txt") {
+export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" | "vtt") {
   const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
   if (!job) {
     throw notFound("转写任务不存在");
@@ -335,31 +336,27 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt") {
   const createdDate = formatDatePart(job.createdAt);
   const filename = `${sanitizeDownloadName(project.name)}-${sanitizeDownloadName(baseName)}-${createdDate}.${format}`;
 
-  const content =
-    format === "md"
-      ? buildMarkdownExport({
-          projectName: project.name,
-          mediaName: media.originalName,
-          createdAt: job.createdAt,
-          provider: job.provider,
-          transport: job.transport,
-          durationSec: media.durationSec,
-          segmentCount: segments.length,
-          editedCount,
-          segments,
-        })
-      : buildTextExport(segments);
+  const content = buildExportContent(format, {
+    projectName: project.name,
+    mediaName: media.originalName,
+    createdAt: job.createdAt,
+    provider: job.provider,
+    transport: job.transport,
+    durationSec: media.durationSec,
+    segmentCount: segments.length,
+    editedCount,
+    segments,
+  });
 
   return {
     content,
     filename,
-    contentType: format === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
+    contentType: exportContentType(format),
   };
 }
 
 type ExportSegment = ReturnType<typeof getJobSegments>[number];
-
-function buildMarkdownExport(input: {
+type MarkdownExportInput = {
   projectName: string;
   mediaName: string;
   createdAt: string;
@@ -369,7 +366,32 @@ function buildMarkdownExport(input: {
   segmentCount: number;
   editedCount: number;
   segments: ExportSegment[];
-}) {
+};
+
+function buildExportContent(format: "md" | "txt" | "srt" | "vtt", input: MarkdownExportInput) {
+  if (format === "md") {
+    return buildMarkdownExport(input);
+  }
+  if (format === "srt") {
+    return buildSrtExport(input.segments);
+  }
+  if (format === "vtt") {
+    return buildVttExport(input.segments);
+  }
+  return buildTextExport(input.segments);
+}
+
+function exportContentType(format: "md" | "txt" | "srt" | "vtt") {
+  if (format === "md") {
+    return "text/markdown; charset=utf-8";
+  }
+  if (format === "vtt") {
+    return "text/vtt; charset=utf-8";
+  }
+  return "text/plain; charset=utf-8";
+}
+
+function buildMarkdownExport(input: MarkdownExportInput) {
   const header = [
     `项目名：${input.projectName}`,
     `媒体原始文件名：${input.mediaName}`,
@@ -381,16 +403,39 @@ function buildMarkdownExport(input: {
     `已编辑段数：${input.editedCount}`,
   ];
 
-  const body = input.segments.map((segment) => `**[${formatHhMmSs(segment.startMs)}]** ${segmentText(segment)}`);
+  const body = input.segments.map((segment) => `**[${formatHhMmSs(segment.startMs)}]** ${speakerLabel(segment)}${segmentText(segment)}`);
   return `${header.join("\n")}\n\n${body.join("\n\n")}`;
 }
 
 function buildTextExport(segments: ExportSegment[]) {
-  return segments.map(segmentText).join("\n");
+  return segments.map((segment) => `${speakerLabel(segment)}${segmentText(segment)}`).join("\n");
+}
+
+function buildSrtExport(segments: ExportSegment[]) {
+  return segments
+    .map((segment, index) => {
+      const endMs = segment.endMs > segment.startMs ? segment.endMs : segment.startMs + 1000;
+      return [String(index + 1), `${formatSubtitleTime(segment.startMs, ",")} --> ${formatSubtitleTime(endMs, ",")}`, `${speakerLabel(segment)}${segmentText(segment)}`].join("\n");
+    })
+    .join("\n\n");
+}
+
+function buildVttExport(segments: ExportSegment[]) {
+  const cues = segments
+    .map((segment) => {
+      const endMs = segment.endMs > segment.startMs ? segment.endMs : segment.startMs + 1000;
+      return [`${formatSubtitleTime(segment.startMs, ".")} --> ${formatSubtitleTime(endMs, ".")}`, `${speakerLabel(segment)}${segmentText(segment)}`].join("\n");
+    })
+    .join("\n\n");
+  return `WEBVTT\n\n${cues}`;
 }
 
 function segmentText(segment: ExportSegment) {
   return segment.editedText ?? segment.originalText;
+}
+
+function speakerLabel(segment: ExportSegment) {
+  return segment.speakerId ? `[说话人 ${formatSpeakerId(segment.speakerId)}] ` : "";
 }
 
 const frequentTermStopwords = new Set([
@@ -515,6 +560,15 @@ function formatHhMmSs(valueMs: number) {
   return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
 }
 
+function formatSubtitleTime(valueMs: number, separator: "," | ".") {
+  const totalMs = Math.max(0, Math.floor(valueMs));
+  const hours = Math.floor(totalMs / 3_600_000);
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
+  const seconds = Math.floor((totalMs % 60_000) / 1000);
+  const milliseconds = totalMs % 1000;
+  return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}${separator}${milliseconds.toString().padStart(3, "0")}`;
+}
+
 function formatDurationSec(value: number) {
   const totalSeconds = Math.max(0, Math.round(value));
   const hours = Math.floor(totalSeconds / 3600);
@@ -528,6 +582,46 @@ function formatDurationSec(value: number) {
 
 function pad2(value: number) {
   return value.toString().padStart(2, "0");
+}
+
+function formatSpeakerId(value: string) {
+  const match = value.match(/\d+/);
+  if (!match) {
+    return value;
+  }
+  const index = Number(match[0]);
+  if (!Number.isFinite(index)) {
+    return value;
+  }
+  return String.fromCharCode(65 + Math.max(0, index % 26));
+}
+
+function parseChapters(value: string | null) {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed
+      .map((chapter) => {
+        if (!chapter || typeof chapter !== "object") {
+          return null;
+        }
+        const record = chapter as Record<string, unknown>;
+        return {
+          title: typeof record.title === "string" ? record.title : "未命名章节",
+          startMs: typeof record.startMs === "number" ? Math.max(0, Math.floor(record.startMs)) : 0,
+          endMs: typeof record.endMs === "number" ? Math.max(0, Math.floor(record.endMs)) : 0,
+          points: Array.isArray(record.points) ? record.points.filter((point): point is string => typeof point === "string") : [],
+        };
+      })
+      .filter((chapter): chapter is { title: string; startMs: number; endMs: number; points: string[] } => Boolean(chapter));
+  } catch {
+    return [];
+  }
 }
 
 export function getLatestJobForMedia(mediaId: string) {
@@ -752,6 +846,7 @@ function writeSegments(jobId: string, segments: TranscriptSegment[]) {
         idx: segment.idx,
         startMs: segment.startMs,
         endMs: segment.endMs,
+        speakerId: segment.speakerId ?? null,
         originalText: segment.text,
         editedText: null,
         edited: false,
@@ -759,6 +854,24 @@ function writeSegments(jobId: string, segments: TranscriptSegment[]) {
       }))
     )
     .run();
+
+  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  if (job) {
+    db.update(mediaFiles)
+      .set({
+        speakerSegmentsJson: JSON.stringify(
+          segments.map((segment) => ({
+            idx: segment.idx,
+            startMs: segment.startMs,
+            endMs: segment.endMs,
+            speakerId: segment.speakerId ?? null,
+          }))
+        ),
+        updatedAt: timestamp,
+      })
+      .where(eq(mediaFiles.id, job.mediaFileId))
+      .run();
+  }
 }
 
 function validateFlashInput(durationSec: number, sizeBytes: number) {

@@ -256,6 +256,7 @@ export function buildAsrRequest(creds: TranscriptCredentials, hotwords: string[]
     enable_itn: true,
     enable_punc: true,
     enable_ddc: true,
+    enable_speaker_info: true,
   };
 
   if (hotwords.length > 0) {
@@ -293,8 +294,19 @@ function parseSegments(body: unknown): TranscriptSegment[] {
       startMs: toNumber(record.start_time),
       endMs: toNumber(record.end_time),
       text: typeof record.text === "string" ? record.text : "",
+      speakerId: normalizeSpeakerId(record.speaker_id ?? record.speaker ?? record.spk),
     };
   });
+}
+
+function normalizeSpeakerId(value: unknown) {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return `S${value}`;
+  }
+  return null;
 }
 
 function getNestedArray(value: unknown, path: string[]) {

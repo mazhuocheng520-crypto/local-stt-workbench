@@ -588,7 +588,9 @@ export async function updateSegment(id: string, editedText: string | null): Prom
   return transcriptSegmentSchema.parse(data);
 }
 
-export async function exportJobFile(id: string, format: "md" | "txt"): Promise<{ blob: Blob; filename: string }> {
+export type TranscriptExportFormat = "md" | "txt" | "srt" | "vtt";
+
+export async function exportJobFile(id: string, format: TranscriptExportFormat): Promise<{ blob: Blob; filename: string }> {
   const response = await safeFetch(`/api/jobs/${id}/export`, {
     method: "POST",
     headers: {
@@ -605,6 +607,22 @@ export async function exportJobFile(id: string, format: "md" | "txt"): Promise<{
     blob: await response.blob(),
     filename: readDownloadFilename(response.headers.get("Content-Disposition")) ?? `transcript.${format}`,
   };
+}
+
+export async function recordPendingAction(
+  id: string,
+  input: {
+    action: "add_to_dictionary" | "ignore" | "jump";
+    term?: string;
+    segmentId?: string;
+    dictionaryId?: string;
+    source?: "frequent_term" | "doubt";
+  }
+): Promise<void> {
+  await requestJson(`/api/jobs/${id}/pending-actions`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function estimateJobRevision(id: string, mode: TranscriptRevisionMode = "fluent"): Promise<RevisionEstimate> {

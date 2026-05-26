@@ -42,7 +42,15 @@ const batchReplaceBodySchema = z.object({
 });
 
 const exportBodySchema = z.object({
-  format: z.enum(["md", "txt"]),
+  format: z.enum(["md", "txt", "srt", "vtt"]),
+});
+
+const pendingActionBodySchema = z.object({
+  action: z.enum(["add_to_dictionary", "ignore", "jump"]),
+  term: z.string().trim().max(500).optional(),
+  segmentId: z.string().uuid().optional(),
+  dictionaryId: z.string().uuid().optional(),
+  source: z.enum(["frequent_term", "doubt"]).optional(),
 });
 
 export async function registerTranscriptionRoutes(app: FastifyInstance) {
@@ -121,5 +129,23 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
       .type(result.contentType)
       .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`)
       .send(result.content);
+  });
+
+  app.post("/api/jobs/:id/pending-actions", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = pendingActionBodySchema.parse(request.body);
+    createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: {
+        pendingAction: body.action,
+        source: body.source,
+        term: body.term,
+        segmentId: body.segmentId,
+        dictionaryId: body.dictionaryId,
+      },
+    });
+    return reply.send({ ok: true });
   });
 }

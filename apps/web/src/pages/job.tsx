@@ -15,15 +15,17 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
+  Dictionary,
   FrequentTerm,
   TranscriptJob,
+  TranscriptChapter,
   ProjectTerm,
   TranscriptRevision,
   TranscriptSegment,
-  TranscriptRevisionDiffItem,
   TranscriptRevisionMode,
   TranscriptSummaryResult,
 } from "@local-stt/shared";
+import WaveSurfer from "wavesurfer.js";
 import { Link, useParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -71,16 +73,14 @@ import {
   getFrequentTerms,
   listProjectTerms,
   listJobRevisions,
-  updateRevisionDiff,
   updateSegment,
+  createDictionaryEntry,
+  listDictionaries,
+  recordPendingAction,
+  type TranscriptExportFormat,
 } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
 
-
-
-const RevisionCompareView = lazy(() =>
-  import("@/components/revision-ui").then((module) => ({ default: module.RevisionCompareView }))
-);
 const RevisionEstimateDialog = lazy(() =>
   import("@/components/revision-ui").then((module) => ({ default: module.RevisionEstimateDialog }))
 );
@@ -95,8 +95,6 @@ const playbackRates = [0.75, 1, 1.25, 1.5, 2] as const;
 const fullRevisionModes: Array<{ mode: TranscriptRevisionMode; label: string; description: string }> = [
   { mode: "verbatim", label: "逐句整理", description: "保留分段和口语原味，轻微修正错字和重复" },
   { mode: "fluent", label: "通顺流畅整理", description: "去口语和重复，顺语序，不总结不改意思" },
-  { mode: "summary", label: "总结归纳", description: "生成主题、章节、要点、术语和待办" },
-  { mode: "doubts", label: "疑点标注", description: "只标出不确定位置，交给你人工确认" },
 ];
 
 type ContextMenuState = {
@@ -131,6 +129,7 @@ export function JobPage() {
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const lastAutoScrollIndex = useRef(-1);
+  const autoScrollPausedUntil = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
@@ -150,7 +149,9 @@ export function JobPage() {
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
-  const [audioCollapsed, setAudioCollapsed] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
+  const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
+  const [targetDictionaryId, setTargetDictionaryId] = useState("");
   const [transcriptViewMode, setTranscriptViewMode] = useState<"segments" | "continuous">(
     () => (safeReadStorage("workbench.transcriptViewMode") === "continuous" ? "continuous" : "segments")
   );
@@ -187,6 +188,11 @@ export function JobPage() {
     queryFn: () => listProjectTerms(jobQuery.data!.projectId!, { enabled: true, size: 1000 }),
     enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
   });
+  const professionalDictionariesQuery = useQuery({
+    queryKey: ["dictionaries", "professional", "job"],
+    queryFn: () => listDictionaries({ scope: "global", kind: "professional" }),
+    enabled: jobQuery.data?.status === "succeeded",
+  });
 
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
@@ -200,6 +206,9 @@ export function JobPage() {
     return map;
   }, [revisionsQuery.data]);
   const selectedRevision = revisionsByMode.get(selectedAiMode) ?? null;
+  const summaryRevision = revisionsByMode.get("summary") ?? null;
+  const doubtRevision = revisionsByMode.get("doubts") ?? null;
+  const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
   const activeSegmentIndex = useMemo(
@@ -212,6 +221,10 @@ export function JobPage() {
     activeSegmentIndex >= 0 && activeSegmentIndex < deferredSegments.length - 1
       ? deferredSegments[activeSegmentIndex + 1]
       : null;
+  const chapters = useMemo(
+    () => normalizeChapters(jobQuery.data?.chapters ?? summaryResult?.chapters ?? [], deferredSegments),
+    [deferredSegments, jobQuery.data?.chapters, summaryResult?.chapters]
+  );
 
   const rowVirtualizer = useVirtualizer({
     count: deferredSegments.length,
@@ -289,6 +302,32 @@ export function JobPage() {
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "修改高频词失败") }),
   });
 
+  const addPendingTermMutation = useMutation({
+    mutationFn: async (input: { term: string; dictionaryId: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
+      await createDictionaryEntry(input.dictionaryId, {
+        pattern: input.term,
+        replacement: input.term,
+        matchType: "exact",
+        enabled: true,
+        note: "来自工作台待确认",
+      });
+      await recordPendingAction(id!, {
+        action: "add_to_dictionary",
+        term: input.term,
+        segmentId: input.segmentId,
+        dictionaryId: input.dictionaryId,
+        source: input.source,
+      });
+      return input;
+    },
+    onSuccess: (input) => {
+      setIgnoredPendingKeys((current) => [...current, `${input.source}:${input.term}:${input.segmentId ?? ""}`]);
+      toast({ tone: "success", message: "已加入专业词典" });
+      void queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "加入词典失败") }),
+  });
+
   const handleSegmentSaved = useCallback(
     (updated: TranscriptSegment, beforeText?: string, afterText?: string) => {
       updateSegmentCache(updated);
@@ -315,7 +354,7 @@ export function JobPage() {
   );
 
   const exportMutation = useMutation({
-    mutationFn: (format: "md" | "txt") => exportJobFile(id!, format),
+    mutationFn: (format: TranscriptExportFormat) => exportJobFile(id!, format),
     onSuccess: ({ blob, filename }) => {
       triggerBrowserDownload(blob, filename);
       toast({ tone: "success", message: "导出文件已开始下载" });
@@ -358,13 +397,6 @@ export function JobPage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "单段校对失败") }),
-  });
-
-  const revisionDiffMutation = useMutation({
-    mutationFn: (input: { revisionId: string; items: Array<Pick<TranscriptRevisionDiffItem, "segmentId" | "accepted">> }) =>
-      updateRevisionDiff(input.revisionId, input.items),
-    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] }),
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "修订状态保存失败") }),
   });
 
   const applyRevisionMutation = useMutation({
@@ -427,6 +459,10 @@ export function JobPage() {
     [deferredSegments, rowVirtualizer]
   );
 
+  const pauseAutoScroll = useCallback(() => {
+    autoScrollPausedUntil.current = Date.now() + 3000;
+  }, []);
+
   const focusRelativeSegment = useCallback(
     (segmentId: string, offset: number) => {
       const index = deferredSegments.findIndex((segment) => segment.id === segmentId);
@@ -480,6 +516,34 @@ export function JobPage() {
     [deferredSegments, rowVirtualizer, seekToMs]
   );
 
+  const jumpToSegment = useCallback(
+    (segmentId: string, startMs?: number, source: "frequent_term" | "doubt" = "doubt", term?: string) => {
+      const index = deferredSegments.findIndex((segment) => segment.id === segmentId);
+      if (index >= 0) {
+        rowVirtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
+        const segment = deferredSegments[index];
+        seekToMs(startMs ?? segment?.startMs ?? 0);
+        window.setTimeout(() => textareaRefs.current.get(segmentId)?.focus(), 80);
+      } else if (typeof startMs === "number") {
+        seekToMs(startMs);
+      }
+      if (id) {
+        void recordPendingAction(id, { action: "jump", segmentId, term, source });
+      }
+    },
+    [deferredSegments, id, rowVirtualizer, seekToMs]
+  );
+
+  const ignorePendingItem = useCallback(
+    (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
+      setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
+      if (id) {
+        void recordPendingAction(id, { action: "ignore", ...input });
+      }
+    },
+    [id]
+  );
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) {
@@ -490,7 +554,12 @@ export function JobPage() {
   }, [playbackRate, volume]);
 
   useEffect(() => {
-    if (activeSegmentIndex < 0 || focusedSegmentId || activeSegmentIndex === lastAutoScrollIndex.current) {
+    if (
+      activeSegmentIndex < 0 ||
+      focusedSegmentId ||
+      Date.now() < autoScrollPausedUntil.current ||
+      activeSegmentIndex === lastAutoScrollIndex.current
+    ) {
       return;
     }
     lastAutoScrollIndex.current = activeSegmentIndex;
@@ -508,6 +577,13 @@ export function JobPage() {
   useEffect(() => {
     safeWriteStorage("workbench.showProjectTermMarks", showProjectTermMarks ? "true" : "false");
   }, [showProjectTermMarks]);
+
+  useEffect(() => {
+    if (targetDictionaryId || !professionalDictionariesQuery.data?.length) {
+      return;
+    }
+    setTargetDictionaryId(professionalDictionariesQuery.data[0]?.id ?? "");
+  }, [professionalDictionariesQuery.data, targetDictionaryId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -568,9 +644,14 @@ export function JobPage() {
     anyRevisionBusy;
 
   return (
-    <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-4 py-4 animate-fade-in xl:min-h-screen">
-      <header className="sticky top-16 z-30 rounded-xl border bg-card/95 px-4 py-3 shadow-sm backdrop-blur xl:top-4">
+    <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
+      <header className="sticky top-16 z-30 rounded-lg border bg-card/95 px-4 py-3 shadow-sm backdrop-blur xl:top-4">
         <div className="flex w-full flex-wrap items-center gap-3">
+          <Button asChild variant="outline" size="icon" aria-label="返回项目">
+            <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </Button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{job.mediaName ?? job.mediaFileId}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -583,9 +664,7 @@ export function JobPage() {
               <span className="text-xs text-muted-foreground">
                 已编辑 {editedCount} / {segments.length}
               </span>
-              <Badge variant="outline" className="font-normal">
-                自动保存
-              </Badge>
+              <Badge variant="outline" className="font-normal">自动保存</Badge>
             </div>
           </div>
           <DropdownMenu>
@@ -603,62 +682,12 @@ export function JobPage() {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>导出 Markdown</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>导出 TXT</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>导出 SRT 字幕</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>导出 VTT 字幕</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button
-            variant="outline"
-            disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-            onClick={() => {
-              beginFullRevision(selectedAiMode);
-            }}
-          >
-            {estimateMutation.isPending || revisionBusy ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <Sparkles className="mr-2 h-4 w-4" />
-            )}
-            {revisionBusy
-              ? "AI 整理中..."
-              : estimateMutation.isPending
-                ? "正在估算..."
-                : `生成整理稿（${formatRevisionModeName(selectedAiMode)}）`}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-                aria-label="选择 AI 整理模式"
-              >
-                <ChevronDown className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              {fullRevisionModes.map((mode) => (
-                <DropdownMenuItem
-                  key={mode.mode}
-                  onSelect={() => {
-                    beginFullRevision(mode.mode);
-                  }}
-                >
-                  <div>
-                    <p className="font-medium">{mode.label}</p>
-                    <p className="text-xs text-muted-foreground">{mode.description}</p>
-                  </div>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button variant="outline" onClick={() => setShortcutsOpen(true)}>
-            <Keyboard className="mr-2 h-4 w-4" />
-            快捷键
-          </Button>
-          <Button asChild variant="outline">
-            <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              返回项目
-            </Link>
+          <Button variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
+            <Keyboard className="h-4 w-4" />
           </Button>
         </div>
       </header>
@@ -677,45 +706,112 @@ export function JobPage() {
         </div>
       )}
 
-      {job.status === "succeeded" && (
-        <div>
-          <FrequentTermsPanel
-            open={frequentPanelOpen}
-            onToggle={() => setFrequentPanelOpen((current) => !current)}
-            threshold={frequentThreshold}
-            onThresholdChange={setFrequentThreshold}
-            terms={frequentTermsQuery.data ?? []}
-            loading={frequentTermsQuery.isLoading}
-            activeTerm={activeFrequentTerm?.term ?? null}
-            onLocate={locateFrequentTerm}
-            onLocateOccurrence={locateFrequentOccurrence}
-            onEditOccurrence={(term, occurrence) =>
-              setFrequentTermEditPrompt({ term, occurrence, replacement: term.term })
-            }
-          />
+      <div className="grid gap-2 md:hidden">
+        <div className="grid grid-cols-3 rounded-md border bg-card p-1">
+          {[
+            ["player", "播放"],
+            ["text", "文本"],
+            ["pending", "待确认"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={cn(
+                "rounded px-3 py-2 text-sm",
+                mobilePane === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+              )}
+              onClick={() => setMobilePane(key as typeof mobilePane)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-      )}
+      </div>
 
-      <div className="grid w-full gap-4 lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_360px] 2xl:grid-cols-[340px_minmax(0,1fr)_380px]">
-        <aside className="z-20 h-max lg:sticky lg:top-[112px]">
-          <section className="rounded-lg border bg-card p-4">
-            <audio
-              ref={audioRef}
-              src={`/api/media/${job.mediaFileId}/file`}
-              preload="metadata"
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onEnded={() => setIsPlaying(false)}
-              onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
-              onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
-            />
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <p className="text-sm font-medium">音频播放器</p>
-              <Button type="button" variant="outline" size="sm" onClick={() => setAudioCollapsed((current) => !current)}>
-                {audioCollapsed ? "展开" : "折叠"}
-              </Button>
+      <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-medium">全文总结归纳</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {summaryRevision ? `${formatJobStatusName(summaryRevision.status)} · ${formatRevisionModeName(summaryRevision.mode)}` : "还没有生成总结"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
+            onClick={() => beginFullRevision("summary")}
+          >
+            {summaryRevision ? "重新生成总结" : "生成总结"}
+          </Button>
+        </div>
+        {summaryResult?.overview ? (
+          <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+            <p className="text-sm leading-6">{summaryResult.overview}</p>
+            <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-1">
+              {summaryResult.keyPoints.slice(0, 3).map((point) => (
+                <p key={point} className="rounded-md bg-muted/40 px-3 py-2">
+                  {point}
+                </p>
+              ))}
             </div>
-            <div className="flex items-center gap-3">
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">生成后这里会固定显示全文概要、重点和章节依据。</p>
+        )}
+      </section>
+
+      <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "player" && "hidden md:block")}>
+        <audio
+          ref={audioRef}
+          src={`/api/media/${job.mediaFileId}/file`}
+          preload="metadata"
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => setIsPlaying(false)}
+          onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
+          onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
+        />
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-medium">音频播放器</p>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
+                  >
+                    {estimateMutation.isPending || revisionBusy ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-2 h-4 w-4" />
+                    )}
+                    整理
+                    <ChevronDown className="ml-2 h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  {fullRevisionModes.map((mode) => (
+                    <DropdownMenuItem
+                      key={mode.mode}
+                      onSelect={() => {
+                        setSelectedAiMode(mode.mode);
+                        beginFullRevision(mode.mode);
+                      }}
+                    >
+                      <div>
+                        <p className="font-medium">{mode.label}</p>
+                        <p className="text-xs text-muted-foreground">{mode.description}</p>
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
+            <div className="mt-3 flex items-center gap-3">
               <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停" : "播放"}>
                 {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
               </Button>
@@ -737,8 +833,7 @@ export function JobPage() {
                 </div>
               </div>
             </div>
-
-            {!audioCollapsed && <div className="mt-4 grid grid-cols-[1fr_1.3fr] gap-3">
+            <div className="mt-4 grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
               <label className="text-xs text-muted-foreground">
                 倍速
                 <select
@@ -775,10 +870,9 @@ export function JobPage() {
                   />
                 </div>
               </label>
-            </div>}
-          </section>
-
-          {!audioCollapsed && <section className="mt-4 rounded-lg border bg-card p-4">
+            </div>
+          </div>
+          <div className="rounded-md border bg-muted/20 p-3">
             <p className="mb-3 text-sm font-medium">当前段上下文</p>
             {activeSegment ? (
               <div className="space-y-3 text-sm leading-6">
@@ -789,13 +883,17 @@ export function JobPage() {
             ) : (
               <p className="text-sm text-muted-foreground">未开始播放</p>
             )}
-          </section>}
-        </aside>
+          </div>
+        </div>
+      </section>
 
+      <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} onJump={seekToMs} />
+
+      <div className={cn("grid w-full gap-4 xl:grid-cols-2", mobilePane !== "text" && "hidden md:grid")}>
         <section className="min-w-0 rounded-lg border bg-card">
-          <div className="flex items-center justify-between border-b px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
             <div>
-              <h2 className="text-base font-medium">分段列表</h2>
+              <h2 className="text-base font-medium">原始转写分段</h2>
               <p className="text-xs text-muted-foreground">
                 {segmentsQuery.isLoading ? "正在加载分段..." : `${segments.length} 段`}
               </p>
@@ -834,7 +932,12 @@ export function JobPage() {
             <p className="p-4 text-sm text-muted-foreground">暂无分段</p>
           )}
           {deferredSegments.length > 0 && transcriptViewMode === "segments" && (
-            <div ref={listRef} className="h-[calc(100dvh-220px)] min-h-[420px] overflow-auto xl:h-[calc(100dvh-190px)]">
+            <div
+              ref={listRef}
+              className="h-[calc(100dvh-330px)] min-h-[460px] overflow-auto"
+              onWheel={pauseAutoScroll}
+              onTouchStart={pauseAutoScroll}
+            >
               <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
                 {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                   const segment = deferredSegments[virtualRow.index];
@@ -891,7 +994,7 @@ export function JobPage() {
           )}
         </section>
 
-        <section className="min-w-0 rounded-lg border bg-card lg:col-span-2 xl:col-span-1">
+        <section className="min-w-0 rounded-lg border bg-card">
           <div className="border-b px-4 py-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -899,19 +1002,10 @@ export function JobPage() {
                 <p className="text-xs text-muted-foreground">
                   {selectedRevision
                     ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}`
-                    : "点击顶栏 AI 整理按钮生成"}
+                    : "在播放器右侧点击整理生成"}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-                  onClick={() => beginFullRevision(selectedAiMode)}
-                >
-                  {selectedRevision ? "重新生成此模式" : "生成此模式"}
-                </Button>
                 {selectedRevisionCanApply && selectedRevision && (
                   <Button
                     type="button"
@@ -1007,21 +1101,45 @@ export function JobPage() {
               </div>
             </div>
           ) : !selectedRevision ? (
-            <p className="p-4 text-sm text-muted-foreground">点击顶栏 AI 整理按钮生成。</p>
+            <p className="p-4 text-sm text-muted-foreground">在播放器右侧点击整理生成。</p>
           ) : (
-            <Suspense fallback={<p className="p-4 text-sm text-muted-foreground">正在加载 AI 整理结果...</p>}>
-              <RevisionCompareView
-                revision={selectedRevision}
-                loading={revisionsQuery.isLoading}
-                busy={revisionDiffMutation.isPending || applyRevisionMutation.isPending}
-                onSetAccepted={(revision, items) => revisionDiffMutation.mutate({ revisionId: revision.id, items })}
-                onApply={(revision) => applyRevisionMutation.mutate(revision.id)}
-                onJumpToMs={seekToMs}
-              />
-            </Suspense>
+            <ContinuousRevisionArticle
+              revision={selectedRevision}
+              segments={deferredSegments}
+              loading={revisionsQuery.isLoading}
+              onJumpToSegment={jumpToSegment}
+            />
           )}
         </section>
       </div>
+
+      {job.status === "succeeded" && (
+        <div className={cn(mobilePane !== "pending" && "hidden md:block")}>
+          <FrequentTermsPanel
+            open={frequentPanelOpen}
+            onToggle={() => setFrequentPanelOpen((current) => !current)}
+            threshold={frequentThreshold}
+            onThresholdChange={setFrequentThreshold}
+            terms={frequentTermsQuery.data ?? []}
+            loading={frequentTermsQuery.isLoading}
+            activeTerm={activeFrequentTerm?.term ?? null}
+            onLocate={locateFrequentTerm}
+            onLocateOccurrence={locateFrequentOccurrence}
+            onEditOccurrence={(term, occurrence) =>
+              setFrequentTermEditPrompt({ term, occurrence, replacement: term.term })
+            }
+            doubtRevision={doubtRevision}
+            dictionaries={professionalDictionariesQuery.data ?? []}
+            targetDictionaryId={targetDictionaryId}
+            onTargetDictionaryChange={setTargetDictionaryId}
+            ignoredKeys={ignoredPendingKeys}
+            adding={addPendingTermMutation.isPending}
+            onAddToDictionary={(input) => addPendingTermMutation.mutate(input)}
+            onIgnore={ignorePendingItem}
+            onJumpToSegment={jumpToSegment}
+          />
+        </div>
+      )}
 
       {contextMenu && (
         <div
@@ -1105,6 +1223,153 @@ type SegmentRowProps = {
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, segment: TranscriptSegment) => void;
 };
 
+function WaveformView({
+  mediaFileId,
+  currentTimeMs,
+  durationSec,
+  onSeek,
+}: {
+  mediaFileId: string;
+  currentTimeMs: number;
+  durationSec: number;
+  onSeek: (ms: number) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const waveSurferRef = useRef<WaveSurfer | null>(null);
+  const onSeekRef = useRef(onSeek);
+
+  useEffect(() => {
+    onSeekRef.current = onSeek;
+  }, [onSeek]);
+
+  useEffect(() => {
+    if (!containerRef.current) {
+      return;
+    }
+    const waveSurfer = WaveSurfer.create({
+      container: containerRef.current,
+      url: `/api/media/${mediaFileId}/file`,
+      height: 72,
+      waveColor: "#93c5fd",
+      progressColor: "#2563eb",
+      cursorColor: "#0f172a",
+      barWidth: 2,
+      barGap: 1,
+      barRadius: 2,
+      interact: true,
+    });
+    waveSurferRef.current = waveSurfer;
+    const unlisten = waveSurfer.on("click", (relativeX) => {
+      const duration = waveSurfer.getDuration() || durationSec;
+      onSeekRef.current(relativeX * duration * 1000);
+    });
+    return () => {
+      unlisten();
+      waveSurfer.destroy();
+      waveSurferRef.current = null;
+    };
+  }, [durationSec, mediaFileId]);
+
+  useEffect(() => {
+    const waveSurfer = waveSurferRef.current;
+    if (!waveSurfer) {
+      return;
+    }
+    const currentSec = currentTimeMs / 1000;
+    if (Math.abs(waveSurfer.getCurrentTime() - currentSec) > 0.75) {
+      waveSurfer.setTime(currentSec);
+    }
+  }, [currentTimeMs]);
+
+  return <div ref={containerRef} className="min-h-[72px] rounded-md border bg-background px-2 py-2" />;
+}
+
+function ChapterStrip({
+  chapters,
+  currentTimeMs,
+  onJump,
+}: {
+  chapters: TranscriptChapter[];
+  currentTimeMs: number;
+  onJump: (ms: number) => void;
+}) {
+  return (
+    <section className="rounded-lg border bg-card px-4 py-3">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-sm font-medium">章节自动划分</p>
+        <Badge variant="outline">{chapters.length} 段</Badge>
+      </div>
+      {chapters.length === 0 ? (
+        <p className="text-sm text-muted-foreground">生成全文总结后显示章节横条。</p>
+      ) : (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {chapters.map((chapter, index) => {
+            const active = currentTimeMs >= chapter.startMs && currentTimeMs < chapter.endMs;
+            return (
+              <button
+                key={`${chapter.title}-${chapter.startMs}-${index}`}
+                type="button"
+                className={cn(
+                  "min-w-36 rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                  active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent"
+                )}
+                onClick={() => onJump(chapter.startMs)}
+              >
+                <span className="block truncate font-medium">{chapter.title}</span>
+                <span className="mt-1 block text-xs opacity-80">{formatTimestamp(chapter.startMs)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ContinuousRevisionArticle({
+  revision,
+  segments,
+  loading,
+  onJumpToSegment,
+}: {
+  revision: TranscriptRevision;
+  segments: TranscriptSegment[];
+  loading: boolean;
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+}) {
+  if (loading || revision.status === "pending" || revision.status === "running") {
+    return <p className="p-4 text-sm text-muted-foreground">AI 整理中...</p>;
+  }
+  if (revision.status === "failed") {
+    return <p className="p-4 text-sm text-destructive">{revision.errorMessage ?? "AI 整理失败"}</p>;
+  }
+
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  const items = revision.diff.filter((item) => item.kind !== "question");
+  if (items.length === 0) {
+    return <p className="p-4 text-sm text-muted-foreground">暂无整理稿内容。</p>;
+  }
+
+  return (
+    <article className="h-[calc(100dvh-330px)] min-h-[460px] overflow-auto p-4 text-base leading-8">
+      {items.map((item, index) => {
+        const segment = segmentById.get(item.segmentId);
+        return (
+          <button
+            key={`${item.segmentId}-${index}`}
+            type="button"
+            className="mr-1 rounded px-1 text-left align-baseline hover:bg-accent focus:bg-accent focus:outline-none"
+            title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "跳到原文段"}
+            onClick={() => onJumpToSegment(item.segmentId, segment?.startMs, "doubt", item.revisedText)}
+          >
+            {item.revisedText}
+          </button>
+        );
+      })}
+    </article>
+  );
+}
+
 function SegmentRow({
   segment,
   virtualIndex,
@@ -1186,6 +1451,9 @@ function SegmentRow({
         >
           {isCurrent && <span className="absolute -left-3 top-0 h-full w-1 rounded-full bg-blue-600" />}
           [{formatTimestamp(segment.startMs)}]
+          <span className="mt-1 block text-xs font-normal text-muted-foreground">
+            {formatSpeakerLabel(segment.speakerId)}
+          </span>
         </button>
         <div>
           {projectTerms.length > 0 && (
@@ -1426,6 +1694,15 @@ function FrequentTermsPanel({
   onLocate,
   onLocateOccurrence,
   onEditOccurrence,
+  doubtRevision,
+  dictionaries,
+  targetDictionaryId,
+  onTargetDictionaryChange,
+  ignoredKeys,
+  adding,
+  onAddToDictionary,
+  onIgnore,
+  onJumpToSegment,
 }: {
   open: boolean;
   onToggle: () => void;
@@ -1437,21 +1714,51 @@ function FrequentTermsPanel({
   onLocate: (term: FrequentTerm) => void;
   onLocateOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
   onEditOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
+  doubtRevision: TranscriptRevision | null;
+  dictionaries: Dictionary[];
+  targetDictionaryId: string;
+  onTargetDictionaryChange: (value: string) => void;
+  ignoredKeys: string[];
+  adding: boolean;
+  onAddToDictionary: (input: { term: string; dictionaryId: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
+  onIgnore: (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
 }) {
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
+  const doubtItems = (doubtRevision?.diff ?? []).filter((item) => item.kind === "question");
+  const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
+  const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
   return (
     <section className="rounded-lg border bg-card">
       <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
         <div>
-          <p className="font-medium">高频词检查</p>
-          <p className="mt-1 text-xs text-muted-foreground">统计 2-4 字高频片段，方便快速发现反复识别错的词。</p>
+          <p className="font-medium">待确认</p>
+          <p className="mt-1 text-xs text-muted-foreground">疑点和高频词合并在这里处理。</p>
         </div>
-        <Badge variant="outline">{open ? "收起" : "展开"}</Badge>
+        <Badge variant="outline">{visibleTerms.length + visibleDoubts.length} 项</Badge>
       </button>
       {open && (
         <div className="border-t px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-muted-foreground">出现次数阈值</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" size="sm" variant="outline" onClick={onToggle}>
+              {open ? "收起" : "展开"}
+            </Button>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              专业词典
+              <select
+                className="h-9 min-w-40 rounded-md border bg-background px-2 text-sm text-foreground"
+                value={targetDictionaryId}
+                onChange={(event) => onTargetDictionaryChange(event.target.value)}
+              >
+                {dictionaries.length === 0 ? <option value="">暂无专业词典</option> : null}
+                {dictionaries.map((dictionary) => (
+                  <option key={dictionary.id} value={dictionary.id}>
+                    {dictionary.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="text-sm text-muted-foreground">高频阈值</span>
             {[3, 5, 10].map((value) => (
               <Button
                 key={value}
@@ -1473,16 +1780,61 @@ function FrequentTermsPanel({
               aria-label="自定义阈值"
             />
           </div>
-          <div className="mt-3 max-h-80 overflow-auto rounded-md border">
+          <div className="mt-3 max-h-96 overflow-auto rounded-md border">
+            {visibleDoubts.length > 0 && (
+              <div className="divide-y border-b">
+                {visibleDoubts.map((item) => {
+                  const key = `doubt:${item.revisedText}:${item.segmentId}`;
+                  return (
+                    <div key={key} className="grid gap-2 px-3 py-3 text-sm md:grid-cols-[minmax(0,1fr)_auto]">
+                      <div>
+                        <Badge variant="warning">疑点</Badge>
+                        <p className="mt-2 font-medium">{item.revisedText}</p>
+                        {item.note ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.note}</p> : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", item.revisedText)}
+                        >
+                          跳到那段
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!targetDictionaryId || adding}
+                          onClick={() =>
+                            onAddToDictionary({
+                              term: item.revisedText,
+                              dictionaryId: targetDictionaryId,
+                              segmentId: item.segmentId,
+                              source: "doubt",
+                            })
+                          }
+                        >
+                          加入词典
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(key, { term: item.revisedText, segmentId: item.segmentId, source: "doubt" })}>
+                          忽略
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {loading ? (
               <p className="p-3 text-sm text-muted-foreground">正在统计...</p>
-            ) : terms.length === 0 ? (
-              <p className="p-3 text-sm text-muted-foreground">当前阈值下暂无高频词。</p>
-            ) : (
+            ) : visibleTerms.length === 0 && visibleDoubts.length === 0 ? (
+              <p className="p-3 text-sm text-muted-foreground">当前没有待确认项目。</p>
+            ) : visibleTerms.length > 0 ? (
               <div className="divide-y">
-                {terms.map((term) => (
+                {visibleTerms.map((term) => (
                   <div key={term.term} className={cn(activeTerm === term.term && "bg-blue-50")}>
-                    <div className="grid grid-cols-[minmax(0,1fr)_80px_190px] items-center gap-3 px-3 py-2 text-sm">
+                    <div className="grid gap-3 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_80px_360px] md:items-center">
                       <button
                         type="button"
                         className="truncate text-left font-medium hover:underline"
@@ -1491,9 +1843,33 @@ function FrequentTermsPanel({
                         {term.term}
                       </button>
                       <span className="text-muted-foreground">{term.count} 次</span>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                         <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>
-                          定位第一处
+                          跳到那段
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!targetDictionaryId || adding}
+                          onClick={() =>
+                            onAddToDictionary({
+                              term: term.term,
+                              dictionaryId: targetDictionaryId,
+                              segmentId: term.firstSegmentId,
+                              source: "frequent_term",
+                            })
+                          }
+                        >
+                          加入词典
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}
+                        >
+                          忽略
                         </Button>
                         <Button
                           type="button"
@@ -1528,6 +1904,8 @@ function FrequentTermsPanel({
                   </div>
                 ))}
               </div>
+            ) : (
+              <p className="p-3 text-sm text-muted-foreground">当前阈值下暂无高频词。</p>
             )}
           </div>
         </div>
@@ -1779,6 +2157,42 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
 
 function segmentText(segment: TranscriptSegment) {
   return segment.editedText ?? segment.originalText;
+}
+
+function formatSpeakerLabel(speakerId?: string | null) {
+  if (!speakerId) {
+    return "单说话人";
+  }
+  const match = speakerId.match(/\d+/);
+  if (!match) {
+    return `说话人 ${speakerId}`;
+  }
+  const index = Number(match[0]);
+  if (!Number.isFinite(index)) {
+    return `说话人 ${speakerId}`;
+  }
+  return `说话人 ${String.fromCharCode(65 + Math.max(0, index % 26))}`;
+}
+
+function normalizeChapters(chapters: TranscriptChapter[], segments: TranscriptSegment[]) {
+  return chapters
+    .map((chapter) => {
+      const startMs = clampChapterTime(chapter.startMs, segments);
+      const endMs = clampChapterTime(chapter.endMs, segments);
+      return {
+        ...chapter,
+        startMs,
+        endMs: endMs > startMs ? endMs : startMs + 1000,
+      };
+    })
+    .sort((a, b) => a.startMs - b.startMs);
+}
+
+function clampChapterTime(value: number, segments: TranscriptSegment[]) {
+  if (Number.isFinite(value) && value >= 0) {
+    return Math.floor(value);
+  }
+  return segments[0]?.startMs ?? 0;
 }
 
 function inferReplacement(beforeText: string, afterText: string, term: string) {

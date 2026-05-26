@@ -29,6 +29,13 @@ export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed",
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 
+export const transcriptChapterSchema = z.object({
+  title: z.string(),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  points: z.array(z.string()).optional().default([]),
+});
+
 export const transcriptJobSchema = z.object({
   id: z.string().uuid(),
   mediaFileId: z.string().uuid(),
@@ -47,6 +54,7 @@ export const transcriptJobSchema = z.object({
   durationSec: z.number().nullable().optional(),
   audioSizeBytes: z.number().nullable().optional(),
   hotwordCount: z.number().int().nonnegative().optional(),
+  chapters: z.array(transcriptChapterSchema).optional().default([]),
 });
 
 export const mediaFileSchema = z.object({
@@ -91,6 +99,7 @@ export const transcriptSegmentSchema = z.object({
   originalText: z.string(),
   editedText: z.string().nullable(),
   edited: z.boolean(),
+  speakerId: z.string().nullable().optional(),
   updatedAt: z.string(),
 });
 
@@ -105,14 +114,7 @@ export const transcriptRevisionDiffItemSchema = z.object({
 
 export const transcriptSummaryResultSchema = z.object({
   overview: z.string(),
-  chapters: z.array(
-    z.object({
-      title: z.string(),
-      startMs: z.number().int().nonnegative(),
-      endMs: z.number().int().nonnegative(),
-      points: z.array(z.string()),
-    })
-  ),
+  chapters: z.array(transcriptChapterSchema),
   keyPoints: z.array(z.string()),
   actionItems: z.array(z.string()),
   terms: z.array(
@@ -391,6 +393,7 @@ export type MediaStatus = z.infer<typeof mediaStatusSchema>;
 export type TranscriptTransport = z.infer<typeof transcriptTransportSchema>;
 export type FrequentTerm = z.infer<typeof frequentTermSchema>;
 export type TranscriptJobStatus = z.infer<typeof transcriptJobStatusSchema>;
+export type TranscriptChapter = z.infer<typeof transcriptChapterSchema>;
 export type TranscriptJob = z.infer<typeof transcriptJobSchema>;
 export type TranscriptSegment = z.infer<typeof transcriptSegmentSchema>;
 export type TranscriptRevisionScope = z.infer<typeof transcriptRevisionScopeSchema>;

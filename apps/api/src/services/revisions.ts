@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
+import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError } from "./llm-provider.js";
@@ -351,6 +351,14 @@ async function runSummaryRevision(revisionId: string, jobId: string) {
   }
 
   const summary = mergeSummaries(summaries);
+  const job = requireJob(jobId);
+  db.update(mediaFiles)
+    .set({
+      chaptersJson: JSON.stringify(summary.chapters),
+      updatedAt: nowIso(),
+    })
+    .where(eq(mediaFiles.id, job.mediaFileId))
+    .run();
   const finalCost =
     promptTokens > 0 || completionTokens > 0
       ? estimateCost(creds.model, promptTokens, completionTokens)
@@ -628,7 +636,7 @@ const revisionPromptTemplates = {
     "- 一句话说两次只保留一次",
     "- 重复词语说两次只保留一次",
     "- 不改变原话语序、不补充、不删减",
-    "输出：保持原 segments 边界，每段返回 revisedText。",
+    "输出：返回连续完整稿的句子或短段，每条仍带 segmentId 作为来源引用，方便点击跳回原文。",
   ].join("\n"),
   polish_fluent: [
     "你是专业的录音转写整理助手。把稿子整理通顺流畅：",
@@ -638,7 +646,7 @@ const revisionPromptTemplates = {
     "- 半句话要么补充完整，要么删除",
     "- 语序乱的稍微顺一下",
     "- 不改变原意、不总结、不概括、不改变逻辑",
-    "输出：保持原 segments 边界，每段返回 revisedText。",
+    "输出：返回连续完整稿的句子或短段，每条仍带 segmentId 作为来源引用，方便点击跳回原文。",
   ].join("\n"),
   summary_outline: [
     "你是专业的录音转写整理助手。生成结构化大纲：",
@@ -668,7 +676,7 @@ function buildSystemPrompt(mode: RevisionMode) {
       base,
       "模式：逐句整理。",
       revisionPromptTemplates.transcribe_verbatim,
-      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。",
+      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。items 合起来应是一篇连续完整稿，不要输出分段对比说明。",
     ].join("\n");
   }
 
@@ -677,7 +685,7 @@ function buildSystemPrompt(mode: RevisionMode) {
       base,
       "模式：通顺流畅整理。",
       revisionPromptTemplates.polish_fluent,
-      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。",
+      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。items 合起来应是一篇连续完整稿，不要输出分段对比说明。",
     ].join("\n");
   }
 
