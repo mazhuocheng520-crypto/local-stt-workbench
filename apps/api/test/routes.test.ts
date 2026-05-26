@@ -98,6 +98,43 @@ describe("api routes", () => {
     expect(invalidSettings.statusCode).toBe(400);
   });
 
+  it("covers prompt template CRUD and built-in protections", async () => {
+    const listTemplates = await app.inject({ method: "GET", url: "/api/prompt-templates" });
+    expect(listTemplates.statusCode).toBe(200);
+    const builtIn = listTemplates.json<Array<{ id: string; isBuiltIn: boolean }>>().find((item) => item.isBuiltIn);
+    expect(builtIn).toBeTruthy();
+
+    const updateBuiltIn = await app.inject({
+      method: "PUT",
+      url: `/api/prompt-templates/${builtIn!.id}`,
+      payload: { name: "Built-in edited", description: "edited", content: "Keep original meaning." },
+    });
+    expect(updateBuiltIn.statusCode).toBe(200);
+    expect(updateBuiltIn.json()).toMatchObject({ id: builtIn!.id, name: "Built-in edited", isBuiltIn: true });
+
+    const listAfterEdit = await app.inject({ method: "GET", url: "/api/prompt-templates" });
+    expect(listAfterEdit.json<Array<{ id: string; name: string }>>()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: builtIn!.id, name: "Built-in edited" })])
+    );
+
+    const deleteBuiltIn = await app.inject({ method: "DELETE", url: `/api/prompt-templates/${builtIn!.id}` });
+    expect(deleteBuiltIn.statusCode).toBe(400);
+
+    const createTemplate = await app.inject({
+      method: "POST",
+      url: "/api/prompt-templates",
+      payload: { name: "Custom prompt", description: "custom", content: "Write a readable article." },
+    });
+    expect(createTemplate.statusCode).toBe(201);
+    const customId = createTemplate.json<{ id: string }>().id;
+
+    const duplicateTemplate = await app.inject({ method: "POST", url: `/api/prompt-templates/${customId}/duplicate` });
+    expect(duplicateTemplate.statusCode).toBe(201);
+
+    const deleteTemplate = await app.inject({ method: "DELETE", url: `/api/prompt-templates/${customId}` });
+    expect(deleteTemplate.statusCode).toBe(204);
+  });
+
   it("covers dictionary CRUD and import helpers through HTTP", async () => {
     const createDictionary = await app.inject({
       method: "POST",
@@ -233,6 +270,24 @@ describe("api routes", () => {
     });
     expect(exportTxt.statusCode).toBe(200);
     expect(exportTxt.body).toContain("测试品种");
+
+    const exportWithOptions = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/export`,
+      payload: {
+        format: "txt",
+        options: {
+          includeSummary: false,
+          includeAiDraft: false,
+          includeOriginalSegments: true,
+          includeSpeakerLabels: true,
+          includeTimestamps: true,
+        },
+      },
+    });
+    expect(exportWithOptions.statusCode).toBe(200);
+    expect(exportWithOptions.body).toContain("[00:00:00]");
+    expect(exportWithOptions.body).toContain("A");
 
     const revisionEstimate = await app.inject({
       method: "POST",
@@ -401,6 +456,7 @@ function seedTranscriptFixture() {
       idx: 0,
       startMs: 0,
       endMs: 3000,
+      speakerId: "A",
       originalText: "玉米原品种介绍",
       editedText: null,
       edited: false,

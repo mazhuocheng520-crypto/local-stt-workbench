@@ -15,6 +15,7 @@ import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
 import { registerErrorReportRoutes } from "./routes/error-reports.js";
 import { registerMetricsRoutes } from "./routes/metrics.js";
 import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
+import { registerPromptTemplateRoutes } from "./routes/prompt-templates.js";
 import { registerProjectAssetRoutes } from "./routes/project-assets.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRevisionRoutes } from "./routes/revisions.js";
@@ -24,6 +25,7 @@ import { registerTranscriptionRoutes } from "./routes/transcription.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
+import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 
 config({ path: "../../.env" });
@@ -58,6 +60,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   if (options.runMigrations ?? true) {
     applyMigrations();
     ensureDefaultGlobalDictionary();
+    ensureBuiltInPromptTemplates();
   }
 
   await app.register(cors, {
@@ -86,6 +89,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerMetricsRoutes(app);
   await registerProjectAssetRoutes(app);
   await registerPersonalMemoryRoutes(app);
+  await registerPromptTemplateRoutes(app);
   await registerRevisionRoutes(app);
 
   const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;

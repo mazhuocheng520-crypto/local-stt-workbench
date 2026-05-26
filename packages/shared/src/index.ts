@@ -225,11 +225,29 @@ export const projectAssetSchema = z.object({
   sizeBytes: z.number().int().nonnegative(),
   extractedText: z.string().nullable().optional(),
   extractedTextPreview: z.string().nullable().optional(),
+  aiSummary: z.string().nullable().optional(),
+  recommendedKeywords: z.array(z.string()).optional().default([]),
   status: projectAssetStatusSchema,
   errorMessage: z.string().nullable(),
   termCount: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+export const promptTemplateSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  content: z.string(),
+  isBuiltIn: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const upsertPromptTemplateRequestSchema = z.object({
+  name: z.string().trim().min(1, "模板名称不能为空").max(120),
+  description: z.string().trim().max(500).nullable().optional(),
+  content: z.string().trim().min(1, "模板内容不能为空").max(20000),
 });
 
 export const projectTermSchema = z.object({
@@ -426,6 +444,8 @@ export type CreateDictionaryRequest = z.infer<typeof createDictionaryRequestSche
 export type CreateDictEntryRequest = z.infer<typeof createDictEntryRequestSchema>;
 export type AddErrorCorrectionToDictRequest = z.infer<typeof addErrorCorrectionToDictRequestSchema>;
 export type ProjectAsset = z.infer<typeof projectAssetSchema>;
+export type PromptTemplate = z.infer<typeof promptTemplateSchema>;
+export type UpsertPromptTemplateRequest = z.infer<typeof upsertPromptTemplateRequestSchema>;
 export type ProjectTerm = z.infer<typeof projectTermSchema>;
 export type ProjectTermListResponse = z.infer<typeof projectTermListResponseSchema>;
 export type CreateProjectTermsRequest = z.infer<typeof createProjectTermsRequestSchema>;

@@ -21,6 +21,8 @@ import {
   recentTranscriptJobSchema,
   settingsResponseSchema,
   personalMemorySchema,
+  promptTemplateSchema,
+  upsertPromptTemplateRequestSchema,
   revisionEstimateSchema,
   transcriptRevisionSchema,
   transcriptJobSchema,
@@ -41,6 +43,7 @@ import {
   type HealthResponse,
   type MediaFile,
   type PersonalMemory,
+  type PromptTemplate,
   type Project,
   type ProjectAsset,
   type ProjectListItem,
@@ -56,6 +59,7 @@ import {
   type TranscriptRevisionMode,
   type TranscriptSegment,
   type TranscriptTransport,
+  type UpsertPromptTemplateRequest,
 } from "@local-stt/shared";
 import { readFriendlyResponseError, readFriendlyXhrError, toUserErrorMessage } from "./error-messages";
 
@@ -436,6 +440,41 @@ export async function savePersonalMemory(
   return personalMemorySchema.parse(data);
 }
 
+export async function listPromptTemplates(): Promise<PromptTemplate[]> {
+  const data = await requestJson<unknown>("/api/prompt-templates");
+  return promptTemplateSchema.array().parse(data);
+}
+
+export async function createPromptTemplate(input: UpsertPromptTemplateRequest): Promise<PromptTemplate> {
+  const body = upsertPromptTemplateRequestSchema.parse(input);
+  const data = await requestJson<unknown>("/api/prompt-templates", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return promptTemplateSchema.parse(data);
+}
+
+export async function updatePromptTemplate(id: string, input: UpsertPromptTemplateRequest): Promise<PromptTemplate> {
+  const body = upsertPromptTemplateRequestSchema.parse(input);
+  const data = await requestJson<unknown>(`/api/prompt-templates/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+  return promptTemplateSchema.parse(data);
+}
+
+export async function duplicatePromptTemplate(id: string): Promise<PromptTemplate> {
+  const data = await requestJson<unknown>(`/api/prompt-templates/${id}/duplicate`, { method: "POST" });
+  return promptTemplateSchema.parse(data);
+}
+
+export async function deletePromptTemplate(id: string): Promise<void> {
+  const response = await safeFetch(`/api/prompt-templates/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
 export async function transcribeMedia(id: string, transport: TranscriptTransport = "standard"): Promise<TranscriptJob> {
   const data = await requestJson<unknown>(`/api/media/${id}/transcribe`, {
     method: "POST",
@@ -589,14 +628,25 @@ export async function updateSegment(id: string, editedText: string | null): Prom
 }
 
 export type TranscriptExportFormat = "md" | "txt" | "srt" | "vtt";
+export type TranscriptExportOptions = {
+  includeSummary: boolean;
+  includeAiDraft: boolean;
+  includeOriginalSegments: boolean;
+  includeSpeakerLabels: boolean;
+  includeTimestamps: boolean;
+};
 
-export async function exportJobFile(id: string, format: TranscriptExportFormat): Promise<{ blob: Blob; filename: string }> {
+export async function exportJobFile(
+  id: string,
+  format: TranscriptExportFormat,
+  options?: TranscriptExportOptions
+): Promise<{ blob: Blob; filename: string }> {
   const response = await safeFetch(`/api/jobs/${id}/export`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ format }),
+    body: JSON.stringify({ format, options }),
   });
 
   if (!response.ok) {
@@ -633,10 +683,14 @@ export async function estimateJobRevision(id: string, mode: TranscriptRevisionMo
   return revisionEstimateSchema.parse(data);
 }
 
-export async function createFullRevision(id: string, mode: TranscriptRevisionMode = "fluent"): Promise<TranscriptRevision> {
+export async function createFullRevision(
+  id: string,
+  mode: TranscriptRevisionMode = "fluent",
+  templateId?: string
+): Promise<TranscriptRevision> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/full`, {
     method: "POST",
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, templateId }),
   });
   return transcriptRevisionSchema.parse(data);
 }

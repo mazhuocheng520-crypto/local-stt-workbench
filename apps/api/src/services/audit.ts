@@ -24,6 +24,7 @@ export type EntityType =
   | "error_correction"
   | "project_asset"
   | "project_term"
+  | "prompt_template"
   | "personal_memory"
   | "settings";
 

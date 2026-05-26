@@ -6,6 +6,7 @@ import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError } from "./llm-provider.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
+import { getPromptTemplate } from "./prompt-templates.js";
 import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
 import { collectGlobalHotwords } from "./transcription.js";
 
@@ -70,11 +71,12 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
   };
 }
 
-export function createFullRevision(jobId: string | undefined, modeInput: string | undefined = "fluent") {
+export function createFullRevision(jobId: string | undefined, modeInput: string | undefined = "fluent", templateId?: string) {
   if (!jobId) {
     throw badRequest("缺少转写任务 ID");
   }
-  const mode = normalizeMode(modeInput);
+  const template = templateId ? getPromptTemplate(templateId) : null;
+  const mode = template ? inferModeFromTemplateName(template.name, modeInput) : normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
   const estimate = estimateJobRevision(job.id, mode);
   const revisionId = randomUUID();
@@ -108,7 +110,7 @@ export function createFullRevision(jobId: string | undefined, modeInput: string 
     .run();
 
   setImmediate(() => {
-    void runRevision(revisionId);
+    void runRevision(revisionId, template?.content ?? null);
   });
 
   return getRevision(revisionId);
@@ -235,7 +237,7 @@ export function applyRevision(revisionId: string) {
   return { applied: acceptedItems.length };
 }
 
-async function runRevision(revisionId: string) {
+async function runRevision(revisionId: string, customPrompt: string | null = null) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
 
@@ -248,7 +250,7 @@ async function runRevision(revisionId: string) {
     if (mode === "summary") {
       await runSummaryRevision(revisionId, revision.jobId);
     } else {
-      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode);
+      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt);
     }
   } catch (error) {
     db.update(transcriptRevisions)
@@ -267,7 +269,8 @@ async function runTextRevision(
   jobId: string,
   scope: string,
   targetSegmentId: string | null,
-  mode: Exclude<RevisionMode, "summary">
+  mode: Exclude<RevisionMode, "summary">,
+  customPrompt: string | null = null
 ) {
   const settings = readEffectiveSettings();
   const creds = buildLlmCredentials(settings);
@@ -287,6 +290,7 @@ async function runTextRevision(
         hotwords,
         memory,
         mode,
+        customPrompt,
         segments: batches[index] ?? [],
         batchIndex: index + 1,
         batchCount: batches.length,
@@ -383,12 +387,13 @@ async function reviseBatch(input: {
   hotwords: string[];
   memory: string;
   mode: Exclude<RevisionMode, "summary">;
+  customPrompt?: string | null;
   segments: RevisionSegment[];
   batchIndex: number;
   batchCount: number;
 }) {
   const baseOptions = {
-    systemPrompt: buildSystemPrompt(input.mode),
+    systemPrompt: appendPersonalMemoryToSystemPrompt(input.customPrompt?.trim() || buildSystemPrompt(input.mode), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
     temperature: 0.1,
@@ -454,7 +459,7 @@ async function summarizeBatch(input: {
   batchCount: number;
 }) {
   const baseOptions = {
-    systemPrompt: buildSystemPrompt("summary"),
+    systemPrompt: appendPersonalMemoryToSystemPrompt(buildSystemPrompt("summary"), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
     temperature: 0.1,
@@ -988,6 +993,17 @@ function normalizeMode(mode: string | null): RevisionMode {
     return "summary";
   }
   return "fluent";
+}
+
+function inferModeFromTemplateName(name: string, fallback: string | null | undefined): Exclude<RevisionMode, "summary"> {
+  if (name.includes("逐句")) {
+    return "verbatim";
+  }
+  if (name.includes("通顺") || name.includes("流畅")) {
+    return "fluent";
+  }
+  const mode = normalizeMode(fallback ?? "fluent");
+  return mode === "summary" ? "fluent" : mode;
 }
 
 function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {

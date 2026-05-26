@@ -40,6 +40,7 @@ const revisionModeSchema = z.object({
       "mark_doubts",
     ])
     .optional(),
+  templateId: z.string().uuid().optional(),
 });
 
 export async function registerRevisionRoutes(app: FastifyInstance) {
@@ -52,7 +53,7 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/revisions/full", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    const revision = createFullRevision(params.id, body.mode);
+    const revision = createFullRevision(params.id, body.mode, body.templateId);
     createAuditLog({
       action: "create",
       entityType: "revision",

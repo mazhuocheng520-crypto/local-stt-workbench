@@ -1,12 +1,27 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
-import { clearErrorReports, getMetrics, getSettings, listErrorReports, saveSettings, testAsrSettings, testLlmSettings, testTosSettings } from "@/lib/api";
+import {
+  clearErrorReports,
+  createPromptTemplate,
+  deletePromptTemplate,
+  duplicatePromptTemplate,
+  getMetrics,
+  getSettings,
+  listErrorReports,
+  listPromptTemplates,
+  saveSettings,
+  testAsrSettings,
+  testLlmSettings,
+  testTosSettings,
+  updatePromptTemplate,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, useDocumentTitle } from "./_shared";
@@ -32,6 +47,7 @@ type SettingGroup = {
 const navItems = [
   { key: "general", label: "通用", icon: Settings2 },
   { key: "llm", label: "AI 大模型", icon: Sparkles },
+  { key: "prompt-templates", label: "AI 整理模板", icon: Sparkles },
   { key: "asr", label: "语音识别", icon: Mic2 },
   { key: "tos", label: "对象存储", icon: ServerCog },
   { key: "data", label: "数据", icon: Database },
@@ -117,6 +133,7 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
   const [form, setForm] = useState<Record<string, string>>({});
@@ -265,6 +282,12 @@ export function SettingsPage() {
                 />
               ))}
 
+              <PromptTemplatesPanel
+                templates={promptTemplatesQuery.data ?? []}
+                loading={promptTemplatesQuery.isLoading}
+                onChanged={() => queryClient.invalidateQueries({ queryKey: ["prompt-templates"] })}
+              />
+
               <SettingsSection id="data" title="数据" description="本地数据位置和审计入口。" icon={<Database className="h-5 w-5" />}>
                 <div className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoCard label="数据库" value="data/app.db" />
@@ -336,6 +359,151 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function PromptTemplatesPanel({
+  templates,
+  loading,
+  onChanged,
+}: {
+  templates: PromptTemplate[];
+  loading: boolean;
+  onChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState<PromptTemplate | null>(null);
+  const [draft, setDraft] = useState({ name: "", description: "", content: "" });
+
+  const resetDraft = (template?: PromptTemplate | null) => {
+    setEditing(template ?? null);
+    setDraft({
+      name: template?.name ?? "",
+      description: template?.description ?? "",
+      content: template?.content ?? "",
+    });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      editing
+        ? updatePromptTemplate(editing.id, draft)
+        : createPromptTemplate(draft),
+    onSuccess: () => {
+      resetDraft(null);
+      onChanged();
+      toast({ tone: "success", message: "模板已保存" });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板保存失败") }),
+  });
+
+  const duplicateMutation = useMutation({
+    mutationFn: duplicatePromptTemplate,
+    onSuccess: () => {
+      onChanged();
+      toast({ tone: "success", message: "模板已复制" });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板复制失败") }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: deletePromptTemplate,
+    onSuccess: () => {
+      onChanged();
+      toast({ tone: "success", message: "模板已删除" });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板删除失败") }),
+  });
+
+  return (
+    <SettingsSection
+      id="prompt-templates"
+      title="AI 整理模板"
+      description="内置模板可查看和编辑，不能删除；自定义模板会出现在工作台整理下拉里。"
+      icon={<Sparkles className="h-5 w-5" />}
+      action={
+        <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
+          新建
+        </Button>
+      }
+    >
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-3">
+          {loading ? (
+            <LoadingSkeleton variant="list" />
+          ) : (
+            templates.map((template) => (
+              <div key={template.id} className="rounded-lg border bg-background p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-medium">
+                      {template.name}
+                      {template.isBuiltIn ? <span className="ml-2 text-xs text-muted-foreground">内置</span> : null}
+                    </p>
+                    <p className="mt-1 text-sm text-muted-foreground">{template.description || "无描述"}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => resetDraft(template)}>
+                      编辑
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => duplicateMutation.mutate(template.id)}>
+                      复制
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={template.isBuiltIn || deleteMutation.isPending}
+                      onClick={() => deleteMutation.mutate(template.id)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </div>
+                <pre className="mt-3 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 text-xs leading-5">
+                  {template.content}
+                </pre>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="rounded-lg border bg-background p-4">
+          <p className="font-medium">{editing ? `编辑：${editing.name}` : "新建模板"}</p>
+          <label className="mt-3 block">
+            <span className="text-sm font-medium">名称</span>
+            <input
+              className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
+              value={draft.name}
+              onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+            />
+          </label>
+          <label className="mt-3 block">
+            <span className="text-sm font-medium">描述</span>
+            <input
+              className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
+              value={draft.description}
+              onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))}
+            />
+          </label>
+          <label className="mt-3 block">
+            <span className="text-sm font-medium">Prompt 内容</span>
+            <textarea
+              className="mt-2 min-h-56 w-full resize-y rounded-md border bg-background px-3 py-2 text-sm leading-6"
+              value={draft.content}
+              onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))}
+            />
+          </label>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => resetDraft(null)}>
+              清空
+            </Button>
+            <Button type="button" disabled={saveMutation.isPending || !draft.name.trim() || !draft.content.trim()} onClick={() => saveMutation.mutate()}>
+              {saveMutation.isPending ? "保存中..." : "保存模板"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </SettingsSection>
   );
 }
 

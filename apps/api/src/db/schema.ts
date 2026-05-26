@@ -43,6 +43,8 @@ export const projectAssets = sqliteTable(
     mimeType: text("mime_type").notNull(),
     sizeBytes: integer("size_bytes").notNull(),
     extractedText: text("extracted_text"),
+    aiSummary: text("ai_summary"),
+    recommendedKeywordsJson: text("recommended_keywords_json"),
     status: text("status", { enum: ["uploaded", "parsing", "parsed", "failed"] }).notNull(),
     errorMessage: text("error_message"),
     createdAt: text("created_at").notNull(),
@@ -52,6 +54,16 @@ export const projectAssets = sqliteTable(
     projectIdx: index("project_assets_project_id_idx").on(table.projectId),
   })
 );
+
+export const promptTemplates = sqliteTable("prompt_templates", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  content: text("content").notNull(),
+  isBuiltIn: integer("is_built_in", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
 
 export const projectTerms = sqliteTable(
   "project_terms",

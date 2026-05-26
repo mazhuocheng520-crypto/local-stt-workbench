@@ -17,6 +17,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
   Dictionary,
   FrequentTerm,
+  PromptTemplate,
   TranscriptJob,
   TranscriptChapter,
   ProjectTerm,
@@ -47,8 +48,11 @@ import { useToast } from "@/lib/toast";
 import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -77,6 +81,8 @@ import {
   createDictionaryEntry,
   listDictionaries,
   recordPendingAction,
+  listPromptTemplates,
+  type TranscriptExportOptions,
   type TranscriptExportFormat,
 } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
@@ -96,6 +102,15 @@ const fullRevisionModes: Array<{ mode: TranscriptRevisionMode; label: string; de
   { mode: "verbatim", label: "逐句整理", description: "保留分段和口语原味，轻微修正错字和重复" },
   { mode: "fluent", label: "通顺流畅整理", description: "去口语和重复，顺语序，不总结不改意思" },
 ];
+const fallbackPromptTemplates: PromptTemplate[] = fullRevisionModes.map((mode, index) => ({
+  id: index === 0 ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222",
+  name: mode.label,
+  description: mode.description,
+  content: "",
+  isBuiltIn: true,
+  createdAt: "",
+  updatedAt: "",
+}));
 
 type ContextMenuState = {
   x: number;
@@ -120,6 +135,7 @@ type FrequentTermEditPrompt = {
 type EstimateRequest = {
   mode: TranscriptRevisionMode;
   confirm: boolean;
+  templateId?: string;
 };
 
 export function JobPage() {
@@ -141,6 +157,7 @@ export function JobPage() {
   const { toast } = useToast();
   const [estimateOpen, setEstimateOpen] = useState(false);
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("fluent");
+  const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("fluent");
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
@@ -158,6 +175,7 @@ export function JobPage() {
   const [showProjectTermMarks, setShowProjectTermMarks] = useState(
     () => safeReadStorage("workbench.showProjectTermMarks") !== "false"
   );
+  const [exportPreference, setExportPreference] = useState<ExportPreference>(() => readExportPreference());
 
   const jobQuery = useQuery({
     queryKey: ["job", id],
@@ -191,6 +209,11 @@ export function JobPage() {
   const professionalDictionariesQuery = useQuery({
     queryKey: ["dictionaries", "professional", "job"],
     queryFn: () => listDictionaries({ scope: "global", kind: "professional" }),
+    enabled: jobQuery.data?.status === "succeeded",
+  });
+  const promptTemplatesQuery = useQuery({
+    queryKey: ["prompt-templates"],
+    queryFn: listPromptTemplates,
     enabled: jobQuery.data?.status === "succeeded",
   });
 
@@ -354,7 +377,7 @@ export function JobPage() {
   );
 
   const exportMutation = useMutation({
-    mutationFn: (format: TranscriptExportFormat) => exportJobFile(id!, format),
+    mutationFn: (format: TranscriptExportFormat) => exportJobFile(id!, format, exportPreference.options),
     onSuccess: ({ blob, filename }) => {
       triggerBrowserDownload(blob, filename);
       toast({ tone: "success", message: "导出文件已开始下载" });
@@ -364,11 +387,24 @@ export function JobPage() {
     },
   });
 
+  const exportSelectedMutation = useMutation({
+    mutationFn: async (preference: ExportPreference) =>
+      Promise.all(preference.formats.map((format) => exportJobFile(id!, format, preference.options))),
+    onSuccess: (files) => {
+      for (const file of files) {
+        triggerBrowserDownload(file.blob, file.filename);
+      }
+      toast({ tone: "success", message: "已按偏好开始导出" });
+    },
+    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "导出失败") }),
+  });
+
   const estimateMutation = useMutation({
     mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode),
     onMutate: () => toast({ tone: "info", message: "正在估算 AI 校对费用..." }),
     onSuccess: (_estimate, request) => {
       if (request.confirm) {
+        setPendingTemplateId(request.templateId ?? null);
         setEstimateOpen(true);
         toast({ tone: "success", message: "费用估算完成，请确认是否开始。" });
       }
@@ -377,7 +413,8 @@ export function JobPage() {
   });
 
   const fullRevisionMutation = useMutation({
-    mutationFn: (mode: TranscriptRevisionMode) => createFullRevision(id!, mode),
+    mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string }) =>
+      createFullRevision(id!, input.mode, input.templateId),
     onMutate: () => toast({ tone: "info", message: "正在创建 AI 校对任务..." }),
     onSuccess: async () => {
       setEstimateOpen(false);
@@ -416,10 +453,11 @@ export function JobPage() {
     (revision) => revision.status === "pending" || revision.status === "running"
   );
   const beginFullRevision = useCallback(
-    (mode: TranscriptRevisionMode, confirm = true) => {
+    (mode: TranscriptRevisionMode, confirm = true, templateId?: string) => {
       setSelectedAiMode(mode);
       setPendingRevisionMode(mode);
-      estimateMutation.mutate({ mode, confirm });
+      setPendingTemplateId(templateId ?? null);
+      estimateMutation.mutate({ mode, confirm, templateId });
     },
     [estimateMutation]
   );
@@ -579,6 +617,10 @@ export function JobPage() {
   }, [showProjectTermMarks]);
 
   useEffect(() => {
+    safeWriteStorage("workbench.exportPreference", JSON.stringify(exportPreference));
+  }, [exportPreference]);
+
+  useEffect(() => {
     if (targetDictionaryId || !professionalDictionariesQuery.data?.length) {
       return;
     }
@@ -642,6 +684,7 @@ export function JobPage() {
   const revisionBusy =
     fullRevisionMutation.isPending ||
     anyRevisionBusy;
+  const revisionTemplates = promptTemplatesQuery.data ?? [];
 
   return (
     <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
@@ -669,8 +712,8 @@ export function JobPage() {
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" disabled={exportMutation.isPending || segments.length === 0}>
-                {exportMutation.isPending ? (
+              <Button variant="outline" disabled={exportMutation.isPending || exportSelectedMutation.isPending || segments.length === 0}>
+                {exportMutation.isPending || exportSelectedMutation.isPending ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
                   <FileDown className="mr-2 h-4 w-4" />
@@ -679,11 +722,51 @@ export function JobPage() {
                 <ChevronDown className="ml-2 h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>导出 Markdown</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>导出 TXT</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>导出 SRT 字幕</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>导出 VTT 字幕</DropdownMenuItem>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuLabel>格式</DropdownMenuLabel>
+              {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
+                <DropdownMenuCheckboxItem
+                  key={format}
+                  checked={exportPreference.formats.includes(format)}
+                  onCheckedChange={() =>
+                    setExportPreference((current) => ({ ...current, formats: toggleExportFormat(current.formats, format) }))
+                  }
+                  onSelect={(event) => event.preventDefault()}
+                >
+                  {formatExportName(format)}
+                </DropdownMenuCheckboxItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>内容</DropdownMenuLabel>
+              {exportContentOptions.map((option) => (
+                <DropdownMenuCheckboxItem
+                  key={option.key}
+                  checked={exportPreference.options[option.key]}
+                  onCheckedChange={() =>
+                    setExportPreference((current) => ({
+                      ...current,
+                      options: {
+                        ...current.options,
+                        [option.key]: !current.options[option.key],
+                      },
+                    }))
+                  }
+                  onSelect={(event) => event.preventDefault()}
+                >
+                  {option.label}
+                </DropdownMenuCheckboxItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={exportPreference.formats.length === 0}
+                onSelect={() => exportSelectedMutation.mutate(exportPreference)}
+              >
+                按偏好导出
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>仅导出 Markdown</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
@@ -793,17 +876,18 @@ export function JobPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
-                  {fullRevisionModes.map((mode) => (
+                  {(revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates).map((template) => (
                     <DropdownMenuItem
-                      key={mode.mode}
+                      key={template.id}
                       onSelect={() => {
+                        const mode = modeFromTemplate(template);
                         setSelectedAiMode(mode.mode);
-                        beginFullRevision(mode.mode);
+                        beginFullRevision(mode.mode, true, template.id);
                       }}
                     >
                       <div>
-                        <p className="font-medium">{mode.label}</p>
-                        <p className="text-xs text-muted-foreground">{mode.description}</p>
+                        <p className="font-medium">{template.name}</p>
+                        <p className="text-xs text-muted-foreground">{template.description ?? "自定义整理模板"}</p>
                       </div>
                     </DropdownMenuItem>
                   ))}
@@ -1191,7 +1275,7 @@ export function JobPage() {
             estimate={estimateMutation.data}
             busy={fullRevisionMutation.isPending}
             onCancel={() => setEstimateOpen(false)}
-            onConfirm={() => fullRevisionMutation.mutate(pendingRevisionMode)}
+            onConfirm={() => fullRevisionMutation.mutate({ mode: pendingRevisionMode, templateId: pendingTemplateId ?? undefined })}
           />
         </Suspense>
       )}
@@ -2235,6 +2319,93 @@ function formatRevisionModeName(mode: string) {
     return "疑点标注";
   }
   return "AI 整理";
+}
+
+function modeFromTemplate(template: Pick<PromptTemplate, "name">) {
+  if (template.name.includes("逐句")) {
+    return fullRevisionModes[0]!;
+  }
+  return fullRevisionModes[1]!;
+}
+
+type ExportPreference = {
+  formats: TranscriptExportFormat[];
+  options: TranscriptExportOptions;
+};
+
+const defaultExportPreference: ExportPreference = {
+  formats: ["md", "txt"],
+  options: {
+    includeSummary: true,
+    includeAiDraft: true,
+    includeOriginalSegments: true,
+    includeSpeakerLabels: false,
+    includeTimestamps: false,
+  },
+};
+
+const exportContentOptions: Array<{ key: keyof TranscriptExportOptions; label: string }> = [
+  { key: "includeSummary", label: "全文总结" },
+  { key: "includeAiDraft", label: "AI 整理稿" },
+  { key: "includeOriginalSegments", label: "原始分段" },
+  { key: "includeSpeakerLabels", label: "说话人标签" },
+  { key: "includeTimestamps", label: "时间戳" },
+];
+
+function readExportPreference(): ExportPreference {
+  const raw = safeReadStorage("workbench.exportPreference") ?? safeReadStorage("workbench.exportFormats");
+  if (!raw) {
+    return defaultExportPreference;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return {
+        ...defaultExportPreference,
+        formats: normalizeExportFormats(parsed),
+      };
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return defaultExportPreference;
+    }
+    const value = parsed as Partial<ExportPreference>;
+    return {
+      formats: normalizeExportFormats(value.formats),
+      options: {
+        ...defaultExportPreference.options,
+        ...(value.options ?? {}),
+      },
+    };
+  } catch {
+    return defaultExportPreference;
+  }
+}
+
+function normalizeExportFormats(value: unknown): TranscriptExportFormat[] {
+  if (!Array.isArray(value)) {
+    return defaultExportPreference.formats;
+  }
+  const formats = value.filter((item): item is TranscriptExportFormat =>
+    item === "md" || item === "txt" || item === "srt" || item === "vtt"
+  );
+  return formats.length > 0 ? formats : defaultExportPreference.formats;
+}
+
+function toggleExportFormat(current: TranscriptExportFormat[], format: TranscriptExportFormat) {
+  return current.includes(format) ? current.filter((item) => item !== format) : [...current, format];
+}
+
+function formatExportName(format: TranscriptExportFormat) {
+  if (format === "md") {
+    return "Markdown";
+  }
+  if (format === "txt") {
+    return "TXT";
+  }
+  if (format === "srt") {
+    return "SRT 字幕";
+  }
+  return "VTT 字幕";
 }
 
 function findActiveSegmentIndex(segments: TranscriptSegment[], currentTimeMs: number) {

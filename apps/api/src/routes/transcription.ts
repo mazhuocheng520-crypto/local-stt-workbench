@@ -43,6 +43,15 @@ const batchReplaceBodySchema = z.object({
 
 const exportBodySchema = z.object({
   format: z.enum(["md", "txt", "srt", "vtt"]),
+  options: z
+    .object({
+      includeSummary: z.boolean().optional(),
+      includeAiDraft: z.boolean().optional(),
+      includeOriginalSegments: z.boolean().optional(),
+      includeSpeakerLabels: z.boolean().optional(),
+      includeTimestamps: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 const pendingActionBodySchema = z.object({
@@ -118,12 +127,12 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/export", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = exportBodySchema.parse(request.body);
-    const result = exportTranscriptJob(params.id, body.format);
+    const result = exportTranscriptJob(params.id, body.format, body.options);
     createAuditLog({
       action: "export",
       entityType: "transcript",
       entityId: params.id,
-      changes: { format: body.format, filename: result.filename },
+      changes: { format: body.format, options: body.options, filename: result.filename },
     });
     return reply
       .type(result.contentType)

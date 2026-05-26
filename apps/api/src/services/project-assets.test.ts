@@ -13,9 +13,12 @@ import {
 describe("project-assets pure helpers", () => {
   it("校验支持的项目资料格式", () => {
     expect(() => assertSupportedProjectAsset("notes.md", "text/markdown")).not.toThrow();
+    expect(() => assertSupportedProjectAsset("scan.png", "image/png")).not.toThrow();
     expect(() =>
       assertSupportedProjectAsset("slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
     ).not.toThrow();
+    expect(() => assertSupportedProjectAsset("audio.mp3", "audio/mpeg")).toThrow();
+    expect(() => assertSupportedProjectAsset("archive.zip", "application/zip")).toThrow();
     expect(() => assertSupportedProjectAsset("virus.exe", "application/octet-stream")).toThrow();
   });
 

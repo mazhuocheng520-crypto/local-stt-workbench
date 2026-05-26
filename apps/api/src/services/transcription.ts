@@ -9,6 +9,7 @@ import {
   mediaFiles,
   projects,
   transcriptJobs,
+  transcriptRevisions,
   transcriptSegments,
   type TranscriptJobRow,
 } from "../db/schema.js";
@@ -314,7 +315,23 @@ export function batchReplaceTranscriptTerm(jobId: string, from: string, to: stri
   return { updatedCount: updated.length, segments: updated };
 }
 
-export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" | "vtt") {
+export type TranscriptExportOptions = {
+  includeSummary?: boolean;
+  includeAiDraft?: boolean;
+  includeOriginalSegments?: boolean;
+  includeSpeakerLabels?: boolean;
+  includeTimestamps?: boolean;
+};
+
+const defaultExportOptions: Required<TranscriptExportOptions> = {
+  includeSummary: true,
+  includeAiDraft: true,
+  includeOriginalSegments: true,
+  includeSpeakerLabels: false,
+  includeTimestamps: false,
+};
+
+export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" | "vtt", options?: TranscriptExportOptions) {
   const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
   if (!job) {
     throw notFound("转写任务不存在");
@@ -331,6 +348,9 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" 
   }
 
   const segments = getJobSegments(jobId);
+  const exportOptions = { ...defaultExportOptions, ...options };
+  const latestSummary = exportOptions.includeSummary ? getLatestSummaryExport(jobId) : null;
+  const latestAiDraft = exportOptions.includeAiDraft ? getLatestAiDraftExport(jobId) : null;
   const editedCount = segments.filter((segment) => segment.edited).length;
   const baseName = stripExtension(media.originalName);
   const createdDate = formatDatePart(job.createdAt);
@@ -346,6 +366,9 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" 
     segmentCount: segments.length,
     editedCount,
     segments,
+    summary: latestSummary,
+    aiDraft: latestAiDraft,
+    options: exportOptions,
   });
 
   return {
@@ -366,6 +389,16 @@ type MarkdownExportInput = {
   segmentCount: number;
   editedCount: number;
   segments: ExportSegment[];
+  summary: SummaryExport | null;
+  aiDraft: string | null;
+  options: Required<TranscriptExportOptions>;
+};
+
+type SummaryExport = {
+  overview?: string;
+  keyPoints?: string[];
+  actionItems?: string[];
+  terms?: Array<{ term?: string; explanation?: string }>;
 };
 
 function buildExportContent(format: "md" | "txt" | "srt" | "vtt", input: MarkdownExportInput) {
@@ -373,12 +406,12 @@ function buildExportContent(format: "md" | "txt" | "srt" | "vtt", input: Markdow
     return buildMarkdownExport(input);
   }
   if (format === "srt") {
-    return buildSrtExport(input.segments);
+    return buildSrtExport(input.segments, input.options);
   }
   if (format === "vtt") {
-    return buildVttExport(input.segments);
+    return buildVttExport(input.segments, input.options);
   }
-  return buildTextExport(input.segments);
+  return buildTextExport(input);
 }
 
 function exportContentType(format: "md" | "txt" | "srt" | "vtt") {
@@ -393,6 +426,8 @@ function exportContentType(format: "md" | "txt" | "srt" | "vtt") {
 
 function buildMarkdownExport(input: MarkdownExportInput) {
   const header = [
+    "# 转写导出",
+    "",
     `项目名：${input.projectName}`,
     `媒体原始文件名：${input.mediaName}`,
     `转写时间：${formatLocalDateTime(input.createdAt)}`,
@@ -403,28 +438,62 @@ function buildMarkdownExport(input: MarkdownExportInput) {
     `已编辑段数：${input.editedCount}`,
   ];
 
-  const body = input.segments.map((segment) => `**[${formatHhMmSs(segment.startMs)}]** ${speakerLabel(segment)}${segmentText(segment)}`);
-  return `${header.join("\n")}\n\n${body.join("\n\n")}`;
+  const sections = [header.join("\n")];
+  if (input.options.includeSummary) {
+    sections.push(buildMarkdownSummary(input.summary));
+  }
+  if (input.options.includeAiDraft) {
+    sections.push(`## AI 整理稿\n\n${input.aiDraft?.trim() || "暂无 AI 整理稿"}`);
+  }
+  if (input.options.includeOriginalSegments) {
+    const body = input.segments.map((segment) => `${formatSegmentPrefix(segment, input.options, "md")}${segmentText(segment)}`);
+    sections.push(`## 原始分段\n\n${body.join("\n\n")}`);
+  }
+  return `${sections.filter(Boolean).join("\n\n")}\n`;
 }
 
-function buildTextExport(segments: ExportSegment[]) {
-  return segments.map((segment) => `${speakerLabel(segment)}${segmentText(segment)}`).join("\n");
+function buildTextExport(input: MarkdownExportInput) {
+  const sections = [
+    [
+      "转写导出",
+      `项目名：${input.projectName}`,
+      `媒体原始文件名：${input.mediaName}`,
+      `转写时间：${formatLocalDateTime(input.createdAt)}`,
+    ].join("\n"),
+  ];
+  if (input.options.includeSummary) {
+    sections.push(buildTextSummary(input.summary));
+  }
+  if (input.options.includeAiDraft) {
+    sections.push(`AI 整理稿\n${input.aiDraft?.trim() || "暂无 AI 整理稿"}`);
+  }
+  if (input.options.includeOriginalSegments) {
+    sections.push(`原始分段\n${input.segments.map((segment) => `${formatSegmentPrefix(segment, input.options, "txt")}${segmentText(segment)}`).join("\n")}`);
+  }
+  return sections.join("\n\n");
 }
 
-function buildSrtExport(segments: ExportSegment[]) {
+function buildSrtExport(segments: ExportSegment[], options: Required<TranscriptExportOptions>) {
   return segments
     .map((segment, index) => {
       const endMs = segment.endMs > segment.startMs ? segment.endMs : segment.startMs + 1000;
-      return [String(index + 1), `${formatSubtitleTime(segment.startMs, ",")} --> ${formatSubtitleTime(endMs, ",")}`, `${speakerLabel(segment)}${segmentText(segment)}`].join("\n");
+      return [
+        String(index + 1),
+        `${formatSubtitleTime(segment.startMs, ",")} --> ${formatSubtitleTime(endMs, ",")}`,
+        `${options.includeSpeakerLabels ? speakerLabel(segment) : ""}${segmentText(segment)}`,
+      ].join("\n");
     })
     .join("\n\n");
 }
 
-function buildVttExport(segments: ExportSegment[]) {
+function buildVttExport(segments: ExportSegment[], options: Required<TranscriptExportOptions>) {
   const cues = segments
     .map((segment) => {
       const endMs = segment.endMs > segment.startMs ? segment.endMs : segment.startMs + 1000;
-      return [`${formatSubtitleTime(segment.startMs, ".")} --> ${formatSubtitleTime(endMs, ".")}`, `${speakerLabel(segment)}${segmentText(segment)}`].join("\n");
+      return [
+        `${formatSubtitleTime(segment.startMs, ".")} --> ${formatSubtitleTime(endMs, ".")}`,
+        `${options.includeSpeakerLabels ? speakerLabel(segment) : ""}${segmentText(segment)}`,
+      ].join("\n");
     })
     .join("\n\n");
   return `WEBVTT\n\n${cues}`;
@@ -436,6 +505,102 @@ function segmentText(segment: ExportSegment) {
 
 function speakerLabel(segment: ExportSegment) {
   return segment.speakerId ? `[说话人 ${formatSpeakerId(segment.speakerId)}] ` : "";
+}
+
+function formatSegmentPrefix(segment: ExportSegment, options: Required<TranscriptExportOptions>, format: "md" | "txt") {
+  const pieces: string[] = [];
+  if (options.includeTimestamps) {
+    pieces.push(format === "md" ? `**[${formatHhMmSs(segment.startMs)}]**` : `[${formatHhMmSs(segment.startMs)}]`);
+  }
+  if (options.includeSpeakerLabels) {
+    pieces.push(speakerLabel(segment).trim());
+  }
+  return pieces.length > 0 ? `${pieces.filter(Boolean).join(" ")} ` : "";
+}
+
+function buildMarkdownSummary(summary: SummaryExport | null) {
+  if (!summary) {
+    return "## 全文总结\n\n暂无全文总结";
+  }
+  const lines = ["## 全文总结", "", summary.overview?.trim() || "暂无全文总结"];
+  if (summary.keyPoints?.length) {
+    lines.push("", "### 重点", ...summary.keyPoints.map((point) => `- ${point}`));
+  }
+  if (summary.actionItems?.length) {
+    lines.push("", "### 待办", ...summary.actionItems.map((item) => `- ${item}`));
+  }
+  if (summary.terms?.length) {
+    lines.push("", "### 术语", ...summary.terms.map((item) => `- ${item.term ?? ""}${item.explanation ? `：${item.explanation}` : ""}`));
+  }
+  return lines.join("\n");
+}
+
+function buildTextSummary(summary: SummaryExport | null) {
+  if (!summary) {
+    return "全文总结\n暂无全文总结";
+  }
+  const lines = ["全文总结", summary.overview?.trim() || "暂无全文总结"];
+  if (summary.keyPoints?.length) {
+    lines.push("", "重点", ...summary.keyPoints.map((point) => `- ${point}`));
+  }
+  if (summary.actionItems?.length) {
+    lines.push("", "待办", ...summary.actionItems.map((item) => `- ${item}`));
+  }
+  if (summary.terms?.length) {
+    lines.push("", "术语", ...summary.terms.map((item) => `- ${item.term ?? ""}${item.explanation ? `：${item.explanation}` : ""}`));
+  }
+  return lines.join("\n");
+}
+
+function getLatestSummaryExport(jobId: string) {
+  const revision = db
+    .select()
+    .from(transcriptRevisions)
+    .where(and(eq(transcriptRevisions.jobId, jobId), eq(transcriptRevisions.scope, "full"), eq(transcriptRevisions.mode, "summary"), eq(transcriptRevisions.status, "succeeded")))
+    .orderBy(desc(transcriptRevisions.finishedAt), desc(transcriptRevisions.createdAt))
+    .get();
+  return parseSummaryExport(revision?.resultJson ?? revision?.contentJson ?? null);
+}
+
+function getLatestAiDraftExport(jobId: string) {
+  const revisions = db
+    .select()
+    .from(transcriptRevisions)
+    .where(and(eq(transcriptRevisions.jobId, jobId), eq(transcriptRevisions.scope, "full"), eq(transcriptRevisions.status, "succeeded")))
+    .orderBy(desc(transcriptRevisions.finishedAt), desc(transcriptRevisions.createdAt))
+    .all();
+  const revision = revisions.find((item) => item.mode === "verbatim" || item.mode === "fluent");
+  return parseAiDraftExport(revision?.diff ?? null);
+}
+
+function parseSummaryExport(value: string | null): SummaryExport | null {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as SummaryExport;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseAiDraftExport(value: string | null) {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as Array<{ revisedText?: unknown }>;
+    if (!Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed
+      .map((item) => (typeof item.revisedText === "string" ? item.revisedText.trim() : ""))
+      .filter(Boolean)
+      .join("\n\n");
+  } catch {
+    return null;
+  }
 }
 
 const frequentTermStopwords = new Set([

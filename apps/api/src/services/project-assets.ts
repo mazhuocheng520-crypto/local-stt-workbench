@@ -10,6 +10,8 @@ import { dictEntries, dictionaries, projectAssets, projectTerms, projects } from
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { extractNgramTermStats } from "./term-extraction.js";
+import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
+import { normalizeLlmError, volcengineLlmProvider } from "./llm-provider.js";
 
 export const projectAssetMaxBytes = 50 * 1024 * 1024;
 
@@ -19,10 +21,13 @@ const supportedAssetMimeTypes = new Set([
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "text/plain",
   "text/markdown",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
   "application/octet-stream",
 ]);
 
-const supportedAssetExtensions = new Set([".pdf", ".docx", ".pptx", ".txt", ".md", ".markdown"]);
+const supportedAssetExtensions = new Set([".pdf", ".docx", ".pptx", ".txt", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".webp"]);
 const termPunctuationPattern = /[\p{P}\p{S}]/u;
 const maxProjectTerms = 200;
 
@@ -37,7 +42,7 @@ export function assertProjectExists(projectId: string) {
 export function assertSupportedProjectAsset(fileName: string, mimeType: string) {
   const extension = extname(fileName).toLowerCase();
   if (!supportedAssetExtensions.has(extension) || !supportedAssetMimeTypes.has(mimeType)) {
-    throw unsupportedMediaType("暂不支持这个参考资料格式，请上传 PPTX / DOCX / PDF / TXT / MD");
+    throw unsupportedMediaType("暂不支持这个参考资料格式，请上传图片 / 文档 / TXT / MD");
   }
 }
 
@@ -62,6 +67,8 @@ export function createProjectAsset(input: {
     mimeType: input.mimeType,
     sizeBytes: input.sizeBytes,
     extractedText: null,
+    aiSummary: null,
+    recommendedKeywordsJson: null,
     status: "uploaded" as const,
     errorMessage: null,
     createdAt: timestamp,
@@ -82,16 +89,27 @@ export async function extractProjectAsset(assetId: string) {
 
   try {
     const extractedText = normalizeExtractedText(await extractTextFromFile(asset.originalPath, asset.mimeType));
-    const terms = extractNgramTermStats(extractedText, {
+    const aiResult = await summarizeAssetText(extractedText);
+    const terms = mergeRecommendedTerms(
+      aiResult.keywords,
+      extractNgramTermStats(extractedText, {
       sizes: [2, 3, 4, 5],
       minCount: 2,
       maxItems: maxProjectTerms,
       filterMostlyNonChinese: true,
-    }).filter((item) => isValidProjectTerm(item.term));
+      }).map((item) => item.term)
+    ).filter((term) => isValidProjectTerm(term));
 
     db.transaction((tx) => {
       tx.update(projectAssets)
-        .set({ status: "parsed", extractedText, errorMessage: null, updatedAt: nowIso() })
+        .set({
+          status: "parsed",
+          extractedText,
+          aiSummary: aiResult.summary,
+          recommendedKeywordsJson: JSON.stringify(aiResult.keywords),
+          errorMessage: null,
+          updatedAt: nowIso(),
+        })
         .where(eq(projectAssets.id, assetId))
         .run();
 
@@ -99,8 +117,8 @@ export async function extractProjectAsset(assetId: string) {
         upsertExtractedTerm(tx, {
           projectId: asset.projectId,
           assetId,
-          term: term.term,
-          frequency: term.frequency,
+          term,
+          frequency: 1,
         });
       }
     });
@@ -138,6 +156,7 @@ export function getAssetDetail(assetId: string) {
   return {
     ...withAssetTermCount(asset),
     extractedTextPreview: asset.extractedText ? asset.extractedText.slice(0, 500) : null,
+    recommendedKeywords: parseKeywords(asset.recommendedKeywordsJson),
   };
 }
 
@@ -345,6 +364,7 @@ function withAssetTermCount<T extends typeof projectAssets.$inferSelect>(asset: 
     ...asset,
     termCount: Number(termCount),
     extractedTextPreview: asset.extractedText ? asset.extractedText.slice(0, 500) : null,
+    recommendedKeywords: parseKeywords(asset.recommendedKeywordsJson),
   };
 }
 
@@ -385,6 +405,10 @@ function upsertExtractedTerm(
 
 async function extractTextFromFile(path: string, mimeType: string) {
   const extension = extname(path).toLowerCase();
+  if (isImageAsset(mimeType, extension)) {
+    throw unsupportedMediaType("图片 OCR 暂未配置，Phase 3 已接受图片上传但需要后续接入 OCR 服务");
+  }
+
   if (mimeType === "application/pdf" || extension === ".pdf") {
     const { PDFParse } = await import("pdf-parse");
     const parser = new PDFParse({ data: await readFile(path) });
@@ -406,7 +430,107 @@ async function extractTextFromFile(path: string, mimeType: string) {
     return readFile(path, "utf8");
   }
 
-  throw unsupportedMediaType("暂不支持这个参考资料格式，请上传 PPTX / DOCX / PDF / TXT / MD");
+  throw unsupportedMediaType("暂不支持这个参考资料格式，请上传图片 / 文档 / TXT / MD");
+}
+
+async function summarizeAssetText(extractedText: string) {
+  const fallback = buildAssetTextFallback(extractedText);
+  if (!extractedText.trim()) {
+    return fallback;
+  }
+
+  const creds = buildLlmCredentials(readEffectiveSettings());
+  if (validateLlmCredentials(creds).length > 0) {
+    return fallback;
+  }
+
+  try {
+    const response = await volcengineLlmProvider.generate(creds, {
+      systemPrompt: [
+        "你是参考资料整理助手。",
+        "请从资料中提取给转写纠错有帮助的信息。",
+        "只输出 JSON：{\"summary\":\"100-200字总结\",\"keywords\":[\"术语1\",\"术语2\"]}。",
+        "keywords 只保留 1-10 个字的专业词、人名、品牌、产品名、地名、型号。",
+      ].join("\n"),
+      userMessage: extractedText.slice(0, 12000),
+      jsonMode: true,
+      temperature: 0.1,
+      maxTokens: 2000,
+      thinkingEnabled: creds.thinkingEnabled,
+    });
+    const parsed = parseAssetSummaryJson(response.content);
+    return {
+      summary: parsed.summary || fallback.summary,
+      keywords: parsed.keywords.length > 0 ? parsed.keywords : fallback.keywords,
+    };
+  } catch (error) {
+    return {
+      summary: `${fallback.summary}\n\nAI 总结失败：${normalizeLlmError(error)}`,
+      keywords: fallback.keywords,
+    };
+  }
+}
+
+function parseAssetSummaryJson(content: string) {
+  try {
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    return normalizeAssetSummary(parsed);
+  } catch {
+    const match = content.match(/\{[\s\S]*\}/);
+    if (!match) {
+      return { summary: "", keywords: [] };
+    }
+    return normalizeAssetSummary(JSON.parse(match[0]) as Record<string, unknown>);
+  }
+}
+
+function normalizeAssetSummary(parsed: Record<string, unknown>) {
+  const keywords = Array.isArray(parsed.keywords)
+    ? parsed.keywords
+        .filter((item): item is string => typeof item === "string")
+        .map(normalizeProjectTerm)
+        .filter((term) => isValidProjectTerm(term))
+        .slice(0, maxProjectTerms)
+    : [];
+  return {
+    summary: typeof parsed.summary === "string" ? parsed.summary.trim() : "",
+    keywords,
+  };
+}
+
+function buildAssetTextFallback(extractedText: string) {
+  const keywords = extractNgramTermStats(extractedText, {
+    sizes: [2, 3, 4, 5],
+    minCount: 2,
+    maxItems: 50,
+    filterMostlyNonChinese: true,
+  })
+    .map((item) => item.term)
+    .filter((term) => isValidProjectTerm(term));
+  return {
+    summary: extractedText.slice(0, 300) || "暂无可总结文字",
+    keywords,
+  };
+}
+
+function mergeRecommendedTerms(primary: string[], secondary: string[]) {
+  return Array.from(new Set([...primary, ...secondary].map(normalizeProjectTerm).filter(Boolean))).slice(0, maxProjectTerms);
+}
+
+function parseKeywords(value: string | null) {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function isImageAsset(mimeType: string, extension: string) {
+  return mimeType.startsWith("image/") || [".png", ".jpg", ".jpeg", ".webp"].includes(extension);
 }
 
 async function extractPptxText(buffer: Buffer) {
@@ -484,7 +608,7 @@ export function toFriendlyExtractionError(error: unknown) {
       return "文件可能已加密或受密码保护，暂时无法解析";
     }
     if (/unsupported/i.test(error.message)) {
-      return "暂不支持这个参考资料格式，请上传 PPTX / DOCX / PDF / TXT / MD";
+      return "暂不支持这个参考资料格式，请上传图片 / 文档 / TXT / MD";
     }
   }
   return "参考资料解析失败，请检查文件是否损坏或换一个文件重试";

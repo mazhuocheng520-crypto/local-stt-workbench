@@ -424,12 +424,12 @@ function ProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; di
             ref={inputRef}
             type="file"
             className="hidden"
-            accept=".pptx,.docx,.pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+            accept=".png,.jpg,.jpeg,.webp,.pptx,.docx,.pdf,.txt,.md,image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown"
             onChange={(event) => handleFile(event.target.files?.[0])}
           />
           <Upload className="mx-auto h-7 w-7 text-muted-foreground" />
           <p className="mt-3 font-medium">上传参考资料</p>
-          <p className="mt-1 text-sm text-muted-foreground">支持 PPTX / Word / PDF / TXT / MD，单文件 50MB 内。</p>
+          <p className="mt-1 text-sm text-muted-foreground">支持图片 / Word / PDF / PPTX / TXT / MD，拒绝音视频和压缩包。</p>
           <Button type="button" className="mt-4" disabled={uploadMutation.isPending} onClick={() => inputRef.current?.click()}>
             {uploadMutation.isPending ? "正在解析..." : "选择资料"}
           </Button>
@@ -494,11 +494,33 @@ function ProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; di
                         onEdit={setEditingTerm}
                         onDelete={setDeleteTermTarget}
                       />
-                      <div className="rounded-lg border p-4">
-                        <p className="font-medium">抽取的原文</p>
-                        <p className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                          {asset.extractedTextPreview || "暂无原文预览"}
-                        </p>
+                      <div className="space-y-4">
+                        <div className="rounded-lg border p-4">
+                          <p className="font-medium">AI 总结</p>
+                          <p className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+                            {asset.aiSummary || "暂无总结"}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border p-4">
+                          <p className="font-medium">推荐关键词</p>
+                          {asset.recommendedKeywords.length > 0 ? (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {asset.recommendedKeywords.map((keyword) => (
+                                <span key={keyword} className="rounded-full border px-3 py-1 text-xs">
+                                  {keyword}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="mt-3 text-sm text-muted-foreground">暂无关键词</p>
+                          )}
+                        </div>
+                        <div className="rounded-lg border p-4">
+                          <p className="font-medium">抽取的原文</p>
+                          <p className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+                            {asset.extractedTextPreview || "暂无原文预览"}
+                          </p>
+                        </div>
                       </div>
                     </div>
                   )}
