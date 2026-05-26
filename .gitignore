@@ -10,3 +10,5 @@ data/
 pnpm-debug.log*
 .DS_Store
 artifacts/landing-visual-check/chrome-profile-*/
+.codex-run/
+.playwright-cli/
