@@ -14,6 +14,7 @@ import { registerDictionaryRoutes } from "./routes/dictionaries.js";
 import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
 import { registerErrorReportRoutes } from "./routes/error-reports.js";
 import { registerMetricsRoutes } from "./routes/metrics.js";
+import { registerMediaImportRoutes } from "./routes/media-import.js";
 import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
 import { registerPromptTemplateRoutes } from "./routes/prompt-templates.js";
 import { registerProjectAssetRoutes } from "./routes/project-assets.js";
@@ -87,6 +88,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerErrorCorrectionRoutes(app);
   await registerErrorReportRoutes(app);
   await registerMetricsRoutes(app);
+  await registerMediaImportRoutes(app);
   await registerProjectAssetRoutes(app);
   await registerPersonalMemoryRoutes(app);
   await registerPromptTemplateRoutes(app);

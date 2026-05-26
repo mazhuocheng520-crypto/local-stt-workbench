@@ -18,6 +18,7 @@ export const mediaFiles = sqliteTable("media_files", {
     .references(() => projects.id, { onDelete: "cascade" }),
   originalName: text("original_name").notNull(),
   originalPath: text("original_path").notNull(),
+  sourceUrl: text("source_url"),
   audioPath: text("audio_path"),
   audioSizeBytes: integer("audio_size_bytes"),
   mimeType: text("mime_type").notNull(),

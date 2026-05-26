@@ -62,6 +62,7 @@ export const mediaFileSchema = z.object({
   projectId: z.string().uuid(),
   originalName: z.string(),
   originalPath: z.string(),
+  sourceUrl: z.string().nullable().optional().default(null),
   audioPath: z.string().nullable(),
   audioSizeBytes: z.number().int().nonnegative().nullable().optional().default(null),
   mimeType: z.string(),

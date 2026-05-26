@@ -30,6 +30,12 @@ export function abortMediaConversion(mediaId: string) {
   runningJobs.get(mediaId)?.abortController.abort();
 }
 
+export async function convertMediaNow(mediaId: string) {
+  const abortController = new AbortController();
+  await convertMedia(mediaId, abortController);
+  return db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get() ?? null;
+}
+
 async function convertMedia(mediaId: string, abortController: AbortController) {
   const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
 

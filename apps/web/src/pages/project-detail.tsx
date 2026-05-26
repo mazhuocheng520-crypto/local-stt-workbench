@@ -25,6 +25,7 @@ import {
   getMedia,
   getProject,
   getSettings,
+  importMediaFromUrl,
   listDictionaries,
   listProjectDictionaries,
   listProjectAssets,
@@ -48,6 +49,8 @@ export function ProjectDetailPage() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
   const [projectTab, setProjectTab] = useState<"media" | "assets" | "dictionaries" | "settings">("media");
+  const [importUrl, setImportUrl] = useState("");
+  const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
 
   const projectQuery = useQuery({
     queryKey: ["project", id],
@@ -71,6 +74,26 @@ export function ProjectDetailPage() {
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
     },
     onError: () => setUploadProgress(null),
+  });
+  const importUrlMutation = useMutation({
+    mutationFn: (input: { url: string; overwrite?: boolean }) =>
+      importMediaFromUrl({
+        projectId: id!,
+        url: input.url,
+        overwrite: input.overwrite,
+        autoTranscribe: true,
+        transport: "standard",
+      }),
+    onSuccess: async () => {
+      setImportUrl("");
+      setDuplicateImportUrl(null);
+      await queryClient.invalidateQueries({ queryKey: ["project", id] });
+    },
+    onError: (error) => {
+      if (error instanceof Error && error.message.includes("已存在")) {
+        setDuplicateImportUrl(importUrl.trim());
+      }
+    },
   });
 
   const mediaFiles = projectQuery.data?.mediaFiles ?? [];
@@ -150,7 +173,12 @@ export function ProjectDetailPage() {
               <MediaUploadArea
                 disabled={uploadMutation.isPending}
                 progress={uploadProgress}
+                importUrl={importUrl}
+                importBusy={importUrlMutation.isPending}
+                importError={importUrlMutation.isError ? toUserErrorMessage(importUrlMutation.error, "链接导入失败") : null}
                 onUpload={(file) => uploadMutation.mutate(file)}
+                onImportUrlChange={setImportUrl}
+                onImportUrlSubmit={() => importUrlMutation.mutate({ url: importUrl.trim() })}
               />
               {uploadMutation.isError && (
                 <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传失败，请稍后重试")}</p>
@@ -198,6 +226,15 @@ export function ProjectDetailPage() {
             </>
           )}
         </>
+      )}
+      {duplicateImportUrl && (
+        <ConfirmDialog
+          title="覆盖已有链接？"
+          description="这个链接已经导入过。覆盖导入会重新下载并创建新的转写任务，旧转写记录仍保留。"
+          confirmText="覆盖导入"
+          onCancel={() => setDuplicateImportUrl(null)}
+          onConfirm={() => importUrlMutation.mutate({ url: duplicateImportUrl, overwrite: true })}
+        />
       )}
     </div>
   );
@@ -773,14 +810,26 @@ function formatAssetStatus(status: ProjectAsset["status"]) {
 function MediaUploadArea({
   disabled,
   progress,
+  importUrl,
+  importBusy,
+  importError,
   onUpload,
+  onImportUrlChange,
+  onImportUrlSubmit,
 }: {
   disabled: boolean;
   progress: number | null;
+  importUrl: string;
+  importBusy: boolean;
+  importError: string | null;
   onUpload: (file: File) => void;
+  onImportUrlChange: (value: string) => void;
+  onImportUrlSubmit: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [showUrlImport, setShowUrlImport] = useState(false);
+  const platform = detectUrlPlatformLabel(importUrl);
 
   const handleFile = (file?: File) => {
     if (!file || disabled) {
@@ -817,9 +866,48 @@ function MediaUploadArea({
       <h2 className="mt-4 text-lg font-medium">上传音视频文件</h2>
       <p className="mt-2 text-sm text-muted-foreground">支持 MP4、MOV、MKV、MP3、WAV、M4A，单文件上限 2GB。</p>
       <p className="mt-1 text-xs text-muted-foreground">大文件上传时请保持本页打开，进度条完成前不要刷新页面。</p>
-      <Button type="button" className="mt-5" disabled={disabled} onClick={() => inputRef.current?.click()}>
-        {disabled ? "正在上传..." : "选择文件"}
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" className="mt-5" disabled={disabled || importBusy}>
+            {disabled ? "正在上传..." : importBusy ? "正在下载..." : "新增媒体"}
+            <ChevronDown className="ml-2 h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center">
+          <DropdownMenuItem onSelect={() => inputRef.current?.click()}>本地上传</DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault();
+              setShowUrlImport(true);
+            }}
+          >
+            从链接导入
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {showUrlImport && (
+        <div className="mx-auto mt-5 max-w-2xl rounded-lg border bg-background p-4 text-left">
+          <label className="block">
+            <span className="text-sm font-medium">媒体链接</span>
+            <input
+              className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
+              value={importUrl}
+              placeholder="粘贴抖音 / B 站 / 小宇宙 / 喜马拉雅 / 知乎视频 / YouTube 链接"
+              onChange={(event) => onImportUrlChange(event.target.value)}
+            />
+          </label>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <span className={cn("text-xs", platform ? "text-muted-foreground" : "text-destructive")}>
+              {importUrl.trim() ? platform ? `识别平台：${platform}` : "暂不支持这个链接平台" : "每次只能导入一个链接"}
+            </span>
+            <Button type="button" disabled={!platform || importBusy} onClick={onImportUrlSubmit}>
+              {importBusy ? "下载中..." : "开始下载并转写"}
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">下载和转换状态会显示在下方媒体列表中，完成后自动提交标准转写。</p>
+          {importError && <p className="mt-2 text-sm text-destructive">{importError}</p>}
+        </div>
+      )}
       {progress !== null && (
         <div className="mx-auto mt-5 h-2 w-full max-w-md overflow-hidden rounded bg-muted">
           <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
@@ -827,6 +915,22 @@ function MediaUploadArea({
       )}
     </section>
   );
+}
+
+function detectUrlPlatformLabel(value: string) {
+  let host = "";
+  try {
+    host = new URL(value.trim()).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return value.trim() ? null : "";
+  }
+  if (host.includes("douyin.com") || host.includes("iesdouyin.com") || host.includes("amemv.com")) return "抖音";
+  if (host.includes("bilibili.com") || host === "b23.tv") return "B 站";
+  if (host.includes("xiaoyuzhoufm.com")) return "小宇宙";
+  if (host.includes("ximalaya.com")) return "喜马拉雅";
+  if (host.includes("zhihu.com") || host === "zhi.hu") return "知乎视频";
+  if (host.includes("youtube.com") || host === "youtu.be") return "YouTube";
+  return null;
 }
 
 function MediaRow({

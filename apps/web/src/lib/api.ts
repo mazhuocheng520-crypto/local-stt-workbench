@@ -759,6 +759,22 @@ export function uploadMedia(projectId: string, file: File, onProgress: (progress
   });
 }
 
+export type ImportUrlPlatform = "douyin" | "bilibili" | "xiaoyuzhou" | "ximalaya" | "zhihu" | "youtube";
+
+export async function importMediaFromUrl(input: {
+  projectId: string;
+  url: string;
+  overwrite?: boolean;
+  autoTranscribe?: boolean;
+  transport?: "standard" | "flash";
+}): Promise<MediaFile> {
+  const data = await requestJson<unknown>("/api/media/import-url", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return mediaFileSchema.parse(data);
+}
+
 export function uploadProjectAsset(projectId: string, file: File, onProgress: (progress: number) => void): Promise<ProjectAsset> {
   return new Promise((resolve, reject) => {
     if (file.size > maxProjectAssetUploadBytes) {

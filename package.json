@@ -26,6 +26,11 @@
     "pre-commit": "pnpm typecheck && pnpm lint",
     "pre-push": "pnpm typecheck && pnpm lint && pnpm test"
   },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "youtube-dl-exec"
+    ]
+  },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.7",
     "concurrently": "^9.2.1",
