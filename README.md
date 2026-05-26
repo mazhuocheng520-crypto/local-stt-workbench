@@ -1,5 +1,9 @@
 # 本地录课转写校对工作台
 
+[中文](README.md) | [English](README_EN.md)
+
+DEMO GIF 待补。录制步骤见 [`docs/SCREENSHOTS_TODO.md`](docs/SCREENSHOTS_TODO.md)。
+
 这是一个单机版音视频转写工具：在本机浏览器里创建项目、上传录课或直播录屏，系统自动转成 MP3，调用火山引擎豆包 ASR 转写，然后在工作台里边听边校对，最后导出 Markdown 或 TXT。
 
 ## 系统要求
