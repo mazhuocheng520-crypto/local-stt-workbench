@@ -46,24 +46,28 @@ const featureBlocks = [
     title: "参考资料 + 个人记忆",
     text: "把品牌词、人名、地名、业务背景和常用表达放进记忆中心，校对和 AI 整理时更贴近你的真实语境。",
     image: "/marketing/feature-memory.png",
+    alt: "记忆中心里的参考资料和个人记忆示例",
     aspect: "aspect-[754/239]",
   },
   {
     title: "项目分组管理",
     text: "每组课程、访谈或会议都能单独建项目，资料、音频、术语和转写历史不会混在一起。",
     image: "/marketing/feature-projects.png",
+    alt: "项目列表和项目分组管理界面示例",
     aspect: "aspect-[754/239]",
   },
   {
     title: "工作台式校对",
     text: "转写结果按片段显示，当前播放段高亮，改过的内容保留历史，适合长时间认真处理。",
     image: "/marketing/feature-proofread.png",
+    alt: "边听边改的转写工作台界面示例",
     aspect: "aspect-[754/318]",
   },
   {
     title: "本地数据可控",
     text: "项目元数据保存在本机 SQLite，上传文件留在本机项目目录；只有转写所需音频会按配置走你的服务商。",
     image: "/marketing/feature-local.png",
+    alt: "本地数据保存和项目文件管理示意图",
     aspect: "aspect-[754/318]",
   },
 ] as const;
@@ -87,7 +91,7 @@ export function LandingPage() {
         <section id="product" className="relative overflow-hidden border-b border-border bg-slate-950">
           <img
             src="/marketing/hero-poster.png"
-            alt=""
+            alt="听课记把录音转成可校对逐字稿的界面海报"
             className="absolute inset-y-0 right-0 h-full w-full object-cover opacity-45 sm:opacity-65 lg:w-[72%]"
           />
           <div className="absolute inset-0 bg-[linear-gradient(90deg,#ffffff_0%,rgba(255,255,255,0.95)_34%,rgba(255,255,255,0.58)_58%,rgba(255,255,255,0.12)_100%)] dark:bg-[linear-gradient(90deg,hsl(var(--background))_0%,hsl(var(--background)/0.92)_34%,hsl(var(--background)/0.62)_58%,hsl(var(--background)/0.14)_100%)]" />
@@ -190,7 +194,7 @@ export function LandingPage() {
                 <div className={imageOnLeft ? "lg:order-1" : undefined}>
                   <img
                     src={item.image}
-                    alt=""
+                    alt={item.alt}
                     className={`${item.aspect} w-full rounded-xl border border-indigo-100/70 object-cover shadow-lg shadow-indigo-950/10 dark:border-white/10`}
                     loading="lazy"
                   />

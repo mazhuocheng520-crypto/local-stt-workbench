@@ -11,7 +11,7 @@ export function MarketingLayout({ children }: PropsWithChildren) {
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
           <Link to="/" className="flex min-w-0 items-center gap-2 sm:gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-border sm:h-10 sm:w-10">
-              <img src="/marketing/brand-mark.png" alt="" className="h-full w-full object-cover" />
+              <img src="/marketing/brand-mark.png" alt="听课记标志" className="h-full w-full object-cover" />
             </span>
             <span className="truncate text-sm font-semibold tracking-normal sm:text-base">听课记 · 本地版</span>
           </Link>
