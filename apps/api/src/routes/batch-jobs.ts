@@ -1,7 +1,10 @@
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { cancelBatchJob, createBatchJob, listBatchJobs, retryBatchJob } from "../services/batch-jobs.js";
+import { cancelBatchJob, createBatchJob, getBatchExportDownload, listBatchJobs, retryBatchJob } from "../services/batch-jobs.js";
 import { createAuditLog } from "../services/audit.js";
+import { notFound } from "../http/errors.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
@@ -55,5 +58,25 @@ export async function registerBatchJobRoutes(app: FastifyInstance) {
       changes: { retryOf: params.id, type: job.type, total: job.total },
     });
     return reply.code(201).send(job);
+  });
+
+  app.get("/api/batch-jobs/:id/download", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    const result = getBatchExportDownload(params.id);
+    try {
+      await stat(result.filePath);
+    } catch {
+      throw notFound("批量导出文件不存在，请重新导出");
+    }
+    createAuditLog({
+      action: "export",
+      entityType: "batch_job",
+      entityId: params.id,
+      changes: { filename: result.filename, exportedFiles: result.exportedFiles },
+    });
+    return reply
+      .type(result.contentType)
+      .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`)
+      .send(createReadStream(result.filePath));
   });
 }

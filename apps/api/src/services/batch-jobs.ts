@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { desc, eq } from "drizzle-orm";
+import PizZip from "pizzip";
+import { dataDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { batchJobs } from "../db/schema.js";
 import { notFound } from "../http/errors.js";
@@ -14,6 +18,28 @@ type BatchPayload = {
   mediaIds?: string[];
   jobIds?: string[];
   format?: "md" | "txt" | "srt" | "vtt";
+  result?: BatchExportResult;
+  failures?: BatchFailure[];
+};
+
+type BatchFailure = {
+  itemId: string;
+  message: string;
+};
+
+type BatchExportFile = {
+  jobId: string;
+  filename: string;
+  content: string;
+};
+
+type BatchExportResult = {
+  filename: string;
+  filePath: string;
+  contentType: "application/zip";
+  sizeBytes: number;
+  exportedFiles: number;
+  createdAt: string;
 };
 
 const concurrencyByType: Record<BatchType, number> = {
@@ -64,7 +90,22 @@ export function cancelBatchJob(id: string) {
 
 export function retryBatchJob(id: string) {
   const job = getBatchJob(id);
-  return createBatchJob(job.type, parsePayload(job.payloadJson));
+  const payload = parsePayload(job.payloadJson);
+  return createBatchJob(job.type, {
+    mediaIds: payload.mediaIds,
+    jobIds: payload.jobIds,
+    format: payload.format,
+  });
+}
+
+export function getBatchExportDownload(id: string) {
+  const job = getBatchJob(id);
+  const payload = parsePayload(job.payloadJson);
+  const result = payload.result;
+  if (job.type !== "export" || !result) {
+    throw notFound("批量导出结果不存在");
+  }
+  return result;
 }
 
 async function processBatchJob(id: string) {
@@ -77,6 +118,8 @@ async function processBatchJob(id: string) {
   const items = listPayloadItems(job.type, payload);
   let done = 0;
   let failed = 0;
+  const failures: BatchFailure[] = [];
+  const exportFiles: BatchExportFile[] = [];
 
   await runWithConcurrency(items, concurrencyByType[job.type], async (itemId) => {
     if (getBatchJob(id).status === "cancelled") {
@@ -86,13 +129,15 @@ async function processBatchJob(id: string) {
       if (job.type === "transcribe") {
         await createTranscriptJob(itemId, "standard");
       } else if (job.type === "export") {
-        exportTranscriptJob(itemId, payload.format ?? "md");
+        const result = exportTranscriptJob(itemId, payload.format ?? "md");
+        exportFiles.push({ jobId: itemId, filename: result.filename, content: result.content });
       } else if (job.type === "delete") {
         softDeleteMedia(itemId);
       }
       done += 1;
-    } catch {
+    } catch (error) {
       failed += 1;
+      failures.push({ itemId, message: error instanceof Error ? error.message : "未知错误" });
     } finally {
       db.update(batchJobs)
         .set({ done, failed, updatedAt: nowIso() })
@@ -105,6 +150,14 @@ async function processBatchJob(id: string) {
   if (latest.status === "cancelled") {
     return;
   }
+  const nextPayload: BatchPayload = { ...payload };
+  if (failures.length > 0) {
+    nextPayload.failures = failures;
+  }
+  if (job.type === "export" && exportFiles.length > 0) {
+    nextPayload.result = await writeBatchExportZip(id, payload.format ?? "md", exportFiles);
+  }
+  updateBatchPayload(id, nextPayload);
   updateBatchStatus(id, failed > 0 ? "failed" : "succeeded", done, failed);
 }
 
@@ -114,6 +167,16 @@ function updateBatchStatus(id: string, status: BatchStatus, done?: number, faile
       status,
       done: done ?? undefined,
       failed: failed ?? undefined,
+      updatedAt: nowIso(),
+    })
+    .where(eq(batchJobs.id, id))
+    .run();
+}
+
+function updateBatchPayload(id: string, payload: BatchPayload) {
+  db.update(batchJobs)
+    .set({
+      payloadJson: JSON.stringify(payload),
       updatedAt: nowIso(),
     })
     .where(eq(batchJobs.id, id))
@@ -133,6 +196,56 @@ function listPayloadItems(type: BatchType, payload: BatchPayload) {
     return payload.jobIds ?? [];
   }
   return payload.mediaIds ?? [];
+}
+
+async function writeBatchExportZip(batchId: string, format: NonNullable<BatchPayload["format"]>, files: BatchExportFile[]) {
+  const outputDir = join(dataDir, "batch-exports");
+  await mkdir(outputDir, { recursive: true });
+
+  const zip = new PizZip();
+  const usedNames = new Set<string>();
+  for (const file of files) {
+    zip.file(uniqueZipName(usedNames, file.filename), file.content);
+  }
+
+  const buffer = zip.generate({ type: "nodebuffer", compression: "DEFLATE" });
+  const filename = `batch-export-${format}-${formatDateForFilename(new Date())}.zip`;
+  const filePath = join(outputDir, `${batchId}.zip`);
+  await writeFile(filePath, buffer);
+  const fileStat = await stat(filePath);
+
+  return {
+    filename,
+    filePath,
+    contentType: "application/zip" as const,
+    sizeBytes: fileStat.size,
+    exportedFiles: files.length,
+    createdAt: nowIso(),
+  };
+}
+
+function uniqueZipName(usedNames: Set<string>, filename: string) {
+  const safeName = basename(filename).replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_") || "export.md";
+  if (!usedNames.has(safeName)) {
+    usedNames.add(safeName);
+    return safeName;
+  }
+
+  const dotIndex = safeName.lastIndexOf(".");
+  const base = dotIndex > 0 ? safeName.slice(0, dotIndex) : safeName;
+  const extension = dotIndex > 0 ? safeName.slice(dotIndex) : "";
+  let index = 2;
+  while (usedNames.has(`${base}-${index}${extension}`)) {
+    index += 1;
+  }
+  const nextName = `${base}-${index}${extension}`;
+  usedNames.add(nextName);
+  return nextName;
+}
+
+function formatDateForFilename(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
 }
 
 async function runWithConcurrency<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>) {

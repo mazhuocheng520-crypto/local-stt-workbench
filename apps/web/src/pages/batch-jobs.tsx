@@ -46,8 +46,9 @@ export function BatchJobsPage() {
           <div className="divide-y">
             {jobs.map((job) => {
               const percent = job.total > 0 ? Math.round(((job.done + job.failed) / job.total) * 100) : 0;
+              const payload = parseBatchPayload(job.payloadJson);
               return (
-                <article key={job.id} className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_220px] md:items-center">
+                <article key={job.id} className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_240px] md:items-center">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="font-medium">{formatBatchType(job.type)}</h2>
@@ -58,11 +59,35 @@ export function BatchJobsPage() {
                     <p className="mt-1 text-sm text-muted-foreground">
                       已完成 {job.done} / 失败 {job.failed} / 总计 {job.total}
                     </p>
+                    {payload.result && (
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        已生成 {payload.result.exportedFiles} 个文件的 zip：{payload.result.filename}（{formatBytes(payload.result.sizeBytes)}）
+                      </p>
+                    )}
+                    {payload.failures && payload.failures.length > 0 && (
+                      <details className="mt-2 rounded-md border bg-background p-3 text-sm">
+                        <summary className="cursor-pointer font-medium">查看失败详情（{payload.failures.length} 条）</summary>
+                        <ul className="mt-2 space-y-1 text-muted-foreground">
+                          {payload.failures.slice(0, 10).map((failure) => (
+                            <li key={failure.itemId}>
+                              {failure.itemId}：{failure.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                     <div className="mt-3 h-2 rounded-full bg-muted">
                       <div className="h-2 rounded-full bg-primary" style={{ width: `${percent}%` }} />
                     </div>
                   </div>
                   <div className="flex flex-wrap justify-start gap-2 md:justify-end">
+                    {job.type === "export" && payload.result && (
+                      <Button asChild type="button" size="sm">
+                        <a href={`/api/batch-jobs/${job.id}/download`} download>
+                          下载 zip
+                        </a>
+                      </Button>
+                    )}
                     {(job.status === "pending" || job.status === "running") && (
                       <Button type="button" variant="outline" size="sm" onClick={() => cancelMutation.mutate(job.id)}>
                         取消
@@ -97,4 +122,34 @@ function formatBatchStatus(status: string) {
   if (status === "succeeded") return "已完成";
   if (status === "cancelled") return "已取消";
   return "有失败";
+}
+
+type BatchPayloadView = {
+  result?: {
+    filename: string;
+    sizeBytes: number;
+    exportedFiles: number;
+  };
+  failures?: Array<{
+    itemId: string;
+    message: string;
+  }>;
+};
+
+function parseBatchPayload(payloadJson: string): BatchPayloadView {
+  try {
+    return JSON.parse(payloadJson) as BatchPayloadView;
+  } catch {
+    return {};
+  }
+}
+
+function formatBytes(bytes: number) {
+  if (bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB"];
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** exponent;
+  return `${value.toFixed(value >= 10 || exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 }
