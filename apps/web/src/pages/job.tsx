@@ -1535,6 +1535,8 @@ function ContinuousRevisionArticle({
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
   onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
+  const isMobile = useMediaQuery("(max-width: 768px)");
+
   if (loading || revision.status === "pending" || revision.status === "running") {
     return <p className="p-4 text-sm text-muted-foreground">AI 整理中...</p>;
   }
@@ -1555,7 +1557,10 @@ function ContinuousRevisionArticle({
         const segment = segmentById.get(item.segmentId);
         const flagged = hallucinationBySegmentId.has(item.segmentId);
         return (
-          <span key={`${item.segmentId}-${index}`} className="group relative inline">
+          <span
+            key={`${item.segmentId}-${index}`}
+            className={cn("group relative", flagged && isMobile ? "my-2 inline-flex max-w-full flex-col rounded-md" : "inline")}
+          >
             <button
             type="button"
             className={cn(
@@ -1568,14 +1573,20 @@ function ContinuousRevisionArticle({
             {item.revisedText}
             </button>
             {flagged && (
-              <span className="absolute -top-8 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover px-1 py-1 text-xs shadow group-hover:inline-flex">
-                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
+              <span
+                className={cn(
+                  isMobile
+                    ? "mt-1 flex flex-wrap gap-2 rounded-md border bg-popover p-1 text-sm shadow-sm"
+                    : "absolute -top-10 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover p-1 text-xs shadow group-hover:inline-flex"
+                )}
+              >
+                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
                   ✓ 接受
                 </button>
-                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
+                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
                   ✗ 拒绝
                 </button>
-                <button type="button" className="rounded px-2 py-1 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
+                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
                   重新生成
                 </button>
               </span>
@@ -1585,6 +1596,23 @@ function ContinuousRevisionArticle({
       })}
     </article>
   );
+}
+
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => (typeof window === "undefined" ? false : window.matchMedia(query).matches));
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
 }
 
 function SegmentRow({
