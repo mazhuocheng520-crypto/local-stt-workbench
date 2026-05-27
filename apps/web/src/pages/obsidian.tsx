@@ -24,7 +24,7 @@ export function ObsidianPage() {
     includeHighlights: true,
     appendDailyNote: false,
   });
-  useDocumentTitle("Obsidian 同步");
+  useDocumentTitle("本地笔记同步");
 
   useEffect(() => {
     const config = configQuery.data;
@@ -38,7 +38,7 @@ export function ObsidianPage() {
   const saveMutation = useMutation({
     mutationFn: () => saveObsidianConfig({ vaultPath, subfolder, autoSyncEnabled, syncOptions: options }),
     onSuccess: async () => {
-      toast({ tone: "success", message: "Obsidian 配置已保存" });
+      toast({ tone: "success", message: "本地笔记同步配置已保存" });
       await queryClient.invalidateQueries({ queryKey: ["obsidian-config"] });
     },
     onError: () => toast({ tone: "error", message: "配置保存失败" }),
@@ -74,8 +74,10 @@ export function ObsidianPage() {
   return (
     <div className="space-y-4 animate-fade-in">
       <header className="rounded-lg border bg-card p-4">
-        <h1 className="text-2xl font-semibold">Obsidian 同步</h1>
-        <p className="mt-1 text-sm text-muted-foreground">把转写结果写入本地笔记本文件夹 (Vault)，并自动添加笔记属性 (YAML) 和双向链接 (Wiki)。</p>
+        <h1 className="text-2xl font-semibold">本地笔记同步</h1>
+        <p className="mt-1 text-base text-muted-foreground">
+          同步到本地笔记软件。把转写结果写入笔记本文件夹 <span className="text-sm">(Vault)</span>，并保留笔记属性 <span className="text-sm">(YAML)</span> 和双向链接 <span className="text-sm">(Wiki)</span>。
+        </p>
       </header>
 
       <section className="space-y-4 rounded-lg border bg-card p-4">

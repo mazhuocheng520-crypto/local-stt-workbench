@@ -168,7 +168,7 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           active={location.pathname.startsWith("/app/obsidian")}
           to="/app/obsidian"
           onNavigate={onNavigate}
-          title="Obsidian 同步"
+          title="本地笔记同步"
           icon={<Cloud className="h-4 w-4" />}
         />
         <ThemeSwitcher compact={collapsed} />
