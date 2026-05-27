@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
+import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
+import { useToast } from "@/lib/toast";
 import {
   bulkProjectTermsToDictionary,
   createBatchJob,
@@ -50,11 +52,13 @@ const flashTooltip = "极速转写返回更快，仅支持 ≤90分钟 且 ≤80
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
   const [projectTab, setProjectTab] = useState<"media" | "assets" | "settings">("media");
   const [batchMode, setBatchMode] = useState(false);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
+  const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
   const [importUrl, setImportUrl] = useState("");
   const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
 
@@ -114,14 +118,23 @@ export function ProjectDetailPage() {
       return createBatchJob({ type: input.type, mediaIds: selectedMediaIds });
     },
     onSuccess: async () => {
+      setBatchDeleteConfirmOpen(false);
       setSelectedMediaIds([]);
       setBatchMode(false);
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
       await queryClient.invalidateQueries({ queryKey: ["batch-jobs"] });
     },
+    onError: (error) => {
+      setBatchDeleteConfirmOpen(false);
+      toast({ tone: "error", message: toUserErrorMessage(error, "批量操作失败") });
+    },
   });
 
   const mediaFiles = projectQuery.data?.mediaFiles ?? [];
+  const selectedMediaFiles = useMemo(
+    () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
+    [mediaFiles, selectedMediaIds]
+  );
   const standardReady = isStandardConfigured(settingsQuery.data?.settings ?? {});
   const commonDictionaries = useMemo(
     () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common" && dictionary.enabled),
@@ -251,7 +264,7 @@ export function ProjectDetailPage() {
                           variant="outline"
                           size="sm"
                           disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
-                          onClick={() => batchMutation.mutate({ type: "delete" })}
+                          onClick={() => setBatchDeleteConfirmOpen(true)}
                         >
                           批量删除
                         </Button>
@@ -302,8 +315,24 @@ export function ProjectDetailPage() {
           onConfirm={() => importUrlMutation.mutate({ url: duplicateImportUrl, overwrite: true })}
         />
       )}
+      {batchDeleteConfirmOpen && (
+        <SimpleConfirmDialog
+          title={`确认删除 ${selectedMediaFiles.length} 个媒体文件？`}
+          description={buildBatchDeleteDescription(selectedMediaFiles)}
+          busy={batchMutation.isPending}
+          confirmLabel="确认删除"
+          onCancel={() => setBatchDeleteConfirmOpen(false)}
+          onConfirm={() => batchMutation.mutate({ type: "delete" })}
+        />
+      )}
     </div>
   );
+}
+
+function buildBatchDeleteDescription(files: MediaFile[]) {
+  const names = files.slice(0, 5).map((file) => file.originalName || file.id);
+  const suffix = files.length > 5 ? ` 等 ${files.length} 个文件` : "";
+  return `即将删除 ${files.length} 个媒体文件，操作不可恢复。将删除：${names.join("、")}${suffix}。`;
 }
 
 function ProjectFlowTrail({
