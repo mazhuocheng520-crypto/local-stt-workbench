@@ -14,6 +14,7 @@ import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } fr
 import { normalizeLlmError, volcengineLlmProvider } from "./llm-provider.js";
 
 export const projectAssetMaxBytes = 50 * 1024 * 1024;
+export const imageOcrPendingSummary = "图片 OCR 识字暂未接入；已保存图片，暂不提取关键词。";
 
 const supportedAssetMimeTypes = new Set([
   "application/pdf",
@@ -88,6 +89,21 @@ export async function extractProjectAsset(assetId: string) {
     .run();
 
   try {
+    if (isImageAsset(asset.mimeType, extname(asset.originalName).toLowerCase())) {
+      db.update(projectAssets)
+        .set({
+          status: "parsed",
+          extractedText: null,
+          aiSummary: imageOcrPendingSummary,
+          recommendedKeywordsJson: JSON.stringify([]),
+          errorMessage: null,
+          updatedAt: nowIso(),
+        })
+        .where(eq(projectAssets.id, assetId))
+        .run();
+      return getAssetDetail(assetId);
+    }
+
     const extractedText = normalizeExtractedText(await extractTextFromFile(asset.originalPath, asset.mimeType));
     const aiResult = await summarizeAssetText(extractedText);
     const terms = mergeRecommendedTerms(
@@ -406,7 +422,7 @@ function upsertExtractedTerm(
 export async function extractTextFromFile(path: string, mimeType: string) {
   const extension = extname(path).toLowerCase();
   if (isImageAsset(mimeType, extension)) {
-    throw unsupportedMediaType("图片 OCR 暂未配置，Phase 3 已接受图片上传但需要后续接入 OCR 服务");
+    return "";
   }
 
   if (mimeType === "application/pdf" || extension === ".pdf") {

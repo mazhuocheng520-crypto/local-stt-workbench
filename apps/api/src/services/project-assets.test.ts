@@ -4,6 +4,7 @@ vi.mock("../db/client.js", () => ({ db: {} }));
 
 import {
   assertSupportedProjectAsset,
+  imageOcrPendingSummary,
   isValidProjectTerm,
   normalizeExtractedText,
   normalizeProjectTerm,
@@ -38,5 +39,10 @@ describe("project-assets pure helpers", () => {
     expect(toFriendlyExtractionError(new Error("password required"))).toContain("加密");
     expect(toFriendlyExtractionError(new Error("unsupported file"))).toContain("暂不支持");
     expect(toFriendlyExtractionError(new Error("broken zip"))).toContain("解析失败");
+  });
+
+  it("图片资料明确标记为暂不提词", () => {
+    expect(imageOcrPendingSummary).toContain("OCR");
+    expect(imageOcrPendingSummary).toContain("暂不提取关键词");
   });
 });

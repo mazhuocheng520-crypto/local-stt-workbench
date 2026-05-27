@@ -682,6 +682,7 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
           <Upload className="mx-auto h-7 w-7 text-muted-foreground" />
           <p className="mt-3 font-medium">上传参考资料</p>
           <p className="mt-1 text-sm text-muted-foreground">支持图片 / Word / PDF / PPTX / TXT / MD，拒绝音视频和压缩包。</p>
+          <p className="mt-1 text-sm text-muted-foreground">图片 OCR 识字暂未接入；图片可先保存，暂不提取关键词。</p>
           <Button type="button" className="mt-4" disabled={uploadMutation.isPending} onClick={() => inputRef.current?.click()}>
             {uploadMutation.isPending ? "正在解析..." : "选择资料"}
           </Button>
