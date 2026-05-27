@@ -1,4 +1,6 @@
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -15,8 +17,40 @@ let databaseClosed = false;
 export const db = drizzle(sqlite, { schema });
 
 export function applyMigrations() {
+  markSoftDeleteMigrationAppliedIfPartiallyPresent();
   migrate(db, { migrationsFolder: migrationsDir });
   applyCompatMigrations();
+}
+
+function markSoftDeleteMigrationAppliedIfPartiallyPresent() {
+  if (!tableExists("__drizzle_migrations")) {
+    return;
+  }
+
+  const softDeleteColumns = [
+    ["media_files", "deleted_at", "text"],
+    ["projects", "deleted_at", "text"],
+    ["transcript_jobs", "progress_percent", "integer"],
+    ["transcript_jobs", "progress_message", "text"],
+    ["transcript_jobs", "deleted_at", "text"],
+  ] as const;
+
+  const hasPartialMigration = softDeleteColumns.some(([tableName, columnName]) => columnExists(tableName, columnName));
+  if (!hasPartialMigration) {
+    return;
+  }
+
+  for (const [tableName, columnName, definition] of softDeleteColumns) {
+    addColumnIfMissing(tableName, columnName, definition);
+  }
+
+  const hash = createHash("sha256")
+    .update(readFileSync(join(migrationsDir, "0008_freezing_swordsman.sql"), "utf8"))
+    .digest("hex");
+  const applied = sqlite.prepare("SELECT 1 FROM __drizzle_migrations WHERE hash = ?").get(hash);
+  if (!applied) {
+    sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1779883078073);
+  }
 }
 
 function applyCompatMigrations() {
@@ -284,12 +318,21 @@ function applyCompatMigrations() {
 }
 
 function addColumnIfMissing(tableName: string, columnName: string, definition: string) {
-  const rows = sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
-  if (rows.some((row) => row.name === columnName)) {
+  if (columnExists(tableName, columnName)) {
     return;
   }
 
   sqlite.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+}
+
+function tableExists(tableName: string) {
+  const row = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tableName);
+  return Boolean(row);
+}
+
+function columnExists(tableName: string, columnName: string) {
+  const rows = sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  return rows.some((row) => row.name === columnName);
 }
 
 // 定期执行 WAL checkpoint，防止文件膨胀
