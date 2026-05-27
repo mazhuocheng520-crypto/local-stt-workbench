@@ -130,6 +130,16 @@ export function ProjectDetailPage() {
       }
       return createBatchJob({ type: input.type, mediaIds: selectedMediaIds });
     },
+    onMutate: (input) => {
+      const count = selectedMediaIds.length;
+      const message =
+        input.type === "transcribe"
+          ? `已创建批量转写任务，共 ${count} 个文件。长音频可能需要几分钟。`
+          : input.type === "export"
+            ? `已创建批量导出任务，通常 1 分钟内生成 zip。`
+            : `已创建批量删除任务，共 ${count} 个文件。`;
+      toast({ tone: "info", message });
+    },
     onSuccess: async () => {
       setBatchDeleteConfirmOpen(false);
       setSelectedMediaIds([]);

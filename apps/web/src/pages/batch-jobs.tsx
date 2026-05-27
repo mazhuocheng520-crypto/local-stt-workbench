@@ -98,6 +98,7 @@ export function BatchJobsPage() {
                     <p className="mt-1 text-sm text-muted-foreground">
                       已完成 {job.done} / 失败 {job.failed} / 总计 {job.total}
                     </p>
+                    <p className="mt-1 text-sm text-muted-foreground">{describeBatchWait(job)}</p>
                     {payload.result && (
                       <p className="mt-1 text-sm text-muted-foreground">
                         已生成 {payload.result.exportedFiles} 个文件的 zip：{payload.result.filename}（{formatBytes(payload.result.sizeBytes)}）
@@ -163,6 +164,31 @@ function formatBatchStatus(status: string) {
   return "有失败";
 }
 
+function describeBatchWait(job: { status: string; type: string; createdAt: string; done: number; failed: number; total: number }) {
+  if (job.status === "succeeded") {
+    return "任务已完成，导出任务可以在右侧下载结果。";
+  }
+  if (job.status === "failed") {
+    return "任务有失败项，可以展开失败详情后重试。";
+  }
+  if (job.status === "cancelled") {
+    return "任务已取消，没有继续处理。";
+  }
+
+  const processed = job.done + job.failed;
+  const elapsedSec = Math.max(0, Math.round((Date.now() - Date.parse(job.createdAt)) / 1000));
+  const hint =
+    job.type === "transcribe"
+      ? "转写要看音频长度，长音频可能需要几分钟。"
+      : job.type === "export"
+        ? "导出通常 1 分钟内生成 zip 文件。"
+        : job.type === "delete"
+          ? "删除通常几十秒内完成。"
+          : "上传速度取决于文件大小和网络。";
+
+  return `正在处理 ${processed}/${job.total}，已等待 ${formatElapsed(elapsedSec)}。${hint}`;
+}
+
 type BatchPayloadView = {
   result?: {
     filename: string;
@@ -191,4 +217,13 @@ function formatBytes(bytes: number) {
   const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** exponent;
   return `${value.toFixed(value >= 10 || exponent === 0 ? 0 : 1)} ${units[exponent]}`;
+}
+
+function formatElapsed(seconds: number) {
+  if (seconds < 60) {
+    return `${Math.max(1, seconds)} 秒`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const remain = seconds % 60;
+  return remain > 0 ? `${minutes} 分 ${remain} 秒` : `${minutes} 分钟`;
 }

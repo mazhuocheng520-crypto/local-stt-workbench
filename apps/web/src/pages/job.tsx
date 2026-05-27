@@ -394,6 +394,9 @@ export function JobPage() {
 
   const exportMutation = useMutation({
     mutationFn: (format: TranscriptExportFormat) => exportJobFile(id!, format, exportPreference.options),
+    onMutate: (format) => {
+      toast({ tone: "info", message: `正在准备 ${formatExportName(format)} 导出，通常 10 秒内开始下载。` });
+    },
     onSuccess: ({ blob, filename }) => {
       triggerBrowserDownload(blob, filename);
       toast({ tone: "success", message: "导出文件已开始下载" });
@@ -406,6 +409,9 @@ export function JobPage() {
   const exportSelectedMutation = useMutation({
     mutationFn: async (preference: ExportPreference) =>
       Promise.all(preference.formats.map((format) => exportJobFile(id!, format, preference.options))),
+    onMutate: (preference) => {
+      toast({ tone: "info", message: `正在导出 ${preference.formats.length} 个文件，通常 30 秒内开始下载。` });
+    },
     onSuccess: (files) => {
       for (const file of files) {
         triggerBrowserDownload(file.blob, file.filename);
@@ -417,6 +423,9 @@ export function JobPage() {
 
   const obsidianSyncMutation = useMutation({
     mutationFn: () => syncJobToObsidian(id!),
+    onMutate: () => {
+      toast({ tone: "info", message: "正在同步到本地笔记软件，通常 30 秒内完成。" });
+    },
     onSuccess: (result) => {
       toast({ tone: "success", message: `已同步到 Obsidian：${result.path}` });
     },
@@ -427,7 +436,7 @@ export function JobPage() {
 
   const estimateMutation = useMutation({
     mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode),
-    onMutate: () => toast({ tone: "info", message: "正在估算 AI 校对费用..." }),
+    onMutate: () => toast({ tone: "info", message: "正在估算 AI 整理费用，通常几秒内完成。" }),
     onSuccess: (_estimate, request) => {
       if (request.confirm) {
         setPendingTemplateId(request.templateId ?? null);
@@ -441,10 +450,10 @@ export function JobPage() {
   const fullRevisionMutation = useMutation({
     mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string }) =>
       createFullRevision(id!, input.mode, input.templateId),
-    onMutate: () => toast({ tone: "info", message: "正在创建 AI 校对任务..." }),
+    onMutate: () => toast({ tone: "info", message: "正在创建 AI 整理任务，完成后会自动刷新。" }),
     onSuccess: async () => {
       setEstimateOpen(false);
-      toast({ tone: "info", message: "AI 校对中，请稍等。完成后会自动显示修订对比。" });
+      toast({ tone: "info", message: "AI 整理中，通常约 30 秒，长音频会更久。完成后会自动显示对比。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 校对创建失败") }),
@@ -453,10 +462,10 @@ export function JobPage() {
   const segmentRevisionMutation = useMutation({
     mutationFn: (input: { segmentId: string; mode: Exclude<TranscriptRevisionMode, "summary"> }) =>
       createSegmentRevision(input.segmentId, input.mode),
-    onMutate: () => toast({ tone: "info", message: "正在校对此段..." }),
+    onMutate: () => toast({ tone: "info", message: "正在整理这一段，通常 10 秒内完成。" }),
     onSuccess: async () => {
       setSegmentRevisionTarget(null);
-      toast({ tone: "info", message: "单段校对中，请稍等。" });
+      toast({ tone: "info", message: "单段整理中，请稍等。完成后会自动显示结果。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "单段校对失败") }),

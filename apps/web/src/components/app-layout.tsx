@@ -322,7 +322,8 @@ export function AppLayout() {
               to="/app/batch-jobs"
               className="fixed bottom-4 right-4 z-50 rounded-lg border bg-card px-4 py-3 text-sm shadow-lg hover:bg-accent"
             >
-              批处理进行中：{activeBatchJob.done + activeBatchJob.failed}/{activeBatchJob.total}
+              <span className="block font-medium">批处理进行中：{activeBatchJob.done + activeBatchJob.failed}/{activeBatchJob.total}</span>
+              <span className="mt-1 block text-sm text-muted-foreground">可离开本页，结果会在批处理页保留。</span>
             </Link>
           )}
         </div>
