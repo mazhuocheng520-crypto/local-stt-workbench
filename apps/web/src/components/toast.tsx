@@ -29,6 +29,7 @@ function defaultDuration(tone: ToastTone) {
 
 export function ToastProvider({ children }: PropsWithChildren) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const [comfortableToast, setComfortableToast] = useState(false);
   const timers = useRef(new Map<string, number>());
 
   const dismiss = useCallback((id: string) => {
@@ -65,10 +66,31 @@ export function ToastProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    const update = () => {
+      const fontScale = root.style.getPropertyValue("--font-scale").trim() || "1";
+      setComfortableToast(root.classList.contains("high-contrast-text") || fontScale !== "1");
+    };
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(root, { attributes: true, attributeFilter: ["class", "style"] });
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="fixed bottom-5 right-5 z-[80] flex w-[min(360px,calc(100vw-32px))] flex-col gap-2" role="status" aria-live="polite">
+      <div
+        className={cn(
+          "fixed z-[80] flex flex-col gap-2",
+          comfortableToast
+            ? "left-1/2 top-5 w-[min(520px,calc(100vw-32px))] -translate-x-1/2"
+            : "bottom-5 right-5 w-[min(360px,calc(100vw-32px))]"
+        )}
+        role="status"
+        aria-live="polite"
+      >
         {items.map((item) => {
           const Icon = iconMap[item.tone];
           return (
