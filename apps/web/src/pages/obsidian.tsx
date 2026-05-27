@@ -5,11 +5,16 @@ import { getObsidianConfig, saveObsidianConfig, syncAllToObsidian } from "@/lib/
 import { useToast } from "@/lib/toast";
 import { useDocumentTitle } from "./_shared";
 
+type DirectoryPickerWindow = Window & {
+  showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<{ name: string }>;
+};
+
 export function ObsidianPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const configQuery = useQuery({ queryKey: ["obsidian-config"], queryFn: getObsidianConfig });
   const [vaultPath, setVaultPath] = useState("");
+  const [pickedVaultName, setPickedVaultName] = useState("");
   const [subfolder, setSubfolder] = useState("听课记/");
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
   const [options, setOptions] = useState({
@@ -45,6 +50,27 @@ export function ObsidianPage() {
     onError: () => toast({ tone: "error", message: "同步失败，请检查笔记本文件夹路径和权限" }),
   });
 
+  const pickVaultDirectory = async () => {
+    const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
+    if (!picker) {
+      toast({ tone: "info", message: "当前浏览器不支持文件夹选择，请手动填写完整路径" });
+      return;
+    }
+    try {
+      const directory = await picker({ mode: "readwrite" });
+      setPickedVaultName(directory.name);
+      if (!vaultPath.trim()) {
+        setVaultPath(directory.name);
+      }
+      toast({ tone: "info", message: `已选择 ${directory.name}，请确认下面是完整 Windows 路径` });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
+      toast({ tone: "error", message: "没有拿到文件夹权限，请重试或手动填写路径" });
+    }
+  };
+
   return (
     <div className="space-y-4 animate-fade-in">
       <header className="rounded-lg border bg-card p-4">
@@ -62,6 +88,16 @@ export function ObsidianPage() {
             placeholder="例如：C:\\Users\\Admin\\Documents\\ObsidianVault"
           />
         </label>
+        <div className="flex flex-wrap items-center gap-3 rounded-md border bg-background p-3 text-sm">
+          <Button type="button" variant="outline" onClick={pickVaultDirectory}>
+            选择文件夹
+          </Button>
+          <p className="text-muted-foreground">
+            {pickedVaultName
+              ? `浏览器已确认选择「${pickedVaultName}」。出于安全限制，仍请确认上面的完整路径。`
+              : "支持的浏览器会弹出文件夹选择；如果只显示文件夹名，请手动补全 C:\\ 开头的完整路径。"}
+          </p>
+        </div>
         <label className="block text-sm font-medium">
           子文件夹
           <input
