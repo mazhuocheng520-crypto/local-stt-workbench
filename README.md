@@ -1,21 +1,45 @@
-# 本地录课转写校对工作台
+# 听课记 local-stt-workbench
 
-[中文](README.md) | [English](README_EN.md)
+[English version](README.en.md) · [文档站](docs-site/index.md) · [更新日志](CHANGELOG.md)
 
-DEMO GIF 待补。录制步骤见 [`docs/SCREENSHOTS_TODO.md`](docs/SCREENSHOTS_TODO.md)。
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![Node.js](https://img.shields.io/badge/Node.js-20.x-339933.svg)
+![pnpm](https://img.shields.io/badge/pnpm-10.x-F69220.svg)
+![Tests](https://img.shields.io/badge/tests-Vitest%20%2B%20Playwright-4f46e5.svg)
 
-这是一个单机版音视频转写工具：在本机浏览器里创建项目、上传录课或直播录屏，系统自动转成 MP3，调用火山引擎豆包 ASR 转写，然后在工作台里边听边校对，最后导出 Markdown 或 TXT。
+听课记是一个本地优先的音视频转写、校对和笔记整理工作台。它在你的电脑里管理项目、上传录音或视频、转成 MP3、调用豆包语音识别生成逐字稿，再让你边听边改、导出笔记格式，或同步到 Obsidian 本地笔记文件夹。
+
+![听课记首页桌面截图](artifacts/m6-home-desktop.png)
+
+## 适合谁
+
+- 老师、学生、访谈整理者：把长录音变成可校对的逐字稿。
+- 内容创作者：从课程、直播、会议录屏中整理重点和复习笔记。
+- 本地数据优先用户：项目、数据库、上传文件默认保存在本机。
+- Obsidian 用户：导出 Markdown 时可同步到本地笔记软件。
+
+## 核心能力
+
+- 项目管理：按课程、访谈或会议创建项目，项目内管理媒体文件、参考资料和转写任务。
+- 媒体处理：支持常见音视频上传，后端统一转码为适合转写的 MP3。
+- 双通道转写：支持标准转写和极速转写，长文件走标准链路。
+- 工作台校对：波形播放器、分段文本、上一段/下一段/跳到开头、重点标记、错词沉淀。
+- AI 整理：生成摘要、重点、行动项、术语解释，支持 AI 自检。
+- 记忆中心：维护全局词典、项目词典和参考资料，提升识别和整理质量。
+- 导出与同步：导出 Markdown/TXT/SRT/VTT，也可同步到 Obsidian。
+- 易用性增强：简单/标准/专家模式、大字模式、高对比文字、回收站、友好错误提示。
+- 运维基础：Vitest 覆盖率、Playwright 冒烟测试、Docker、本地备份恢复脚本、VitePress 文档站。
 
 ## 系统要求
 
-- Node.js 20.x。项目启动入口有硬检查，不是 Node 20 会直接退出。
+- Windows 11、macOS 或 Linux。
+- Node.js 20.x，本项目启动时会硬检查 Node 主版本。
 - pnpm 10.x。
-- FFmpeg 和 ffprobe 已加入 PATH，命令行能直接执行 `ffmpeg -version` 和 `ffprobe -version`。
-- 火山引擎账号，并已开通：
-  - 豆包语音识别 / 录音文件识别
-  - TOS 对象存储
+- FFmpeg 和 ffprobe 已加入 PATH。
+- 如使用真实转写，需要火山引擎账号，并开通豆包语音识别和 TOS 对象存储。
+- 如使用 AI 整理，需要可用的大模型服务接入信息。
 
-## 安装步骤
+## 3 步启动
 
 ```bash
 git clone <你的仓库地址>
@@ -24,147 +48,44 @@ pnpm install
 pnpm dev
 ```
 
-启动后访问：
+打开：
 
-- 前端：http://127.0.0.1:5173
-- 后端：http://127.0.0.1:5174
+- Web：<http://127.0.0.1:5173>
+- API：<http://127.0.0.1:5174/api/health>
 
-如果看到 Node 版本错误提示，先切换到 Node 20：
-
-```bash
-nvm use 20.18.1
-pnpm dev
-```
-
-## 第一次使用配置
-
-1. 登录火山引擎控制台。
-2. 开通豆包语音识别，准备好应用信息和 API Key。
-3. 新建一个 TOS 桶，建议区域使用 `cn-beijing`。
-4. 在 TOS 桶里配置生命周期规则：`asr-temp/` 前缀下的临时文件 1 天后自动删除。
-5. 打开应用的「设置」页，填写豆包 ASR 和 TOS 凭证。
-6. 分别点击「测试 ASR」和「测试 TOS」，确认都能通过。
-7. 保存设置。刷新页面后，敏感字段会脱敏显示。
-
-截图待补（操作步骤见 [`docs/SCREENSHOTS_TODO.md`](docs/SCREENSHOTS_TODO.md)）：
-
-- 设置页截图：`docs/screenshots/settings.png`
-- 项目详情页截图：`docs/screenshots/project-detail.png`
-- 校对工作台截图：`docs/screenshots/workbench.png`
-
-## 完整使用流程
-
-1. 创建项目。
-2. 进入项目详情页。
-3. 上传 MP4、MOV、MP3、WAV、M4A 等音视频文件。
-4. 等待转换完成。新上传文件会统一转成 MP3：
-
-```bash
-ffmpeg -i <input> -vn -ac 1 -ar 16000 -c:a libmp3lame -b:a 64k -y <output>.mp3
-```
-
-5. 点击「开始转写」走标准版。短文件会额外显示「极速转写」下拉项。
-6. 转写完成后进入工作台。
-7. 边听边改分段文本，系统会自动保存。
-8. 点击「导出」下载 Markdown 或 TXT。
-
-## 工作台快捷键
-
-| 快捷键 | 作用 |
-|---|---|
-| Space | 播放 / 暂停（焦点不在文本框时） |
-| Tab | 跳到下一段文本框 |
-| Shift+Tab | 跳到上一段文本框 |
-| Ctrl+Enter | 跳转音频到当前编辑段 |
-| Ctrl+↑ | 升一档倍速 |
-| Ctrl+↓ | 降一档倍速 |
-| Esc | 取消当前文本框焦点 |
-
-## 已知限制
-
-- 当前是单机版，不支持团队协作、账号权限和多人同时编辑。
-- 大文件标准版转写按 5 小时 / 512MB 上限执行。
-- 极速版只允许 90 分钟以内、80MB 以内的 MP3。
-- 标准版需要 TOS 中转，任务结束后程序会删除 `asr-temp/` 临时文件。
-- 建议仍然配置 TOS 生命周期规则，防止异常情况下临时文件残留。
-
-## 故障排查
-
-### FFmpeg not found
-
-确认 FFmpeg 已安装，并且 `ffmpeg`、`ffprobe` 在 PATH 中：
-
-```bash
-ffmpeg -version
-ffprobe -version
-```
-
-如果命令找不到，把 FFmpeg 的 `bin` 目录加入系统 PATH 后重新打开终端。
-
-### better-sqlite3 NODE_MODULE_VERSION 不匹配
-
-这是 Node 版本和原生依赖不一致导致的。先确认当前 Node：
-
-```bash
-node -v
-```
-
-必须是 20.x。切换后重新安装依赖：
-
-```bash
-nvm use 20.18.1
-pnpm install
-```
-
-### Node 20.x 硬检查触发
-
-项目不接受 Node 18、22、24 等版本启动。按提示执行：
+Windows 上如果 Node 版本不对：
 
 ```bash
 nvm use 20.18.1
 pnpm dev
 ```
 
-### 转写失败
+## 配置
 
-常见原因：
+第一次进入工作区后，按引导打开「设置」页。普通用户只需要先填必填项：
 
-- ASR API Key、App Key、Access Key 填错。
-- Resource ID 没权限。
-- TOS bucket 名称、region、endpoint 填错。
-- 网络临时失败。
+- 豆包语音识别：应用密码、访问密码、资源编号。
+- 火山云盘：访问密码、Secret、云盘名称。
+- AI 服务：服务商、接入密码。
 
-处理顺序：
+每组字段旁都有说明；不确定的高级字段先保持默认。填完后点「测试连接」，成功后再创建项目和上传文件。
 
-1. 到「设置」页重新点 ASR 测试。
-2. 再点 TOS 测试。
-3. 如果测试通过，再重新转写。
+更多说明见 [配置文档](docs-site/guide/configure.md)。
 
-### TOS 桶 `asr-temp/` 有残留文件
-
-正常情况下任务成功或失败后都会清理临时 MP3。如果仍有残留：
-
-1. 先确认任务是否还在 running。
-2. 如果任务已结束，可以手动删除 `asr-temp/` 下残留文件。
-3. 检查 TOS 生命周期规则是否已配置为 1 天自动删除。
-
-## 当前阶段
-
-- M1：项目骨架、前后端启动、基础工程配置
-- M2：项目 CRUD、媒体上传、SQLite、FFmpeg 转换
-- M3：豆包 ASR 双通道、TOS、设置页、任务轮询
-- M4：校对工作台
-- M5：Markdown / TXT 导出与使用文档
-
-## 开发与测试
-
-提交代码前建议先跑完整本地验证：
+## Docker 启动
 
 ```bash
-pnpm verify
+docker compose up --build
 ```
 
-`pnpm verify` 会依次执行类型检查、前端 lint、单元测试和构建。日常开发时也可以按需单独运行：
+容器会暴露：
+
+- Web：<http://127.0.0.1:5173>
+- API：<http://127.0.0.1:5174>
+
+本地 `./data` 会挂载到容器 `/app/data`，用于保留数据库和项目文件。
+
+## 常用命令
 
 ```bash
 pnpm typecheck
@@ -172,6 +93,60 @@ pnpm lint
 pnpm test
 pnpm test:coverage
 pnpm build
+pnpm docs:build
+pnpm e2e
+pnpm verify
 ```
 
-测试框架使用 Vitest，覆盖率命令为 `pnpm test:coverage`。Git hook 已接入 `simple-git-hooks`：提交前会跑 `typecheck + lint`，推送前会额外跑 `test`。CI 会在 Ubuntu 和 Windows 上执行同样的基础质量门禁。
+数据工具：
+
+```bash
+pnpm backup
+pnpm restore
+pnpm check-integrity
+pnpm migrate:data-dir
+```
+
+桌面壳试水：
+
+```bash
+pnpm --filter @local-stt/desktop tauri --version
+cd apps/desktop/src-tauri && cargo check
+```
+
+## 项目结构
+
+```text
+apps/
+  api/       Fastify API、SQLite、转写/导出/同步服务
+  web/       React + Vite 前端
+  desktop/   Tauri 桌面壳试水
+packages/
+  shared/    前后端共享类型和 zod schema
+docs-site/   VitePress 文档站
+docs/        审计、阶段报告、稳定性文档
+scripts/     备份、恢复、完整性检查、迁移和验收脚本
+```
+
+## 开源状态
+
+当前版本：`1.0.0`。
+
+本仓库已经包含 MIT License、贡献指南、行为准则、Issue/PR 模板、中文和英文 README、文档站、更新日志、单元测试、覆盖率命令和 Playwright 冒烟测试。
+
+## 截图和 DEMO
+
+当前已放入首页桌面截图。更多截图整理和 DEMO GIF 录制步骤见 [docs/SCREENSHOTS_TODO.md](docs/SCREENSHOTS_TODO.md)。
+
+## 已知局限
+
+- 当前仍是单机版，不提供账号体系和多人协作。
+- Tauri 只完成开发壳试水，未发布 Windows/macOS 安装包。
+- 图片参考资料当前标记为暂不提词，OCR 接入仍需后续单独做。
+- `@volcengine/tos-sdk` 的传递依赖存在安全审计告警，后续需要跟进上游 SDK。
+
+完整列表见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)。
+
+## License
+
+MIT. See [LICENSE](LICENSE).
