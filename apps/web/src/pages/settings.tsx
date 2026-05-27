@@ -10,7 +10,7 @@ import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
-import { useHighContrastPreference } from "@/lib/display-preferences";
+import { useFontScalePreference, useHighContrastPreference, type FontScaleOption } from "@/lib/display-preferences";
 import {
   clearErrorReports,
   createPromptTemplate,
@@ -325,6 +325,7 @@ export function SettingsPage() {
                 </div>
                 <DisplayModeSelector mode={displayMode.mode} onChange={displayMode.setMode} />
                 <HighContrastToggle />
+                <FontScaleSelector />
               </SettingsSection>
 
               {visibleSettingGroups.map((group) => (
@@ -494,6 +495,44 @@ function HighContrastToggle() {
         >
           {highContrast.enabled ? "已开启" : "未开启"}
         </button>
+      </div>
+    </div>
+  );
+}
+
+function FontScaleSelector() {
+  const fontScale = useFontScalePreference();
+  const options: Array<{ value: FontScaleOption; label: string; description: string }> = [
+    { value: "small", label: "小 14", description: "适合屏幕空间少的情况" },
+    { value: "medium", label: "中 16", description: "默认大小" },
+    { value: "large", label: "大 18", description: "适合看不清小字时使用" },
+  ];
+
+  return (
+    <div className="border-t pt-4">
+      <div className="mb-3">
+        <p className="text-sm font-medium">字体大小</p>
+        <p className="mt-1 text-sm text-muted-foreground">调大后，页面里的正文、按钮和提示文字会一起变大。</p>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="字体大小">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={fontScale.option === option.value}
+            className={cn(
+              "min-h-11 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+              fontScale.option === option.value ? "border-primary bg-primary text-primary-foreground" : "bg-background"
+            )}
+            onClick={() => fontScale.setOption(option.value)}
+          >
+            <span className="block font-medium">{option.label}</span>
+            <span className={cn("mt-1 block text-sm", fontScale.option === option.value ? "text-primary-foreground/85" : "text-muted-foreground")}>
+              {option.description}
+            </span>
+          </button>
+        ))}
       </div>
     </div>
   );
