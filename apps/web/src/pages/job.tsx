@@ -2342,7 +2342,7 @@ function SegmentRevisionModeDialog({
 
 function TranscriptionProgressCard({ job }: { job: TranscriptJob }) {
   const stageIndex = getTranscriptionStageIndex(job.status);
-  const progress = getTranscriptionProgress(job.status);
+  const progress = getTranscriptionProgress(job);
   const elapsedBase = job.startedAt ?? job.createdAt;
   const elapsedSec = elapsedBase ? Math.max(0, Math.round((Date.now() - new Date(elapsedBase).getTime()) / 1000)) : 0;
   const steps = [
@@ -2351,6 +2351,10 @@ function TranscriptionProgressCard({ job }: { job: TranscriptJob }) {
     job.transport === "flash" ? "等待同步返回" : "云端识别中",
     "写入分段结果",
   ];
+
+  const statusMessage = job.progressMessage ?? steps[stageIndex];
+  const durationText = job.durationSec ? `音频总时长 ${formatDuration(job.durationSec)}；` : "";
+  const estimateText = buildTranscriptionEstimate(job, elapsedSec);
 
   return (
     <section className="rounded-lg border bg-card px-4 py-3">
@@ -2362,6 +2366,11 @@ function TranscriptionProgressCard({ job }: { job: TranscriptJob }) {
               ? job.errorMessage ?? "任务失败，请检查设置或重新转写。"
               : `当前阶段：${steps[stageIndex]}；已用时 ${formatDuration(elapsedSec)}。云端识别没有精确百分比，长录音通常需要几分钟到十几分钟。`}
           </p>
+          {job.status !== "failed" && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {statusMessage}；{durationText}已等待 {formatDuration(elapsedSec)}；{estimateText}
+            </p>
+          )}
         </div>
         <Badge variant={job.status === "failed" ? "destructive" : "info"}>{formatJobStatusName(job.status)}</Badge>
       </div>
@@ -2407,17 +2416,36 @@ function getTranscriptionStageIndex(status: string) {
   return 3;
 }
 
-function getTranscriptionProgress(status: string) {
-  if (status === "pending") {
+function getTranscriptionProgress(job: TranscriptJob) {
+  if (typeof job.progressPercent === "number") {
+    return Math.max(0, Math.min(100, job.progressPercent));
+  }
+  if (job.status === "pending") {
     return 35;
   }
-  if (status === "running") {
+  if (job.status === "running") {
     return 70;
   }
-  if (status === "failed") {
+  if (job.status === "failed") {
     return 70;
   }
   return 100;
+}
+
+function buildTranscriptionEstimate(job: TranscriptJob, elapsedSec: number) {
+  if (job.status === "pending") {
+    return "正在提交，通常 1 分钟内进入识别";
+  }
+  if (job.status === "running") {
+    if (job.durationSec && job.durationSec <= 300) {
+      return "短音频通常还需要 1-3 分钟";
+    }
+    if (job.durationSec && job.durationSec <= 3600) {
+      return "一般还需要几分钟，请不要关闭后端服务";
+    }
+    return `长音频会更久，当前已等待 ${formatDuration(elapsedSec)}`;
+  }
+  return job.status === "succeeded" ? "已完成" : "失败后可回到项目页重新转写";
 }
 
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {

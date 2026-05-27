@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Upload } from "lucide-react";
-import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptTransport } from "@local-stt/shared";
+import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptJob, TranscriptTransport } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
@@ -1280,6 +1280,17 @@ function MediaRow({
               {latestJob.errorMessage ? ` · ${latestJob.errorMessage}` : ""}
             </p>
           )}
+          {latestJobIsActive && latestJob && (
+            <div className="mt-2 max-w-xl">
+              <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+                <span>{latestJob.progressMessage ?? "正在转写，请稍等"}</span>
+                <span>{getJobProgressPercent(latestJob)}%</span>
+              </div>
+              <div className="mt-1 h-2 overflow-hidden rounded bg-muted">
+                <div className="h-full bg-primary transition-all" style={{ width: `${getJobProgressPercent(latestJob)}%` }} />
+              </div>
+            </div>
+          )}
         </div>
         <StatusBadge status={liveMedia.status} />
         <Button type="button" variant="outline" disabled={liveMedia.status !== "converted"} onClick={onTogglePreview}>
@@ -1647,6 +1658,18 @@ function isFlashEligible(media: MediaFile) {
   );
 }
 
+function getJobProgressPercent(job: TranscriptJob) {
+  if (typeof job.progressPercent === "number") {
+    return Math.max(0, Math.min(100, job.progressPercent));
+  }
+  if (job.status === "pending") {
+    return 10;
+  }
+  if (job.status === "running") {
+    return 60;
+  }
+  return job.status === "succeeded" ? 100 : 0;
+}
 
 function isStandardConfigured(settings: Record<string, string>) {
   const hasAsrAuth =
