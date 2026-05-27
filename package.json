@@ -25,6 +25,7 @@
     "restore": "tsx scripts/restore.ts",
     "migrate:data-dir": "tsx scripts/migrate-data-dir.ts",
     "check-integrity": "tsx scripts/check-integrity.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
     "release": "tsx scripts/release.ts",
     "prepare": "simple-git-hooks"
   },
