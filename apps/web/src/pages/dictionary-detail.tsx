@@ -365,7 +365,7 @@ function DataTable<T>({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
+      <table className="comfortable-table w-full border-collapse">
         <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
           {table.getHeaderGroups().map((headerGroup) => (
             <tr key={headerGroup.id}>

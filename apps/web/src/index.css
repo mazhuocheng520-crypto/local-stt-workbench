@@ -153,6 +153,18 @@
   .panel {
     @apply rounded-xl border border-border bg-card shadow-sm;
   }
+
+  .comfortable-table {
+    @apply text-base leading-7;
+  }
+
+  .comfortable-table th {
+    @apply px-4 py-4 align-middle;
+  }
+
+  .comfortable-table td {
+    @apply px-4 py-4 align-middle;
+  }
 }
 
 @layer utilities {

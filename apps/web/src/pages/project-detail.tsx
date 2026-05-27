@@ -921,7 +921,7 @@ function ProjectTermsTable({
         {terms.length === 0 ? (
           <p className="p-3 text-sm text-muted-foreground">暂无术语。</p>
         ) : (
-          <table className="w-full text-sm">
+          <table className="comfortable-table w-full">
             <thead className="sticky top-0 bg-muted text-left">
               <tr>
                 <th className="w-10 p-2">选</th>
