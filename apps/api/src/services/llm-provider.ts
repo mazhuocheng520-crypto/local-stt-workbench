@@ -33,7 +33,8 @@ type ArkChatResponse = {
   };
 };
 
-const llmRequestTimeoutMs = 120_000;
+// 长稿一批可能跑 2-3 分钟，设 5 分钟避免误杀。
+const llmRequestTimeoutMs = 300_000;
 
 export class VolcengineLLMProvider implements LLMProvider {
   readonly name = "volcengine";
@@ -178,7 +179,7 @@ export class ClaudeProvider implements LLMProvider {
 
 export const volcengineLlmProvider = new VolcengineLLMProvider();
 
-class LlmHttpError extends Error {
+export class LlmHttpError extends Error {
   constructor(
     readonly status: number,
     message: string

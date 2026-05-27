@@ -4,7 +4,7 @@ import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
-import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError } from "./llm-provider.js";
+import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError, LlmHttpError } from "./llm-provider.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
 import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
@@ -43,10 +43,16 @@ type SummaryResult = {
   terms: Array<{ term: string; explanation: string }>;
 };
 
-const fullRevisionBatchThresholdTokens = 120_000;
-const fullRevisionBatchBudgetTokens = 80_000;
+// 单批小，单次请求快，容错好。
+const fullRevisionBatchThresholdTokens = 40_000;
+const fullRevisionBatchBudgetTokens = 30_000;
 const defaultMaxTokens = 4000;
 const maxMaxTokens = 32_000;
+const revisionRetryDelaysMs = [5_000, 15_000] as const;
+
+type RevisionRetryLogger = {
+  warn: (details: Record<string, unknown>, message: string) => void;
+};
 
 export function estimateJobRevision(jobId: string, modeInput: string | undefined = "fluent") {
   const mode = normalizeMode(modeInput);
@@ -71,7 +77,12 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
   };
 }
 
-export function createFullRevision(jobId: string | undefined, modeInput: string | undefined = "fluent", templateId?: string) {
+export function createFullRevision(
+  jobId: string | undefined,
+  modeInput: string | undefined = "fluent",
+  templateId?: string,
+  logger?: RevisionRetryLogger
+) {
   if (!jobId) {
     throw badRequest("缺少转写任务 ID");
   }
@@ -110,13 +121,13 @@ export function createFullRevision(jobId: string | undefined, modeInput: string 
     .run();
 
   setImmediate(() => {
-    void runRevision(revisionId, template?.content ?? null);
+    void runRevision(revisionId, template?.content ?? null, logger);
   });
 
   return getRevision(revisionId);
 }
 
-export function createSegmentRevision(segmentId: string, modeInput: string | undefined = "verbatim") {
+export function createSegmentRevision(segmentId: string, modeInput: string | undefined = "verbatim", logger?: RevisionRetryLogger) {
   const mode = normalizeMode(modeInput);
   if (mode === "summary") {
     throw badRequest("单段校对不支持总结归纳模式");
@@ -167,7 +178,7 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
     .run();
 
   setImmediate(() => {
-    void runRevision(revisionId);
+    void runRevision(revisionId, null, logger);
   });
 
   return getRevision(revisionId);
@@ -237,7 +248,7 @@ export function applyRevision(revisionId: string) {
   return { applied: acceptedItems.length };
 }
 
-async function runRevision(revisionId: string, customPrompt: string | null = null) {
+async function runRevision(revisionId: string, customPrompt: string | null = null, logger?: RevisionRetryLogger) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
 
@@ -250,7 +261,7 @@ async function runRevision(revisionId: string, customPrompt: string | null = nul
     if (mode === "summary") {
       await runSummaryRevision(revisionId, revision.jobId);
     } else {
-      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt);
+      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger);
     }
   } catch (error) {
     db.update(transcriptRevisions)
@@ -270,7 +281,8 @@ async function runTextRevision(
   scope: string,
   targetSegmentId: string | null,
   mode: Exclude<RevisionMode, "summary">,
-  customPrompt: string | null = null
+  customPrompt: string | null = null,
+  logger?: RevisionRetryLogger
 ) {
   const settings = readEffectiveSettings();
   const creds = buildLlmCredentials(settings);
@@ -285,15 +297,20 @@ async function runTextRevision(
 
   for (let index = 0; index < batches.length; index += 1) {
     try {
-      const result = await reviseBatch({
-        creds,
-        hotwords,
-        memory,
-        mode,
-        customPrompt,
-        segments: batches[index] ?? [],
+      const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
-        batchCount: batches.length,
+        logger,
+        run: () =>
+          reviseBatch({
+            creds,
+            hotwords,
+            memory,
+            mode,
+            customPrompt,
+            segments: batches[index] ?? [],
+            batchIndex: index + 1,
+            batchCount: batches.length,
+          }),
       });
       diff.push(...result.diff);
       totalTokens += result.tokensUsed ?? 0;
@@ -384,6 +401,52 @@ async function runSummaryRevision(revisionId: string, jobId: string) {
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+}
+
+export async function runRevisionBatchWithRetry<T>(input: {
+  batchIndex: number;
+  run: () => Promise<T>;
+  logger?: RevisionRetryLogger;
+  sleep?: (ms: number) => Promise<void>;
+}) {
+  const sleep = input.sleep ?? delay;
+  for (let attemptIndex = 0; ; attemptIndex += 1) {
+    try {
+      return await input.run();
+    } catch (error) {
+      const delayMs = revisionRetryDelaysMs[attemptIndex];
+      if (delayMs === undefined || !isRetryableRevisionError(error)) {
+        throw error;
+      }
+
+      const retryAttempt = attemptIndex + 1;
+      input.logger?.warn(
+        {
+          batchIndex: input.batchIndex,
+          retryAttempt,
+          delayMs,
+          message: normalizeLlmError(error),
+        },
+        `第 ${input.batchIndex} 批第 ${retryAttempt} 次重试`
+      );
+      await sleep(delayMs);
+    }
+  }
+}
+
+export function isRetryableRevisionError(error: unknown) {
+  if (error instanceof LlmHttpError) {
+    return error.status >= 500;
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("超时") || message.includes("请稍后") || message.includes("网络");
+}
+
+function delay(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 async function runHallucinationCheck(revisionId: string) {

@@ -60,7 +60,7 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/revisions/full", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    const revision = createFullRevision(params.id, body.mode, body.templateId);
+    const revision = createFullRevision(params.id, body.mode, body.templateId, app.log);
     createAuditLog({
       action: "create",
       entityType: "revision",
@@ -73,7 +73,7 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.post("/api/segments/:id/revisions", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    const revision = createSegmentRevision(params.id, body.mode);
+    const revision = createSegmentRevision(params.id, body.mode, app.log);
     createAuditLog({
       action: "create",
       entityType: "revision",
