@@ -5,7 +5,12 @@ import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
-import { appendPersonalMemoryToSystemPrompt, volcengineLlmProvider, normalizeLlmError, LlmHttpError } from "./llm-provider.js";
+import {
+  appendPersonalMemoryToSystemPrompt,
+  volcengineLlmProvider,
+  normalizeLlmError,
+  classifyLlmError,
+} from "./llm-provider.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
 import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
@@ -49,7 +54,6 @@ const fullRevisionBatchThresholdTokens = 40_000;
 const fullRevisionBatchBudgetTokens = 30_000;
 const defaultMaxTokens = 4000;
 const maxMaxTokens = 32_000;
-const revisionRetryDelaysMs = timeouts.llmRetryDelays;
 
 type RevisionRetryLogger = {
   warn: (details: Record<string, unknown>, message: string) => void;
@@ -260,7 +264,7 @@ async function runRevision(revisionId: string, customPrompt: string | null = nul
 
   try {
     if (mode === "summary") {
-      await runSummaryRevision(revisionId, revision.jobId);
+      await runSummaryRevision(revisionId, revision.jobId, logger);
     } else {
       await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger);
     }
@@ -345,7 +349,7 @@ async function runTextRevision(
   });
 }
 
-async function runSummaryRevision(revisionId: string, jobId: string) {
+async function runSummaryRevision(revisionId: string, jobId: string, logger?: RevisionRetryLogger) {
   const settings = readEffectiveSettings();
   const creds = buildLlmCredentials(settings);
   const hotwords = collectGlobalHotwords();
@@ -359,13 +363,18 @@ async function runSummaryRevision(revisionId: string, jobId: string) {
 
   for (let index = 0; index < batches.length; index += 1) {
     try {
-      const result = await summarizeBatch({
-        creds,
-        hotwords,
-        memory,
-        segments: batches[index] ?? [],
+      const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
-        batchCount: batches.length,
+        logger,
+        run: () =>
+          summarizeBatch({
+            creds,
+            hotwords,
+            memory,
+            segments: batches[index] ?? [],
+            batchIndex: index + 1,
+            batchCount: batches.length,
+          }),
       });
       summaries.push(result.summary);
       totalTokens += result.tokensUsed ?? 0;
@@ -415,7 +424,9 @@ export async function runRevisionBatchWithRetry<T>(input: {
     try {
       return await input.run();
     } catch (error) {
-      const delayMs = revisionRetryDelaysMs[attemptIndex];
+      const classified = classifyLlmError(error);
+      const retryDelaysMs = classified.kind === "rate_limit" ? timeouts.llmRetryDelaysRateLimit : timeouts.llmRetryDelays;
+      const delayMs = retryDelaysMs[attemptIndex];
       if (delayMs === undefined || !isRetryableRevisionError(error)) {
         throw error;
       }
@@ -436,12 +447,7 @@ export async function runRevisionBatchWithRetry<T>(input: {
 }
 
 export function isRetryableRevisionError(error: unknown) {
-  if (error instanceof LlmHttpError) {
-    return error.status >= 500;
-  }
-
-  const message = error instanceof Error ? error.message : String(error);
-  return message.includes("超时") || message.includes("请稍后") || message.includes("网络");
+  return classifyLlmError(error).retryable;
 }
 
 function delay(ms: number) {

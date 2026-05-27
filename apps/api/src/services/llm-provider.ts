@@ -34,6 +34,16 @@ type ArkChatResponse = {
   };
 };
 
+export type LlmErrorKind = "timeout" | "auth" | "rate_limit" | "server" | "quota" | "unknown";
+
+export type ClassifiedLlmError = {
+  kind: LlmErrorKind;
+  friendlyMessage: string;
+  technicalDetail: string;
+  retryable: boolean;
+  status?: number;
+};
+
 // 长稿一批可能跑 2-3 分钟，设 5 分钟避免误杀。
 const llmRequestTimeoutMs = timeouts.llmRequestMs;
 
@@ -146,8 +156,9 @@ export class VolcengineLLMProvider implements LLMProvider {
         completionTokens: parsed.usage?.completion_tokens,
       };
     } catch (error) {
-      if (isAbortError(error)) {
-        throw new Error("AI 大模型请求超时，请稍后重试或检查网络");
+      const classified = classifyLlmError(error);
+      if (classified.kind !== "unknown") {
+        throw new LlmProviderError(classified);
       }
       throw error;
     } finally {
@@ -189,6 +200,21 @@ export class LlmHttpError extends Error {
   }
 }
 
+export class LlmProviderError extends Error {
+  readonly kind: LlmErrorKind;
+  readonly technicalDetail: string;
+  readonly retryable: boolean;
+  readonly status?: number;
+
+  constructor(classified: ClassifiedLlmError) {
+    super(classified.friendlyMessage);
+    this.kind = classified.kind;
+    this.technicalDetail = classified.technicalDetail;
+    this.retryable = classified.retryable;
+    this.status = classified.status;
+  }
+}
+
 function isSchemaFallbackError(error: unknown) {
   if (!(error instanceof LlmHttpError)) {
     return false;
@@ -212,17 +238,101 @@ function isAbortError(error: unknown) {
 }
 
 export function normalizeLlmError(error: unknown) {
+  return classifyLlmError(error).friendlyMessage;
+}
+
+export function classifyLlmError(error: unknown): ClassifiedLlmError {
+  if (error instanceof LlmProviderError) {
+    return {
+      kind: error.kind,
+      friendlyMessage: error.message,
+      technicalDetail: error.technicalDetail,
+      retryable: error.retryable,
+      status: error.status,
+    };
+  }
+
+  if (isAbortError(error)) {
+    return {
+      kind: "timeout",
+      friendlyMessage: "AI 大模型请求超时（5 分钟没响应）。如果稿子很长可以分多次整理，或检查网络",
+      technicalDetail: error instanceof Error ? error.message : String(error),
+      retryable: true,
+    };
+  }
+
+  if (error instanceof LlmHttpError) {
+    if (error.status === 401 || error.status === 403) {
+      return {
+        kind: "auth",
+        friendlyMessage: "AI 密钥不正确，请到设置页检查",
+        technicalDetail: error.message,
+        retryable: false,
+        status: error.status,
+      };
+    }
+
+    if (error.status === 429) {
+      return {
+        kind: "rate_limit",
+        friendlyMessage: "AI 调用太频繁，已达限流。请稍后再试或检查豆包额度",
+        technicalDetail: error.message,
+        retryable: true,
+        status: error.status,
+      };
+    }
+
+    if (error.status >= 500) {
+      return {
+        kind: "server",
+        friendlyMessage: `AI 服务暂时不稳定（错误 ${error.status}），已自动重试仍失败`,
+        technicalDetail: error.message,
+        retryable: true,
+        status: error.status,
+      };
+    }
+  }
+
   if (!(error instanceof Error)) {
-    return "AI 校对失败";
+    return {
+      kind: "unknown",
+      friendlyMessage: "AI 校对失败",
+      technicalDetail: String(error),
+      retryable: false,
+    };
   }
 
   if (error.message.includes("401") || error.message.includes("403") || error.message.includes("Unauthorized")) {
-    return "AI 凭证错误，请检查豆包大模型 API Key";
+    return {
+      kind: "auth",
+      friendlyMessage: "AI 密钥不正确，请到设置页检查",
+      technicalDetail: error.message,
+      retryable: false,
+    };
   }
 
   if (error.message.includes("quota") || error.message.includes("余额") || error.message.includes("insufficient")) {
-    return "AI 余额不足或额度受限，请检查火山引擎账户";
+    return {
+      kind: "quota",
+      friendlyMessage: "AI 余额不足或额度受限，请检查火山引擎账户",
+      technicalDetail: error.message,
+      retryable: false,
+    };
   }
 
-  return error.message;
+  if (error.message.includes("超时") || error.message.includes("请稍后") || error.message.includes("网络")) {
+    return {
+      kind: "timeout",
+      friendlyMessage: error.message,
+      technicalDetail: error.message,
+      retryable: true,
+    };
+  }
+
+  return {
+    kind: "unknown",
+    friendlyMessage: error.message,
+    technicalDetail: error.message,
+    retryable: false,
+  };
 }
