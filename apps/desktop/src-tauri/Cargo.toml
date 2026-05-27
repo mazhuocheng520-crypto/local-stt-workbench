@@ -1,6 +1,6 @@
 [package]
 name = "local-stt-workbench-desktop"
-version = "0.1.0"
+version = "1.0.0"
 description = "Desktop shell for local-stt-workbench"
 authors = ["mazhuocheng"]
 edition = "2021"
