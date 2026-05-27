@@ -1,0 +1,14 @@
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+data
+output
+test-results
+.git
+.codex-run
+.playwright-cli
+*.log
+pnpm-debug.log*

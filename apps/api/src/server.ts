@@ -7,7 +7,7 @@ if (major !== 20) {
 import { createApp } from "./app.js";
 
 const port = Number(process.env.PORT_API ?? 5174);
-const host = "127.0.0.1";
+const host = process.env.HOST_API ?? "127.0.0.1";
 const app = await createApp();
 
 try {

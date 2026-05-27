@@ -1,0 +1,16 @@
+services:
+  local-stt-workbench:
+    build:
+      context: .
+      target: runtime
+    environment:
+      HOST_API: 0.0.0.0
+      PORT_API: 5174
+      PORT_WEB: 5173
+      DATA_DIR: /app/data
+    ports:
+      - "5173:5173"
+      - "5174:5174"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
