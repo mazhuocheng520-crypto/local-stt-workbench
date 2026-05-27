@@ -22,6 +22,7 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
+    "migrate:data-dir": "tsx scripts/migrate-data-dir.ts",
     "check-integrity": "tsx scripts/check-integrity.ts",
     "release": "tsx scripts/release.ts",
     "prepare": "simple-git-hooks"
