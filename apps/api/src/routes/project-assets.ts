@@ -25,6 +25,7 @@ import {
   reextractProjectAsset,
   updateProjectTerm,
 } from "../services/project-assets.js";
+import { assertUploadMagicBytes } from "../services/upload-validation.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
@@ -76,6 +77,13 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
     if (uploadedFile.file.truncated) {
       await rm(originalPath, { force: true });
       throw badRequest("参考资料不能超过 50MB");
+    }
+
+    try {
+      await assertUploadMagicBytes(originalPath, originalName, uploadedFile.mimetype, "asset");
+    } catch (error) {
+      await rm(originalPath, { force: true });
+      throw error;
     }
 
     const fileStat = await stat(originalPath);

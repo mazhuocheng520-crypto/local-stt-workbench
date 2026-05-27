@@ -16,6 +16,7 @@ import {
   setProjectReferenceAssociations,
 } from "../services/reference-materials.js";
 import { assertSupportedProjectAsset, projectAssetMaxBytes } from "../services/project-assets.js";
+import { assertUploadMagicBytes } from "../services/upload-validation.js";
 import { badRequest } from "../http/errors.js";
 
 const idParamsSchema = z.object({
@@ -78,6 +79,8 @@ export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
       if (fileStat.size > projectAssetMaxBytes) {
         throw badRequest("参考资料不能超过 50MB");
       }
+
+      await assertUploadMagicBytes(originalPath, originalName, uploadedFile.mimetype, "asset");
 
       const reference = await addReferenceMaterialFile({
         referenceId: params.id,

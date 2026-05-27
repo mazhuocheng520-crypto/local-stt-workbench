@@ -22,6 +22,7 @@ import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
 import { enqueueMediaConversion } from "../services/media-processing.js";
 import { getLatestJobForMedia } from "../services/transcription.js";
 import { softDeleteProject } from "../services/trash.js";
+import { assertUploadMagicBytes } from "../services/upload-validation.js";
 import { nowIso } from "../utils/time.js";
 
 const idParamsSchema = z.object({
@@ -195,6 +196,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const safeName = buildSafeFileName(id, originalName);
     const originalPath = join(getProjectRawDir(params.id), safeName);
 
+    let fileStat: Awaited<ReturnType<typeof stat>>;
     try {
       await pipeline(uploadedFile.file, createWriteStream(originalPath));
     } catch (error) {
@@ -207,7 +209,14 @@ export async function registerProjectRoutes(app: FastifyInstance) {
       throw badRequest("文件超过 2GB 上传上限");
     }
 
-    const fileStat = await stat(originalPath);
+    try {
+      await assertUploadMagicBytes(originalPath, originalName, uploadedFile.mimetype, "media");
+      fileStat = await stat(originalPath);
+    } catch (error) {
+      await rm(originalPath, { force: true });
+      throw error;
+    }
+
     const timestamp = nowIso();
     const mediaFile = {
       id,
