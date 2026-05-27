@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -5,9 +6,21 @@ import { cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useDocumentTitle } from "./_shared";
 
+type BatchStatusFilter = "all" | "pending" | "running" | "succeeded" | "failed" | "cancelled";
+
+const batchStatusFilters: Array<{ value: BatchStatusFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "pending", label: "等待中" },
+  { value: "running", label: "进行中" },
+  { value: "succeeded", label: "已完成" },
+  { value: "failed", label: "失败" },
+  { value: "cancelled", label: "已取消" },
+];
+
 export function BatchJobsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const [statusFilter, setStatusFilter] = useState<BatchStatusFilter>("all");
   const jobsQuery = useQuery({
     queryKey: ["batch-jobs"],
     queryFn: listBatchJobs,
@@ -30,7 +43,11 @@ export function BatchJobsPage() {
     },
   });
 
-  const jobs = jobsQuery.data ?? [];
+  const jobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data]);
+  const filteredJobs = useMemo(
+    () => (statusFilter === "all" ? jobs : jobs.filter((job) => job.status === statusFilter)),
+    [jobs, statusFilter]
+  );
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -40,11 +57,33 @@ export function BatchJobsPage() {
       </header>
 
       <section className="rounded-lg border bg-card">
+        <div className="flex flex-wrap gap-2 border-b p-4" aria-label="批处理任务状态筛选">
+          {batchStatusFilters.map((filter) => {
+            const active = statusFilter === filter.value;
+            const count = filter.value === "all" ? jobs.length : jobs.filter((job) => job.status === filter.value).length;
+            return (
+              <button
+                key={filter.value}
+                type="button"
+                className={[
+                  "min-h-10 rounded-md border px-3 text-sm font-medium transition-colors",
+                  active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent",
+                ].join(" ")}
+                aria-pressed={active}
+                onClick={() => setStatusFilter(filter.value)}
+              >
+                {filter.label}（{count}）
+              </button>
+            );
+          })}
+        </div>
         {jobs.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">暂无批处理任务。</p>
+        ) : filteredJobs.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">这个状态下暂时没有任务。</p>
         ) : (
           <div className="divide-y">
-            {jobs.map((job) => {
+            {filteredJobs.map((job) => {
               const percent = job.total > 0 ? Math.round(((job.done + job.failed) / job.total) * 100) : 0;
               const payload = parseBatchPayload(job.payloadJson);
               return (
