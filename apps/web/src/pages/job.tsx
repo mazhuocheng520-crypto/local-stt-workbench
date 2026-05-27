@@ -9,6 +9,7 @@ import {
   useState,
   Suspense,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -685,6 +686,9 @@ export function JobPage() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "r" || !focusedSegmentId || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (isEditableShortcutTarget(event.target)) {
         return;
       }
       const segment = deferredSegments.find((item) => item.id === focusedSegmentId);
@@ -1683,17 +1687,30 @@ function SegmentRow({
     return () => window.clearTimeout(timer);
   }, [draft, saveError, saveMutation, serverText]);
 
+  const handleRowBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const nextTarget = event.relatedTarget;
+    if (!nextTarget || !event.currentTarget.contains(nextTarget as Node)) {
+      onFocusSegment(null);
+    }
+  };
+
   return (
     <div
       ref={measureElement}
       data-index={virtualIndex}
+      data-segment-id={segment.id}
       className="px-3 py-2"
       style={style}
+      onFocusCapture={() => onFocusSegment(segment.id)}
+      onBlurCapture={handleRowBlur}
       onContextMenu={(event) => onContextMenu(event, segment)}
     >
       <div
+        role="group"
+        tabIndex={0}
+        aria-label={`第 ${segment.idx + 1} 段，按 R 可标记精华`}
         className={cn(
-          "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors sm:grid-cols-[84px_minmax(0,1fr)_86px]",
+          "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 sm:grid-cols-[84px_minmax(0,1fr)_86px]",
           isCurrent && "border-blue-200 bg-blue-50 dark:border-primary/50 dark:bg-primary/10",
           segment.isMarked && "border-yellow-300 bg-yellow-50"
         )}
@@ -1726,8 +1743,6 @@ function SegmentRow({
               setSaveError(null);
               setDraft(event.target.value);
             }}
-            onFocus={() => onFocusSegment(segment.id)}
-            onBlur={() => onFocusSegment(null)}
             onKeyDown={(event) => {
               if (event.key === "Tab") {
                 event.preventDefault();
@@ -2641,6 +2656,13 @@ function findActiveSegmentIndex(segments: TranscriptSegment[], currentTimeMs: nu
     }
   }
   return Math.max(0, Math.min(low - 1, segments.length - 1));
+}
+
+function isEditableShortcutTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
 function resizeTextarea(node: HTMLTextAreaElement | null) {
