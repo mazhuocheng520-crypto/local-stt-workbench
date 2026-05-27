@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarketingLayout } from "@/components/marketing-layout";
+import { useDisplayMode } from "@/lib/display-mode-core";
 import { useDocumentTitle } from "./_shared";
 
 const capabilities = [
@@ -77,6 +78,8 @@ const faqItems = [
 
 export function LandingPage() {
   useDocumentTitle("听课记 · 本地版");
+  const { mode } = useDisplayMode();
+  const showTechnicalStack = mode !== "simple";
 
   return (
     <MarketingLayout>
@@ -108,12 +111,14 @@ export function LandingPage() {
                     <ArrowRight className="h-5 w-5" />
                   </Link>
                 </Button>
-                <Button asChild size="lg" variant="outline" className="h-11">
-                  <a href="#tech">
-                    <Github className="h-5 w-5" />
-                    查看技术栈
-                  </a>
-                </Button>
+                {showTechnicalStack && (
+                  <Button asChild size="lg" variant="outline" className="h-11">
+                    <a href="#tech">
+                      <Github className="h-5 w-5" />
+                      查看技术栈
+                    </a>
+                  </Button>
+                )}
               </div>
               <div className="mt-7 flex flex-wrap gap-3 text-sm text-slate-600 dark:text-slate-200">
                 {["单机部署", "数据本地 SQLite", "开源 MIT"].map((item) => (
@@ -195,18 +200,20 @@ export function LandingPage() {
           })}
         </section>
 
-        <section id="tech" className="border-y border-border bg-muted/30">
-          <div className="mx-auto w-full max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-            <p className="text-sm font-medium text-muted-foreground">技术栈</p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              {["React", "Vite", "Fastify", "SQLite", "豆包语音识别 (ASR)", "火山云盘 (TOS)", "音视频处理器 (FFmpeg)"].map((item) => (
-                <span key={item} className="rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-sm">
-                  {item}
-                </span>
-              ))}
+        {showTechnicalStack && (
+          <section id="tech" className="border-y border-border bg-muted/30">
+            <div className="mx-auto w-full max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
+              <p className="text-sm font-medium text-muted-foreground">技术栈</p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                {["React", "Vite", "Fastify", "SQLite", "豆包语音识别 (ASR)", "火山云盘 (TOS)", "音视频处理器 (FFmpeg)"].map((item) => (
+                  <span key={item} className="rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-sm">
+                    {item}
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         <section id="faq" className="mx-auto w-full max-w-4xl px-4 py-24 sm:px-6 lg:px-8">
           <div className="text-center">
