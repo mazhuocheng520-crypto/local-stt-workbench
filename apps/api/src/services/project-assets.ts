@@ -403,7 +403,7 @@ function upsertExtractedTerm(
     .run();
 }
 
-async function extractTextFromFile(path: string, mimeType: string) {
+export async function extractTextFromFile(path: string, mimeType: string) {
   const extension = extname(path).toLowerCase();
   if (isImageAsset(mimeType, extension)) {
     throw unsupportedMediaType("图片 OCR 暂未配置，Phase 3 已接受图片上传但需要后续接入 OCR 服务");

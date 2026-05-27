@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { extname } from "node:path";
 import { and, count, desc, eq, inArray, like } from "drizzle-orm";
 import { createReferenceMaterialRequestSchema } from "@local-stt/shared";
 import { db } from "../db/client.js";
@@ -11,6 +12,17 @@ import {
 } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
+import {
+  assertSupportedProjectAsset,
+  extractTextFromFile,
+  isValidProjectTerm,
+  normalizeExtractedText,
+  normalizeProjectTerm,
+  projectAssetMaxBytes,
+} from "./project-assets.js";
+import { extractNgramTermStats } from "./term-extraction.js";
+
+const maxReferenceTerms = 200;
 
 export function listReferenceMaterials(query: { q?: string } = {}) {
   const q = query.q?.trim();
@@ -86,6 +98,61 @@ export function createReferenceMaterial(input: unknown) {
   };
   db.insert(referenceMaterials).values(row).run();
   return getReferenceMaterial(row.id);
+}
+
+export async function addReferenceMaterialFile(input: {
+  referenceId: string;
+  originalName: string;
+  originalPath: string;
+  mimeType: string;
+  sizeBytes: number;
+}) {
+  ensureReferenceExists(input.referenceId);
+  assertSupportedProjectAsset(input.originalName, input.mimeType);
+  if (input.sizeBytes > projectAssetMaxBytes) {
+    throw badRequest("参考资料不能超过 50MB");
+  }
+
+  const fileType = referenceFileType(input.originalName, input.mimeType);
+  const extractedText = fileType === "image" ? "" : normalizeExtractedText(await extractTextFromFile(input.originalPath, input.mimeType));
+  const terms =
+    fileType === "image"
+      ? []
+      : extractNgramTermStats(extractedText, {
+        sizes: [2, 3, 4, 5],
+        minCount: 2,
+        maxItems: maxReferenceTerms,
+        filterMostlyNonChinese: true,
+      })
+        .map((item) => normalizeProjectTerm(item.term))
+        .filter((term) => term && isValidProjectTerm(term))
+        .slice(0, maxReferenceTerms);
+
+  const timestamp = nowIso();
+  db.transaction((tx) => {
+    tx.insert(referenceMaterialFiles)
+      .values({
+        id: randomUUID(),
+        referenceId: input.referenceId,
+        type: fileType,
+        filePath: input.originalPath,
+        originalName: input.originalName,
+        extractedText: extractedText || null,
+        createdAt: timestamp,
+      })
+      .run();
+
+    for (const term of terms) {
+      upsertReferenceTerm(tx, input.referenceId, term, timestamp);
+    }
+
+    tx.update(referenceMaterials)
+      .set({ updatedAt: timestamp })
+      .where(eq(referenceMaterials.id, input.referenceId))
+      .run();
+  });
+
+  return getReferenceMaterial(input.referenceId);
 }
 
 export function listProjectReferenceAssociations(projectId: string) {
@@ -212,6 +279,55 @@ function ensureProjectExists(projectId: string) {
   if (!project) {
     throw badRequest("项目不存在，无法关联参考资料");
   }
+}
+
+function ensureReferenceExists(referenceId: string) {
+  const reference = db.select({ id: referenceMaterials.id }).from(referenceMaterials).where(eq(referenceMaterials.id, referenceId)).get();
+  if (!reference) {
+    throw badRequest("参考资料不存在，无法上传文件");
+  }
+}
+
+function upsertReferenceTerm(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  referenceId: string,
+  term: string,
+  timestamp: string
+) {
+  const existing = tx
+    .select()
+    .from(referenceMaterialTerms)
+    .where(and(eq(referenceMaterialTerms.referenceId, referenceId), eq(referenceMaterialTerms.term, term)))
+    .get();
+  if (existing) {
+    tx.update(referenceMaterialTerms)
+      .set({ enabled: true })
+      .where(eq(referenceMaterialTerms.id, existing.id))
+      .run();
+    return;
+  }
+
+  tx.insert(referenceMaterialTerms)
+    .values({
+      id: randomUUID(),
+      referenceId,
+      term,
+      source: "ai",
+      enabled: true,
+      createdAt: timestamp,
+    })
+    .run();
+}
+
+function referenceFileType(fileName: string, mimeType: string) {
+  const extension = extname(fileName).toLowerCase();
+  if (mimeType.startsWith("image/")) {
+    return "image" as const;
+  }
+  if (mimeType.startsWith("text/") || extension === ".txt" || extension === ".md" || extension === ".markdown") {
+    return "text" as const;
+  }
+  return "document" as const;
 }
 
 function escapeLike(value: string) {

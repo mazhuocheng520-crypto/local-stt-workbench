@@ -25,6 +25,7 @@ import {
   addErrorCorrectionToDictionary,
   bulkCreateDictionaryEntries,
   bulkProjectTermsToDictionary,
+  createReferenceMaterial,
   createDictionary,
   deleteDictionary,
   deleteDictionaryEntry,
@@ -44,6 +45,7 @@ import {
   updateProjectTerm,
   updateDictionary,
   updateDictionaryEntry,
+  uploadReferenceMaterialFile,
   type DictionaryImportDryRun,
 } from "@/lib/api";
 import { appTitle, toFirstUserErrorMessage, useDocumentTitle } from "./_shared";
@@ -1018,6 +1020,118 @@ export function DictionaryListPage() {
 }
 
 function ReferenceMaterialsMemoryPanel({ references, loading }: { references: ReferenceMaterial[]; loading: boolean }) {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [selectedReferenceId, setSelectedReferenceId] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+
+  const createMutation = useMutation({
+    mutationFn: () => createReferenceMaterial({ name: name.trim(), description: description.trim() || null }),
+    onSuccess: async (reference) => {
+      setName("");
+      setDescription("");
+      setSelectedReferenceId(reference.id);
+      await queryClient.invalidateQueries({ queryKey: ["reference-materials"] });
+    },
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: (input: { referenceId: string; file: File }) =>
+      uploadReferenceMaterialFile(input.referenceId, input.file, setUploadProgress),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["reference-materials"] });
+    },
+    onSettled: () => setUploadProgress(null),
+  });
+
+  const activeReferenceId = selectedReferenceId || references[0]?.id || "";
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg border bg-card">
+        <div className="border-b px-5 py-4">
+          <h2 className="text-xl font-semibold">参考资料上传</h2>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            先建一组资料，再上传 PDF、Word、PPT、TXT 或 MD。系统会抽取文字和关键词，项目关联后可提升识别准确率。
+          </p>
+        </div>
+        <div className="grid gap-4 p-5 lg:grid-cols-2">
+          <div className="rounded-lg border bg-background p-4">
+            <h3 className="font-medium">新建参考资料</h3>
+            <div className="mt-3 grid gap-3">
+              <input
+                className="h-11 rounded-md border bg-background px-3 text-sm"
+                value={name}
+                placeholder="例如：农资产品资料、讲师名单、客户常用词"
+                onChange={(event) => setName(event.target.value)}
+              />
+              <textarea
+                className="min-h-20 rounded-md border bg-background px-3 py-2 text-sm"
+                value={description}
+                placeholder="简单写这组资料是给谁、什么场景用"
+                onChange={(event) => setDescription(event.target.value)}
+              />
+              <Button type="button" disabled={!name.trim() || createMutation.isPending} onClick={() => createMutation.mutate()}>
+                {createMutation.isPending ? "正在创建..." : "创建参考资料"}
+              </Button>
+              {createMutation.isError && <p className="text-sm text-destructive">{toUserErrorMessage(createMutation.error, "创建失败")}</p>}
+            </div>
+          </div>
+
+          <div className="rounded-lg border bg-background p-4">
+            <h3 className="font-medium">上传并抽取关键词</h3>
+            <div className="mt-3 grid gap-3">
+              <select
+                className="h-11 rounded-md border bg-background px-3 text-sm"
+                value={activeReferenceId}
+                disabled={references.length === 0 || uploadMutation.isPending}
+                onChange={(event) => setSelectedReferenceId(event.target.value)}
+              >
+                {references.length === 0 ? (
+                  <option value="">先创建一组参考资料</option>
+                ) : (
+                  references.map((reference) => (
+                    <option key={reference.id} value={reference.id}>
+                      {reference.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown,image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file && activeReferenceId) {
+                    uploadMutation.mutate({ referenceId: activeReferenceId, file });
+                  }
+                  event.currentTarget.value = "";
+                }}
+              />
+              <Button type="button" variant="outline" disabled={!activeReferenceId || uploadMutation.isPending} onClick={() => fileInputRef.current?.click()}>
+                {uploadMutation.isPending ? "正在抽取..." : "选择文件上传"}
+              </Button>
+              <p className="text-sm text-muted-foreground">图片 OCR 识字暂未接入；图片可先放这里，暂不提取关键词。</p>
+              {uploadProgress !== null && (
+                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full bg-primary transition-all" style={{ width: `${uploadProgress}%` }} />
+                </div>
+              )}
+              {uploadMutation.isError && <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传或抽取失败")}</p>}
+            </div>
+          </div>
+        </div>
+      </section>
+      <ReferenceMaterialsListPanel references={references} loading={loading} />
+    </div>
+  );
+}
+
+function ReferenceMaterialsListPanel({ references, loading }: { references: ReferenceMaterial[]; loading: boolean }) {
   return (
     <section className="rounded-lg border bg-card">
       <div className="flex flex-col gap-3 border-b px-5 py-4 sm:flex-row sm:items-start sm:justify-between">

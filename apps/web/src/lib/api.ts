@@ -605,6 +605,42 @@ export async function createReferenceMaterial(input: CreateReferenceMaterialRequ
   return referenceMaterialSchema.parse(data);
 }
 
+export function uploadReferenceMaterialFile(referenceId: string, file: File, onProgress: (progress: number) => void): Promise<ReferenceMaterial> {
+  return new Promise((resolve, reject) => {
+    if (file.size > maxProjectAssetUploadBytes) {
+      reject(new Error("参考资料不能超过 50MB，请先压缩后再上传。"));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    const formData = new FormData();
+    formData.append("file", file);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(readXhrError(xhr)));
+        return;
+      }
+
+      try {
+        resolve(referenceMaterialSchema.parse(JSON.parse(xhr.responseText)));
+      } catch (error) {
+        reject(new Error(toUserErrorMessage(error)));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
+    xhr.open("POST", `/api/reference-materials/${referenceId}/files`);
+    xhr.send(formData);
+  });
+}
+
 export async function listProjectReferences(projectId: string): Promise<ReferenceMaterial[]> {
   const data = await requestJson<unknown>(`/api/projects/${projectId}/references`);
   return referenceMaterialSchema.array().parse(data);

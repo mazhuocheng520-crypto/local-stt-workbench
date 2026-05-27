@@ -1,13 +1,22 @@
+import { randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { getReferenceMaterialFilesDir } from "../config/paths.js";
 import { createAuditLog } from "../services/audit.js";
 import {
+  addReferenceMaterialFile,
   createReferenceMaterial,
   getReferenceMaterial,
   listProjectReferenceAssociations,
   listReferenceMaterials,
   setProjectReferenceAssociations,
 } from "../services/reference-materials.js";
+import { assertSupportedProjectAsset, projectAssetMaxBytes } from "../services/project-assets.js";
+import { badRequest } from "../http/errors.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
@@ -44,6 +53,53 @@ export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
     return getReferenceMaterial(params.id);
   });
 
+  app.post("/api/reference-materials/:id/files", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    getReferenceMaterial(params.id);
+    const uploadedFile = await request.file();
+    if (!uploadedFile) {
+      throw badRequest("请选择要上传的参考资料文件");
+    }
+
+    const originalName = basename(uploadedFile.filename || "reference-file");
+    assertSupportedProjectAsset(originalName, uploadedFile.mimetype);
+
+    await mkdir(getReferenceMaterialFilesDir(params.id), { recursive: true });
+    const fileId = randomUUID();
+    const originalPath = join(getReferenceMaterialFilesDir(params.id), buildSafeFileName(fileId, originalName));
+    await pipeline(uploadedFile.file, createWriteStream(originalPath));
+
+    try {
+      if (uploadedFile.file.truncated) {
+        throw badRequest("参考资料不能超过 50MB");
+      }
+
+      const fileStat = await stat(originalPath);
+      if (fileStat.size > projectAssetMaxBytes) {
+        throw badRequest("参考资料不能超过 50MB");
+      }
+
+      const reference = await addReferenceMaterialFile({
+        referenceId: params.id,
+        originalName,
+        originalPath,
+        mimeType: uploadedFile.mimetype,
+        sizeBytes: fileStat.size,
+      });
+      createAuditLog({
+        action: "upload",
+        entityType: "reference_material",
+        entityId: params.id,
+        entityName: reference.name,
+        changes: { filename: originalName, fileCount: reference.fileCount, termCount: reference.termCount },
+      });
+      return reply.code(201).send(reference);
+    } catch (error) {
+      await rm(originalPath, { force: true });
+      throw error;
+    }
+  });
+
   app.get("/api/projects/:id/references", async (request) => {
     const params = idParamsSchema.parse(request.params);
     return listProjectReferenceAssociations(params.id);
@@ -61,4 +117,11 @@ export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
     });
     return result;
   });
+}
+
+function buildSafeFileName(id: string, originalName: string) {
+  const extension = extname(originalName);
+  const nameWithoutExtension = originalName.slice(0, originalName.length - extension.length);
+  const safeBase = nameWithoutExtension.replace(/[^\w.-]+/g, "_").slice(0, 80) || "reference";
+  return `${id}-${safeBase}${extension}`;
 }

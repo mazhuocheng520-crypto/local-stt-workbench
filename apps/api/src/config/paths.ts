@@ -8,6 +8,7 @@ export const workspaceRoot = join(currentDir, "..", "..", "..", "..");
 export const dataDir = configuredDataDir ? resolve(configuredDataDir) : join(workspaceRoot, "data");
 export const databasePath = join(dataDir, "app.db");
 export const projectsDataDir = join(dataDir, "projects");
+export const referenceMaterialsDataDir = join(dataDir, "reference-materials");
 export const logsDir = join(dataDir, "logs");
 export const migrationsDir = join(workspaceRoot, "apps", "api", "drizzle");
 
@@ -25,4 +26,8 @@ export function getProjectAudioDir(projectId: string) {
 
 export function getProjectAssetsDir(projectId: string) {
   return join(getProjectDataDir(projectId), "assets");
+}
+
+export function getReferenceMaterialFilesDir(referenceId: string) {
+  return join(referenceMaterialsDataDir, referenceId);
 }
