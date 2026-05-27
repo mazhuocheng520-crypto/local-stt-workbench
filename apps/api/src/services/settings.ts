@@ -2,6 +2,11 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { appSettings } from "../db/schema.js";
 import { nowIso } from "../utils/time.js";
+import {
+  decryptCredentialValue,
+  encryptedSettingKeys,
+  encryptCredentialValue,
+} from "./credential-crypto.js";
 
 export type SettingsMap = Record<string, string>;
 export type VolcengineCredentials = ReturnType<typeof buildTranscriptCredentials>;
@@ -39,12 +44,14 @@ export const settingDefinitions: SettingDefinition[] = [
 ];
 
 const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));
-const sensitiveKeys = new Set(settingDefinitions.filter((definition) => definition.sensitive).map((definition) => definition.key));
+const sensitiveKeys = encryptedSettingKeys;
 const maskedMarker = "••••••";
 
 export function readEffectiveSettings(): SettingsMap {
   const rows = db.select().from(appSettings).all();
-  const dbValues = new Map(rows.map((row) => [row.key, row.value]));
+  const dbValues = new Map(
+    rows.map((row) => [row.key, sensitiveKeys.has(row.key) ? readStoredSensitiveValue(row.value) : row.value])
+  );
   const settings: SettingsMap = {};
 
   for (const definition of settingDefinitions) {
@@ -79,12 +86,14 @@ export function saveSettings(input: SettingsMap) {
       continue;
     }
 
+    const storedValue = sensitiveKeys.has(key) ? encryptCredentialValue(value) : value;
+
     db.insert(appSettings)
-      .values({ key, value, updatedAt: timestamp })
+      .values({ key, value: storedValue, updatedAt: timestamp })
       .onConflictDoUpdate({
         target: appSettings.key,
         set: {
-          value,
+          value: storedValue,
           updatedAt: timestamp,
         },
       })
@@ -172,4 +181,12 @@ function maskSecret(value: string) {
 
 function isMaskedValue(value: string) {
   return value.includes(maskedMarker);
+}
+
+function readStoredSensitiveValue(value: string) {
+  try {
+    return decryptCredentialValue(value);
+  } catch {
+    return "";
+  }
 }

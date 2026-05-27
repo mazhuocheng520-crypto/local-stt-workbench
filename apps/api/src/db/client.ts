@@ -5,6 +5,11 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { dataDir, databasePath, migrationsDir } from "../config/paths.js";
+import {
+  encryptedSettingKeys,
+  encryptCredentialValue,
+  isEncryptedCredentialValue,
+} from "../services/credential-crypto.js";
 import * as schema from "./schema.js";
 
 mkdirSync(dataDir, { recursive: true });
@@ -61,6 +66,7 @@ function applyCompatMigrations() {
       updated_at text NOT NULL
     );
   `);
+  encryptPlaintextAppSettings();
 
   addColumnIfMissing("projects", "project_type", "text");
   addColumnIfMissing("projects", "speaker", "text");
@@ -323,6 +329,20 @@ function addColumnIfMissing(tableName: string, columnName: string, definition: s
   }
 
   sqlite.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+}
+
+function encryptPlaintextAppSettings() {
+  const select = sqlite.prepare("SELECT key, value FROM app_settings WHERE key = ?");
+  const update = sqlite.prepare("UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?");
+  const timestamp = new Date().toISOString();
+
+  for (const key of encryptedSettingKeys) {
+    const row = select.get(key) as { key: string; value: string } | undefined;
+    if (!row?.value || isEncryptedCredentialValue(row.value)) {
+      continue;
+    }
+    update.run(encryptCredentialValue(row.value), timestamp, key);
+  }
 }
 
 function tableExists(tableName: string) {
