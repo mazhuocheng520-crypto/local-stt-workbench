@@ -4,10 +4,10 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { createProjectRequestSchema } from "@local-stt/shared";
-import { getProjectDataDir, getProjectRawDir } from "../config/paths.js";
+import { getProjectRawDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { createAuditLog } from "../services/audit.js";
 import {
@@ -19,8 +19,9 @@ import {
   type ProjectRow,
 } from "../db/schema.js";
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
-import { abortMediaConversion, enqueueMediaConversion } from "../services/media-processing.js";
+import { enqueueMediaConversion } from "../services/media-processing.js";
 import { getLatestJobForMedia } from "../services/transcription.js";
+import { softDeleteProject } from "../services/trash.js";
 import { nowIso } from "../utils/time.js";
 
 const idParamsSchema = z.object({
@@ -67,7 +68,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
   });
 
   app.get("/api/projects", async () => {
-    const rows = db.select().from(projects).orderBy(desc(projects.createdAt)).all();
+    const rows = db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(desc(projects.createdAt)).all();
     return rows
       .map((project) => buildProjectListItem(project))
       .sort((a, b) => Date.parse(b.latestJobUpdatedAt ?? b.updatedAt) - Date.parse(a.latestJobUpdatedAt ?? a.updatedAt));
@@ -77,16 +78,17 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     return db
       .select()
       .from(transcriptJobs)
+      .where(isNull(transcriptJobs.deletedAt))
       .orderBy(desc(transcriptJobs.updatedAt))
       .limit(20)
       .all()
       .map((job) => {
         const mediaFile = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
-        if (!mediaFile) {
+        if (!mediaFile || mediaFile.deletedAt) {
           return null;
         }
         const project = db.select().from(projects).where(eq(projects.id, mediaFile.projectId)).get();
-        if (!project) {
+        if (!project || project.deletedAt) {
           return null;
         }
         return {
@@ -108,7 +110,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
 
   app.get("/api/projects/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    const project = db.select().from(projects).where(eq(projects.id, params.id)).get();
+    const project = db.select().from(projects).where(and(eq(projects.id, params.id), isNull(projects.deletedAt))).get();
 
     if (!project) {
       throw notFound("项目不存在");
@@ -117,7 +119,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const projectMediaFiles = db
       .select()
       .from(mediaFiles)
-      .where(eq(mediaFiles.projectId, params.id))
+      .where(and(eq(mediaFiles.projectId, params.id), isNull(mediaFiles.deletedAt)))
       .orderBy(desc(mediaFiles.createdAt))
       .all();
 
@@ -132,32 +134,16 @@ export async function registerProjectRoutes(app: FastifyInstance) {
 
   app.delete("/api/projects/:id", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
-    const project = db.select().from(projects).where(eq(projects.id, params.id)).get();
-
-    if (!project) {
-      throw notFound("项目不存在");
-    }
-
-    const projectMediaFiles = db
-      .select({ id: mediaFiles.id })
-      .from(mediaFiles)
-      .where(eq(mediaFiles.projectId, params.id))
-      .all();
-
-    for (const mediaFile of projectMediaFiles) {
-      abortMediaConversion(mediaFile.id);
-    }
+    const result = await softDeleteProject(params.id);
+    const project = result.project;
 
     createAuditLog({
       action: "delete",
       entityType: "project",
       entityId: project.id,
       entityName: project.name,
-      changes: { deleted: { name: project.name, description: project.description, mediaCount: projectMediaFiles.length } },
+      changes: { deleted: { name: project.name, description: project.description, mediaCount: result.mediaCount, softDelete: true } },
     });
-
-    db.delete(projects).where(eq(projects.id, params.id)).run();
-    await rm(getProjectDataDir(params.id), { recursive: true, force: true });
 
     return reply.code(204).send();
   });
@@ -167,32 +153,19 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const deletedIds: string[] = [];
 
     for (const id of body.ids) {
-      const project = db.select().from(projects).where(eq(projects.id, id)).get();
-      if (!project) {
+      try {
+        const result = await softDeleteProject(id);
+        createAuditLog({
+          action: "delete",
+          entityType: "project",
+          entityId: result.project.id,
+          entityName: result.project.name,
+          changes: { deleted: { name: result.project.name, mediaCount: result.mediaCount, softDelete: true } },
+        });
+        deletedIds.push(id);
+      } catch {
         continue;
       }
-
-      const projectMediaFiles = db
-        .select({ id: mediaFiles.id })
-        .from(mediaFiles)
-        .where(eq(mediaFiles.projectId, id))
-        .all();
-
-      for (const mediaFile of projectMediaFiles) {
-        abortMediaConversion(mediaFile.id);
-      }
-
-      createAuditLog({
-        action: "delete",
-        entityType: "project",
-        entityId: project.id,
-        entityName: project.name,
-        changes: { deleted: { name: project.name, mediaCount: projectMediaFiles.length } },
-      });
-
-      db.delete(projects).where(eq(projects.id, id)).run();
-      await rm(getProjectDataDir(id), { recursive: true, force: true });
-      deletedIds.push(id);
     }
 
     return reply.send({ deletedCount: deletedIds.length, deletedIds });
@@ -200,7 +173,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
 
   app.post("/api/projects/:id/media", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
-    const project = db.select().from(projects).where(eq(projects.id, params.id)).get();
+    const project = db.select().from(projects).where(and(eq(projects.id, params.id), isNull(projects.deletedAt))).get();
 
     if (!project) {
       throw notFound("项目不存在");
@@ -271,7 +244,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
 
   app.get("/api/media/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
-    const mediaFile = db.select().from(mediaFiles).where(eq(mediaFiles.id, params.id)).get();
+    const mediaFile = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, params.id), isNull(mediaFiles.deletedAt))).get();
 
     if (!mediaFile) {
       throw notFound("媒体文件不存在");
@@ -288,7 +261,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const mediaFile = db
       .select()
       .from(mediaFiles)
-      .where(and(eq(mediaFiles.id, params.id), eq(mediaFiles.status, "converted")))
+      .where(and(eq(mediaFiles.id, params.id), eq(mediaFiles.status, "converted"), isNull(mediaFiles.deletedAt)))
       .get();
 
     if (!mediaFile?.audioPath) {
@@ -356,14 +329,14 @@ function buildProjectListItem(project: ProjectRow) {
   const projectMediaFiles = db
     .select()
     .from(mediaFiles)
-    .where(eq(mediaFiles.projectId, project.id))
+    .where(and(eq(mediaFiles.projectId, project.id), isNull(mediaFiles.deletedAt)))
     .orderBy(desc(mediaFiles.updatedAt))
     .all();
   const jobsWithMedia = projectMediaFiles.flatMap((mediaFile) =>
     db
       .select()
       .from(transcriptJobs)
-      .where(eq(transcriptJobs.mediaFileId, mediaFile.id))
+      .where(and(eq(transcriptJobs.mediaFileId, mediaFile.id), isNull(transcriptJobs.deletedAt)))
       .all()
       .map((job) => ({ job, mediaFile }))
   );

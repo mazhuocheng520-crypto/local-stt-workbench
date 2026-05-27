@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getProjectAudioDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { mediaFiles } from "../db/schema.js";
@@ -33,11 +33,11 @@ export function abortMediaConversion(mediaId: string) {
 export async function convertMediaNow(mediaId: string) {
   const abortController = new AbortController();
   await convertMedia(mediaId, abortController);
-  return db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get() ?? null;
+  return db.select().from(mediaFiles).where(and(eq(mediaFiles.id, mediaId), isNull(mediaFiles.deletedAt))).get() ?? null;
 }
 
 async function convertMedia(mediaId: string, abortController: AbortController) {
-  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
+  const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, mediaId), isNull(mediaFiles.deletedAt))).get();
 
   if (!media) {
     return;

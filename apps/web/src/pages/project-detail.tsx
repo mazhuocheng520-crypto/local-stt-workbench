@@ -124,6 +124,7 @@ export function ProjectDetailPage() {
       setBatchMode(false);
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
       await queryClient.invalidateQueries({ queryKey: ["batch-jobs"] });
+      await queryClient.invalidateQueries({ queryKey: ["trash"] });
     },
     onError: (error) => {
       setBatchDeleteConfirmOpen(false);

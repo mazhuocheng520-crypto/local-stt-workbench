@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { batchJobs, mediaFiles } from "../db/schema.js";
+import { batchJobs } from "../db/schema.js";
 import { notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { createTranscriptJob, exportTranscriptJob } from "./transcription.js";
+import { softDeleteMedia } from "./trash.js";
 
 type BatchType = "upload" | "transcribe" | "export" | "delete";
 type BatchStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -87,7 +88,7 @@ async function processBatchJob(id: string) {
       } else if (job.type === "export") {
         exportTranscriptJob(itemId, payload.format ?? "md");
       } else if (job.type === "delete") {
-        db.delete(mediaFiles).where(inArray(mediaFiles.id, [itemId])).run();
+        softDeleteMedia(itemId);
       }
       done += 1;
     } catch {

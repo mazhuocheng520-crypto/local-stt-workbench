@@ -57,6 +57,13 @@
       "when": 1779786629769,
       "tag": "0007_flaky_stepford_cuckoos",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1779883078073,
+      "tag": "0008_freezing_swordsman",
+      "breakpoints": true
     }
   ]
 }

@@ -26,11 +26,13 @@ import { registerRevisionRoutes } from "./routes/revisions.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTranscriptionRoutes } from "./routes/transcription.js";
+import { registerTrashRoutes } from "./routes/trash.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
 import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
+import { startTrashCleanupTimer } from "./services/trash.js";
 
 config({ path: "../../.env" });
 
@@ -83,6 +85,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   await registerProjectRoutes(app);
+  await registerTrashRoutes(app);
   await registerBatchJobRoutes(app);
   await registerObsidianRoutes(app);
   await registerSettingsRoutes(app);
@@ -101,6 +104,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerRevisionRoutes(app);
 
   const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;
+  const trashCleanupTimers = (options.startPoller ?? true) ? startTrashCleanupTimer(app.log) : [];
   const logCleanupTimers = (options.cleanLogs ?? true) ? startLogCleanup(app) : [];
 
   app.setErrorHandler((error, _request, reply) => {
@@ -146,6 +150,9 @@ export async function createApp(options: CreateAppOptions = {}) {
   app.addHook("onClose", async () => {
     if (transcriptPollerTimer) {
       clearInterval(transcriptPollerTimer);
+    }
+    for (const timer of trashCleanupTimers) {
+      clearInterval(timer);
     }
     for (const timer of logCleanupTimers) {
       clearTimeout(timer);

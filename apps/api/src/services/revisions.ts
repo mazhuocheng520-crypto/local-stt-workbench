@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
@@ -660,7 +660,7 @@ async function summarizeBatch(input: {
 }
 
 function requireJob(jobId: string) {
-  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  const job = db.select().from(transcriptJobs).where(and(eq(transcriptJobs.id, jobId), isNull(transcriptJobs.deletedAt))).get();
   if (!job) {
     throw notFound("转写任务不存在");
   }

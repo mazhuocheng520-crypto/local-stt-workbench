@@ -25,7 +25,7 @@ import { StatusPill } from "@/components/status-pill";
 import { useToast } from "@/lib/toast";
 import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { cn } from "@/lib/utils";
-import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
+import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs, listTrash } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, formatDate, formatDuration, formatRelativeTime, formatTransportName, useDocumentTitle } from "./_shared";
 
@@ -65,15 +65,17 @@ export function ProjectListPage() {
   const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["recent-transcript-jobs"], queryFn: listRecentTranscriptJobs });
   const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
+  const trashQuery = useQuery({ queryKey: ["trash"], queryFn: listTrash });
 
   const deleteMutation = useMutation({
     mutationFn: (project: ProjectListItem) => deleteProject(project.id),
     onSuccess: async (_result, project) => {
       setProjectDeleteTarget(null);
       setProjectDeleteConfirm("");
-      toast({ tone: "success", message: `项目「${project.name}」已删除` });
+      toast({ tone: "success", message: `项目「${project.name}」已移入回收站，30 天内可恢复` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({ queryKey: ["trash"] }),
         queryClient.invalidateQueries({ queryKey: ["recent-transcript-jobs"] }),
       ]);
     },
@@ -167,6 +169,13 @@ export function ProjectListPage() {
         description={projectsQuery.isLoading ? "正在加载你的本地项目" : `共 ${projects.length} 个项目，${filteredProjects.length} 个符合当前筛选`}
         actions={
           <>
+            <Button asChild variant="outline">
+              <Link to="/app/trash">
+                <Trash2 className="h-4 w-4" />
+                回收站
+                {(trashQuery.data?.total ?? 0) > 0 && <Badge variant="secondary">{trashQuery.data?.total}</Badge>}
+              </Link>
+            </Button>
             {projects.length > 0 && (
               <div className="flex rounded-lg border border-border bg-card p-1 shadow-sm">
                 <button

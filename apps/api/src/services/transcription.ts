@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import {
   dictEntries,
@@ -48,7 +48,7 @@ export async function createTranscriptJob(
   transport: TranscriptTransport = "standard",
   options: { dictionaryIds?: string[]; includeProjectTerms?: boolean; logger?: Logger } = {}
 ) {
-  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
+  const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, mediaId), isNull(mediaFiles.deletedAt))).get();
   if (!media) {
     throw notFound("媒体文件不存在");
   }
@@ -101,6 +101,8 @@ export async function createTranscriptJob(
       transport,
       status: "pending",
       errorMessage: null,
+      progressPercent: 0,
+      progressMessage: "正在提交转写任务",
       startedAt: timestamp,
       finishedAt: null,
       rawResultJson: null,
@@ -126,6 +128,8 @@ export async function createTranscriptJob(
           providerTaskId: submitResult.providerTaskId,
           status: "succeeded",
           rawResultJson: buildRawResultJson(submitResult.syncRawResult ?? null, hotwords.length),
+          progressPercent: 100,
+          progressMessage: "转写完成",
           finishedAt: nowIso(),
           updatedAt: nowIso(),
         })
@@ -138,6 +142,8 @@ export async function createTranscriptJob(
           providerTaskId: submitResult.providerTaskId,
           status: "running",
           rawResultJson: buildRawResultJson(null, hotwords.length),
+          progressPercent: 5,
+          progressMessage: "已提交，正在等待识别结果",
           updatedAt: nowIso(),
         })
         .where(eq(transcriptJobs.id, jobId))
@@ -149,6 +155,8 @@ export async function createTranscriptJob(
       .set({
         status: "failed",
         errorMessage: normalizeTranscriptionError(error),
+        progressPercent: 100,
+        progressMessage: "转写失败",
         finishedAt: nowIso(),
         updatedAt: nowIso(),
       })
@@ -161,13 +169,13 @@ export async function createTranscriptJob(
 }
 
 export function getJob(jobId: string) {
-  const job = db.select().from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  const job = db.select().from(transcriptJobs).where(and(eq(transcriptJobs.id, jobId), isNull(transcriptJobs.deletedAt))).get();
   if (!job) {
     throw notFound("转写任务不存在");
   }
 
-  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
-  const project = media ? db.select({ name: projects.name }).from(projects).where(eq(projects.id, media.projectId)).get() : null;
+  const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, job.mediaFileId), isNull(mediaFiles.deletedAt))).get();
+  const project = media ? db.select({ name: projects.name }).from(projects).where(and(eq(projects.id, media.projectId), isNull(projects.deletedAt))).get() : null;
   return {
     ...job,
     projectId: media?.projectId ?? null,
@@ -181,6 +189,7 @@ export function getJob(jobId: string) {
 }
 
 export function getJobSegments(jobId: string, options: { cursor?: number; limit?: number } = {}) {
+  requireJobExists(jobId);
   const whereClause =
     typeof options.cursor === "number"
       ? and(eq(transcriptSegments.transcriptJobId, jobId), gt(transcriptSegments.idx, options.cursor))
@@ -856,13 +865,13 @@ export function getLatestJobForMedia(mediaId: string) {
   return db
     .select()
     .from(transcriptJobs)
-    .where(eq(transcriptJobs.mediaFileId, mediaId))
+    .where(and(eq(transcriptJobs.mediaFileId, mediaId), isNull(transcriptJobs.deletedAt)))
     .orderBy(desc(transcriptJobs.createdAt))
     .get();
 }
 
 function requireJobExists(jobId: string) {
-  const job = db.select({ id: transcriptJobs.id }).from(transcriptJobs).where(eq(transcriptJobs.id, jobId)).get();
+  const job = db.select({ id: transcriptJobs.id }).from(transcriptJobs).where(and(eq(transcriptJobs.id, jobId), isNull(transcriptJobs.deletedAt))).get();
   if (!job) {
     throw notFound("转写任务不存在");
   }
@@ -873,7 +882,7 @@ export function startTranscriptJobPoller(logger: Logger) {
     const runningJobs = db
       .select()
       .from(transcriptJobs)
-      .where(and(eq(transcriptJobs.transport, "standard"), eq(transcriptJobs.status, "running")))
+      .where(and(eq(transcriptJobs.transport, "standard"), eq(transcriptJobs.status, "running"), isNull(transcriptJobs.deletedAt)))
       .all();
 
     for (const job of runningJobs) {
@@ -907,7 +916,12 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
     if (result.status === "running") {
       const hotwordCount = readHotwordCount(job.rawResultJson);
       db.update(transcriptJobs)
-        .set({ rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount), updatedAt: nowIso() })
+        .set({
+          rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount),
+          progressPercent: Math.max(job.progressPercent ?? 5, 15),
+          progressMessage: "正在识别音频，请稍等",
+          updatedAt: nowIso(),
+        })
         .where(eq(transcriptJobs.id, job.id))
         .run();
       logger.info({ jobId: job.id, providerTaskId: job.providerTaskId }, "standard transcription still running");
@@ -924,6 +938,8 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
         status: result.status,
         errorMessage: result.status === "failed" ? result.errorMessage ?? "转写失败" : null,
         rawResultJson: buildRawResultJson(result.rawResult ?? null, hotwordCount),
+        progressPercent: 100,
+        progressMessage: result.status === "failed" ? "转写失败" : "转写完成",
         finishedAt: nowIso(),
         updatedAt: nowIso(),
       })
@@ -1141,6 +1157,8 @@ function markJobFailed(jobId: string, errorMessage: string) {
     .set({
       status: "failed",
       errorMessage,
+      progressPercent: 100,
+      progressMessage: "转写失败",
       finishedAt: nowIso(),
       updatedAt: nowIso(),
     })

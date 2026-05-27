@@ -7,6 +7,7 @@ export const projects = sqliteTable("projects", {
   description: text("description"),
   projectType: text("project_type"),
   speaker: text("speaker"),
+  deletedAt: text("deleted_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -28,6 +29,7 @@ export const mediaFiles = sqliteTable("media_files", {
   speakerSegmentsJson: text("speaker_segments_json"),
   status: text("status", { enum: ["uploaded", "converting", "converted", "failed"] }).notNull(),
   errorMessage: text("error_message"),
+  deletedAt: text("deleted_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -177,6 +179,9 @@ export const transcriptJobs = sqliteTable("transcript_jobs", {
   transport: text("transport", { enum: ["flash", "standard"] }).notNull().default("standard"),
   status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
   errorMessage: text("error_message"),
+  progressPercent: integer("progress_percent"),
+  progressMessage: text("progress_message"),
+  deletedAt: text("deleted_at"),
   startedAt: text("started_at"),
   finishedAt: text("finished_at"),
   rawResultJson: text("raw_result_json"),

@@ -30,12 +30,17 @@ function applyCompatMigrations() {
 
   addColumnIfMissing("projects", "project_type", "text");
   addColumnIfMissing("projects", "speaker", "text");
+  addColumnIfMissing("projects", "deleted_at", "text");
   addColumnIfMissing("media_files", "audio_size_bytes", "integer");
+  addColumnIfMissing("media_files", "deleted_at", "text");
   addColumnIfMissing("transcript_segments", "is_marked", "integer NOT NULL DEFAULT 0");
   addColumnIfMissing("transcript_segments", "reviewer_note", "text");
   addColumnIfMissing("transcript_jobs", "transport", "text NOT NULL DEFAULT 'standard'");
   addColumnIfMissing("transcript_jobs", "created_at", "text NOT NULL DEFAULT ''");
   addColumnIfMissing("transcript_jobs", "updated_at", "text NOT NULL DEFAULT ''");
+  addColumnIfMissing("transcript_jobs", "deleted_at", "text");
+  addColumnIfMissing("transcript_jobs", "progress_percent", "integer");
+  addColumnIfMissing("transcript_jobs", "progress_message", "text");
 
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS dictionaries (

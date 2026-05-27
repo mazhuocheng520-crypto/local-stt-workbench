@@ -149,6 +149,40 @@ export async function batchDeleteProjects(ids: string[]): Promise<{ deletedCount
   return data as { deletedCount: number; deletedIds: string[] };
 }
 
+export type TrashProject = Project & { mediaCount: number; deletedAt: string | null };
+export type TrashMediaFile = MediaFile & { projectName: string; deletedAt: string | null };
+export type TrashListResponse = {
+  projects: TrashProject[];
+  mediaFiles: TrashMediaFile[];
+  total: number;
+};
+
+export async function listTrash(): Promise<TrashListResponse> {
+  return requestJson("/api/trash");
+}
+
+export async function restoreTrashProject(id: string): Promise<{ restored: boolean; id: string }> {
+  return requestJson(`/api/trash/projects/${id}/restore`, { method: "POST" });
+}
+
+export async function permanentlyDeleteTrashProject(id: string): Promise<void> {
+  const response = await safeFetch(`/api/trash/projects/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function restoreTrashMedia(id: string): Promise<{ restored: boolean; id: string }> {
+  return requestJson(`/api/trash/media/${id}/restore`, { method: "POST" });
+}
+
+export async function permanentlyDeleteTrashMedia(id: string): Promise<void> {
+  const response = await safeFetch(`/api/trash/media/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
 export async function listDictionaries(filters: { scope?: DictionaryScope; kind?: DictionaryKind; projectId?: string } = {}): Promise<Dictionary[]> {
   const params = new URLSearchParams();
   if (filters.scope) {

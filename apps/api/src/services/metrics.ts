@@ -1,22 +1,25 @@
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { count, eq } from "drizzle-orm";
+import { count, eq, isNull } from "drizzle-orm";
 import type { AnySQLiteTable } from "drizzle-orm/sqlite-core";
 import { dataDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { dictEntries, dictionaries, mediaFiles, projectAssets, projectTerms, projects, transcriptJobs, transcriptSegments } from "../db/schema.js";
 
 export async function buildMetrics() {
-  const [disk, jobs] = await Promise.all([scanDiskUsage(dataDir), Promise.resolve(db.select().from(transcriptJobs).all())]);
-  const media = db.select().from(mediaFiles).all();
+  const [disk, jobs] = await Promise.all([
+    scanDiskUsage(dataDir),
+    Promise.resolve(db.select().from(transcriptJobs).where(isNull(transcriptJobs.deletedAt)).all()),
+  ]);
+  const media = db.select().from(mediaFiles).where(isNull(mediaFiles.deletedAt)).all();
   const mediaById = new Map(media.map((item) => [item.id, item]));
 
   return {
     database: {
-      projects: countRows(projects),
-      mediaFiles: countRows(mediaFiles),
-      transcriptJobs: countRows(transcriptJobs),
+      projects: countActiveRows(projects, projects.deletedAt),
+      mediaFiles: countActiveRows(mediaFiles, mediaFiles.deletedAt),
+      transcriptJobs: countActiveRows(transcriptJobs, transcriptJobs.deletedAt),
       transcriptSegments: countRows(transcriptSegments),
       dictionaries: countRows(dictionaries),
       dictEntries: countRows(dictEntries),
@@ -45,6 +48,14 @@ export async function buildMetrics() {
 
 function countRows(table: AnySQLiteTable) {
   return db.select({ total: count() }).from(table).get()?.total ?? 0;
+}
+
+function countActiveRows(table: AnySQLiteTable, deletedAtColumn: unknown) {
+  return db
+    .select({ total: count() })
+    .from(table)
+    .where(isNull(deletedAtColumn as Parameters<typeof isNull>[0]))
+    .get()?.total ?? 0;
 }
 
 async function scanDiskUsage(root: string) {

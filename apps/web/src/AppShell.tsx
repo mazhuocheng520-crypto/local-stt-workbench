@@ -17,6 +17,7 @@ const JobPage = lazy(() => import("./pages/job").then((module) => ({ default: mo
 const HighlightsPage = lazy(() => import("./pages/highlights").then((module) => ({ default: module.HighlightsPage })));
 const BatchJobsPage = lazy(() => import("./pages/batch-jobs").then((module) => ({ default: module.BatchJobsPage })));
 const ObsidianPage = lazy(() => import("./pages/obsidian").then((module) => ({ default: module.ObsidianPage })));
+const TrashPage = lazy(() => import("./pages/trash").then((module) => ({ default: module.TrashPage })));
 
 function PageFallback() {
   return (
@@ -91,6 +92,7 @@ export default function AppShell() {
             <Route path="jobs/:id/highlights" element={<HighlightsPage />} />
             <Route path="batch-jobs" element={<BatchJobsPage />} />
             <Route path="obsidian" element={<ObsidianPage />} />
+            <Route path="trash" element={<TrashPage />} />
           </Route>
           <Route path="/projects/new" element={<Navigate to="/app/projects/new" replace />} />
           <Route path="/projects/:id" element={<LegacyProjectRedirect />} />

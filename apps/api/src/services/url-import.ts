@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { youtubeDl } from "youtube-dl-exec";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getProjectRawDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { mediaFiles, projects } from "../db/schema.js";
@@ -66,7 +66,7 @@ export function normalizeImportUrl(input: string) {
 }
 
 export function createMediaFromUrlImport(input: ImportUrlInput, logger?: Logger) {
-  const project = db.select().from(projects).where(eq(projects.id, input.projectId)).get();
+  const project = db.select().from(projects).where(and(eq(projects.id, input.projectId), isNull(projects.deletedAt))).get();
   if (!project) {
     throw notFound("项目不存在");
   }
@@ -80,7 +80,7 @@ export function createMediaFromUrlImport(input: ImportUrlInput, logger?: Logger)
   const duplicate = db
     .select()
     .from(mediaFiles)
-    .where(and(eq(mediaFiles.projectId, input.projectId), eq(mediaFiles.sourceUrl, sourceUrl)))
+    .where(and(eq(mediaFiles.projectId, input.projectId), eq(mediaFiles.sourceUrl, sourceUrl), isNull(mediaFiles.deletedAt)))
     .get();
   if (duplicate && !input.overwrite) {
     throw new HttpError(409, "DUPLICATE_URL", "这个链接已存在，是否覆盖后重新导入？");
@@ -129,7 +129,7 @@ async function runUrlImport(
   options: { url: string; platform: ImportUrlPlatform; autoTranscribe: boolean; transport: TranscriptTransport; logger?: Logger }
 ) {
   try {
-    const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, mediaId)).get();
+    const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, mediaId), isNull(mediaFiles.deletedAt))).get();
     if (!media) return;
 
     await mkdir(getProjectRawDir(media.projectId), { recursive: true });

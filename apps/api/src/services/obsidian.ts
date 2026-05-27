@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, normalize, relative, resolve } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { mediaFiles, obsidianConfig, transcriptJobs } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
@@ -72,7 +72,7 @@ export function syncJobToObsidian(jobId: string) {
     throw badRequest("还没有配置 Obsidian Vault 路径");
   }
   const job = getJob(jobId);
-  const media = db.select().from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
+  const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, job.mediaFileId), isNull(mediaFiles.deletedAt))).get();
   if (!media) {
     throw badRequest("媒体文件不存在");
   }
@@ -117,7 +117,7 @@ export function syncJobToObsidian(jobId: string) {
 }
 
 export function syncAllJobsToObsidian() {
-  const jobs = db.select().from(transcriptJobs).where(eq(transcriptJobs.status, "succeeded")).all();
+  const jobs = db.select().from(transcriptJobs).where(and(eq(transcriptJobs.status, "succeeded"), isNull(transcriptJobs.deletedAt))).all();
   const results: Array<{ jobId: string; path?: string; error?: string }> = [];
   for (const job of jobs) {
     try {

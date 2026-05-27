@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, like, or } from "drizzle-orm";
+import { and, eq, isNull, like, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
 import {
@@ -56,7 +56,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
           description: projects.description,
         })
         .from(projects)
-        .where(or(like(projects.name, searchPattern), like(projects.description, searchPattern)))
+        .where(and(isNull(projects.deletedAt), or(like(projects.name, searchPattern), like(projects.description, searchPattern))))
         .limit(query.limit)
         .all();
 
@@ -84,7 +84,14 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         .innerJoin(transcriptJobs, eq(transcriptSegments.transcriptJobId, transcriptJobs.id))
         .innerJoin(mediaFiles, eq(transcriptJobs.mediaFileId, mediaFiles.id))
         .innerJoin(projects, eq(mediaFiles.projectId, projects.id))
-        .where(or(like(transcriptSegments.originalText, searchPattern), like(transcriptSegments.editedText, searchPattern)))
+        .where(
+          and(
+            isNull(transcriptJobs.deletedAt),
+            isNull(mediaFiles.deletedAt),
+            isNull(projects.deletedAt),
+            or(like(transcriptSegments.originalText, searchPattern), like(transcriptSegments.editedText, searchPattern))
+          )
+        )
         .limit(query.limit)
         .all();
 
@@ -117,6 +124,9 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         .where(
           and(
             eq(transcriptRevisions.status, "succeeded"),
+            isNull(transcriptJobs.deletedAt),
+            isNull(mediaFiles.deletedAt),
+            isNull(projects.deletedAt),
             or(
               like(transcriptRevisions.contentJson, searchPattern),
               like(transcriptRevisions.resultJson, searchPattern),
