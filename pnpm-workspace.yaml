@@ -1,5 +1,6 @@
 packages:
   - "apps/*"
+  - "docs-site"
   - "packages/*"
 onlyBuiltDependencies:
   - youtube-dl-exec

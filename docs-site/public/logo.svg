@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="听课记">
+  <rect width="48" height="48" rx="10" fill="#4f46e5"/>
+  <path d="M14 17a10 10 0 0 1 20 0v9a10 10 0 0 1-20 0z" fill="white" opacity=".95"/>
+  <path d="M20 17a4 4 0 0 1 8 0v9a4 4 0 0 1-8 0z" fill="#4f46e5"/>
+  <path d="M15 33h18M20 39h8" stroke="white" stroke-width="3" stroke-linecap="round"/>
+</svg>
