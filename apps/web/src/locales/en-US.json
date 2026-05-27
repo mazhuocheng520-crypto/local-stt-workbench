@@ -26,7 +26,8 @@
   },
   "status": {
     "batchRunning": "Batch running: {{done}}/{{total}}",
-    "batchHint": "You can leave this page. Results stay on the batch jobs page."
+    "batchHint": "You can leave this page. Results stay on the batch jobs page.",
+    "offline": "You are offline. Current changes may not be saved until the network is back."
   },
   "actions": {
     "testConnection": "Test connection",

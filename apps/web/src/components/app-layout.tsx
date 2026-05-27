@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { OfflineBanner } from "@/components/offline-banner";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
 import { listBatchJobs, listProjects, listRecentTranscriptJobs } from "@/lib/api";
@@ -266,6 +267,7 @@ export function AppLayout() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <OfflineBanner />
       <aside
         className={cn(
           "fixed inset-y-0 left-0 z-40 hidden border-r border-border bg-card/95 backdrop-blur xl:block",

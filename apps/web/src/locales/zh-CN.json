@@ -26,7 +26,8 @@
   },
   "status": {
     "batchRunning": "批处理中：{{done}}/{{total}}",
-    "batchHint": "可离开本页，结果会在批处理页保留。"
+    "batchHint": "可离开本页，结果会在批处理页保留。",
+    "offline": "网络已断开，当前操作可能无法保存。请检查网络后再继续。"
   },
   "actions": {
     "testConnection": "测试连接",

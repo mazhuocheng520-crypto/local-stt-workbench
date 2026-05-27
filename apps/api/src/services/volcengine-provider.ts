@@ -326,15 +326,21 @@ function toNumber(value: unknown) {
 }
 
 async function postJsonWithRetry(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) {
-  try {
-    return await postJson(url, headers, body, timeoutMs);
-  } catch (error) {
-    if (!isRetryable(error)) {
-      throw error;
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await postJson(url, headers, body, timeoutMs);
+      if (response.httpStatus < 500 || attempt === maxAttempts) {
+        return response;
+      }
+    } catch (error) {
+      if (!isRetryable(error) || attempt === maxAttempts) {
+        throw error;
+      }
     }
-    await delay(5000);
-    return postJson(url, headers, body, timeoutMs);
+    await delay(1000 * attempt);
   }
+  return postJson(url, headers, body, timeoutMs);
 }
 
 async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number): Promise<ProviderResponse> {
