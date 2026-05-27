@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { toUserErrorMessage } from "@/lib/error-messages";
+import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
 import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import {
@@ -150,7 +150,7 @@ export function ProjectDetailPage() {
     },
     onError: (error) => {
       setBatchDeleteConfirmOpen(false);
-      toast({ tone: "error", message: toUserErrorMessage(error, "批量操作失败") });
+      toast(toErrorToast(error, "批量操作失败"));
     },
   });
 

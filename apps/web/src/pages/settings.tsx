@@ -28,7 +28,7 @@ import {
   updatePromptTemplate,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { toUserErrorMessage } from "@/lib/error-messages";
+import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
 import { appTitle, useDocumentTitle } from "./_shared";
 
 type SettingField = {
@@ -211,7 +211,7 @@ export function SettingsPage() {
       setTestMessage("设置已保存");
       toast({ tone: "success", message: "设置已保存" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "设置保存失败，请稍后重试") }),
+    onError: (error) => toast(toErrorToast(error, "设置保存失败，请稍后重试")),
   });
 
   const asrTestMutation = useMutation({
@@ -224,7 +224,7 @@ export function SettingsPage() {
     onError: (error) => {
       const message = toUserErrorMessage(error, "语音识别测试失败");
       setTestMessage(message);
-      toast({ tone: "error", message });
+      toast({ ...toErrorToast(error, "语音识别测试失败"), message });
     },
   });
 
@@ -238,7 +238,7 @@ export function SettingsPage() {
     onError: (error) => {
       const message = toUserErrorMessage(error, "火山云盘测试失败");
       setTestMessage(message);
-      toast({ tone: "error", message });
+      toast({ ...toErrorToast(error, "火山云盘测试失败"), message });
     },
   });
 
@@ -252,7 +252,7 @@ export function SettingsPage() {
     onError: (error) => {
       const message = toUserErrorMessage(error, "AI 服务测试失败");
       setTestMessage(message);
-      toast({ tone: "error", message });
+      toast({ ...toErrorToast(error, "AI 服务测试失败"), message });
     },
   });
 
@@ -262,7 +262,7 @@ export function SettingsPage() {
       await queryClient.invalidateQueries({ queryKey: ["error-reports"] });
       toast({ tone: "success", message: "最近错误已清空" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "清空最近错误失败") }),
+    onError: (error) => toast(toErrorToast(error, "清空最近错误失败")),
   });
 
   return (
@@ -572,7 +572,7 @@ function PromptTemplatesPanel({
       onChanged();
       toast({ tone: "success", message: "模板已保存" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板保存失败") }),
+    onError: (error) => toast(toErrorToast(error, "模板保存失败")),
   });
 
   const duplicateMutation = useMutation({
@@ -581,7 +581,7 @@ function PromptTemplatesPanel({
       onChanged();
       toast({ tone: "success", message: "模板已复制" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板复制失败") }),
+    onError: (error) => toast(toErrorToast(error, "模板复制失败")),
   });
 
   const deleteMutation = useMutation({
@@ -590,7 +590,7 @@ function PromptTemplatesPanel({
       onChanged();
       toast({ tone: "success", message: "模板已删除" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "模板删除失败") }),
+    onError: (error) => toast(toErrorToast(error, "模板删除失败")),
   });
 
   return (

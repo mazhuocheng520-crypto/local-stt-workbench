@@ -95,7 +95,7 @@ import {
   type TranscriptExportOptions,
   type TranscriptExportFormat,
 } from "@/lib/api";
-import { toUserErrorMessage } from "@/lib/error-messages";
+import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
 
 const RevisionEstimateDialog = lazy(() =>
   import("@/components/revision-ui").then((module) => ({ default: module.RevisionEstimateDialog }))
@@ -305,7 +305,7 @@ export function JobPage() {
       toast({ tone: "success", message: `已批量替换 ${result.updatedCount} 段` });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "批量替换失败") }),
+    onError: (error) => toast(toErrorToast(error, "批量替换失败")),
   });
 
   const singleTermReplaceMutation = useMutation({
@@ -338,7 +338,7 @@ export function JobPage() {
         }
       }
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "修改高频词失败") }),
+    onError: (error) => toast(toErrorToast(error, "修改高频词失败")),
   });
 
   const addPendingTermMutation = useMutation({
@@ -364,7 +364,7 @@ export function JobPage() {
       toast({ tone: "success", message: "已加入参考词库" });
       void queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "加入词典失败") }),
+    onError: (error) => toast(toErrorToast(error, "加入词典失败")),
   });
 
   const handleSegmentSaved = useCallback(
@@ -402,7 +402,7 @@ export function JobPage() {
       toast({ tone: "success", message: "导出文件已开始下载" });
     },
     onError: (error) => {
-      toast({ tone: "error", message: toUserErrorMessage(error, "导出失败") });
+      toast(toErrorToast(error, "导出失败"));
     },
   });
 
@@ -418,7 +418,7 @@ export function JobPage() {
       }
       toast({ tone: "success", message: "已按偏好开始导出" });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "导出失败") }),
+    onError: (error) => toast(toErrorToast(error, "导出失败")),
   });
 
   const obsidianSyncMutation = useMutation({
@@ -430,7 +430,7 @@ export function JobPage() {
       toast({ tone: "success", message: `已同步到 Obsidian：${result.path}` });
     },
     onError: (error) => {
-      toast({ tone: "error", message: toUserErrorMessage(error, "同步到 Obsidian 失败") });
+      toast(toErrorToast(error, "同步到 Obsidian 失败"));
     },
   });
 
@@ -444,7 +444,7 @@ export function JobPage() {
         toast({ tone: "success", message: "费用估算完成，请确认是否开始。" });
       }
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 校对估算失败") }),
+    onError: (error) => toast(toErrorToast(error, "AI 校对估算失败")),
   });
 
   const fullRevisionMutation = useMutation({
@@ -456,7 +456,7 @@ export function JobPage() {
       toast({ tone: "info", message: "AI 整理中，通常约 30 秒，长音频会更久。完成后会自动显示对比。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 校对创建失败") }),
+    onError: (error) => toast(toErrorToast(error, "AI 校对创建失败")),
   });
 
   const segmentRevisionMutation = useMutation({
@@ -468,7 +468,7 @@ export function JobPage() {
       toast({ tone: "info", message: "单段整理中，请稍等。完成后会自动显示结果。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "单段校对失败") }),
+    onError: (error) => toast(toErrorToast(error, "单段校对失败")),
   });
 
   const applyRevisionMutation = useMutation({
@@ -480,7 +480,7 @@ export function JobPage() {
         queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] }),
       ]);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "应用修订失败") }),
+    onError: (error) => toast(toErrorToast(error, "应用修订失败")),
   });
 
   const markSegmentMutation = useMutation({
@@ -489,7 +489,7 @@ export function JobPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "标记保存失败") }),
+    onError: (error) => toast(toErrorToast(error, "标记保存失败")),
   });
 
   const hallucinationActionMutation = useMutation({
@@ -505,7 +505,7 @@ export function JobPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "AI 自检处理失败") }),
+    onError: (error) => toast(toErrorToast(error, "AI 自检处理失败")),
   });
 
   const selectedRevisionCanApply = selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "fluent";

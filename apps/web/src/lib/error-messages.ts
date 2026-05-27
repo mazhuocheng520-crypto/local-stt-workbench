@@ -43,6 +43,14 @@ export function toUserErrorMessage(error: unknown, fallback = defaultMessage) {
   return fallback;
 }
 
+export function toErrorToast(error: unknown, fallback = defaultMessage) {
+  return {
+    tone: "error" as const,
+    message: toUserErrorMessage(error, fallback),
+    technicalDetails: getTechnicalDetails(error),
+  };
+}
+
 export async function readFriendlyResponseError(response: Response) {
   let raw = "";
   try {
@@ -110,4 +118,18 @@ function isNetworkError(error: unknown) {
     return false;
   }
   return /Failed to fetch|NetworkError|Network request failed|Load failed/i.test(error.message);
+}
+
+function getTechnicalDetails(error: unknown) {
+  if (error instanceof Error) {
+    return error.stack ?? error.message;
+  }
+  if (typeof error === "string") {
+    return error;
+  }
+  try {
+    return JSON.stringify(error, null, 2);
+  } catch {
+    return String(error);
+  }
 }

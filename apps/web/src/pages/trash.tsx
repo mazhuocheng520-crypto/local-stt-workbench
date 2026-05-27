@@ -17,7 +17,7 @@ import {
   type TrashProject,
 } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { toUserErrorMessage } from "@/lib/error-messages";
+import { toErrorToast } from "@/lib/error-messages";
 import { appTitle, formatDate, formatDuration, useDocumentTitle } from "./_shared";
 
 type PermanentTarget =
@@ -38,7 +38,7 @@ export function TrashPage() {
       toast({ tone: "success", message: "项目已恢复" });
       await refreshLists(queryClient);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "恢复项目失败") }),
+    onError: (error) => toast(toErrorToast(error, "恢复项目失败")),
   });
   const restoreMediaMutation = useMutation({
     mutationFn: restoreTrashMedia,
@@ -46,7 +46,7 @@ export function TrashPage() {
       toast({ tone: "success", message: "媒体文件已恢复" });
       await refreshLists(queryClient);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "恢复媒体失败") }),
+    onError: (error) => toast(toErrorToast(error, "恢复媒体失败")),
   });
   const deleteProjectMutation = useMutation({
     mutationFn: permanentlyDeleteTrashProject,
@@ -55,7 +55,7 @@ export function TrashPage() {
       toast({ tone: "success", message: "项目已永久删除" });
       await refreshLists(queryClient);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "永久删除项目失败") }),
+    onError: (error) => toast(toErrorToast(error, "永久删除项目失败")),
   });
   const deleteMediaMutation = useMutation({
     mutationFn: permanentlyDeleteTrashMedia,
@@ -64,7 +64,7 @@ export function TrashPage() {
       toast({ tone: "success", message: "媒体文件已永久删除" });
       await refreshLists(queryClient);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "永久删除媒体失败") }),
+    onError: (error) => toast(toErrorToast(error, "永久删除媒体失败")),
   });
 
   const projects = trashQuery.data?.projects ?? [];

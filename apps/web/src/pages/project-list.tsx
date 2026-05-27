@@ -26,7 +26,7 @@ import { useToast } from "@/lib/toast";
 import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { cn } from "@/lib/utils";
 import { deleteProject, getHealth, listProjects, listRecentTranscriptJobs, listTrash } from "@/lib/api";
-import { toUserErrorMessage } from "@/lib/error-messages";
+import { toErrorToast } from "@/lib/error-messages";
 import { appTitle, formatDate, formatDuration, formatRelativeTime, formatTransportName, useDocumentTitle } from "./_shared";
 
 type ProjectViewMode = "list" | "card";
@@ -79,7 +79,7 @@ export function ProjectListPage() {
         queryClient.invalidateQueries({ queryKey: ["recent-transcript-jobs"] }),
       ]);
     },
-    onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "删除项目失败，请稍后重试") }),
+    onError: (error) => toast(toErrorToast(error, "删除项目失败，请稍后重试")),
   });
 
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
