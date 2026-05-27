@@ -12,6 +12,7 @@ import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
 import { useFontScalePreference, useHighContrastPreference, type FontScaleOption } from "@/lib/display-preferences";
+import { useUnsavedChangesPrompt } from "@/lib/use-unsaved-changes";
 import {
   clearErrorReports,
   createPromptTemplate,
@@ -196,6 +197,10 @@ export function SettingsPage() {
         .filter((group) => group.fields.length > 0),
     [displayMode.mode]
   );
+  const settingsDirty = useMemo(
+    () => Boolean(settingsQuery.data?.settings) && !areRecordValuesEqual(form, settingsQuery.data?.settings ?? {}),
+    [form, settingsQuery.data?.settings]
+  );
 
   useEffect(() => {
     if (settingsQuery.data?.settings) {
@@ -213,6 +218,8 @@ export function SettingsPage() {
     },
     onError: (error) => toast(toErrorToast(error, "设置保存失败，请稍后重试")),
   });
+
+  useUnsavedChangesPrompt(settingsDirty && !saveMutation.isPending);
 
   const asrTestMutation = useMutation({
     mutationFn: testAsrSettings,
@@ -552,6 +559,7 @@ function PromptTemplatesPanel({
   const [editing, setEditing] = useState<PromptTemplate | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PromptTemplate | null>(null);
   const [draft, setDraft] = useState({ name: "", description: "", content: "" });
+  const draftDirty = useMemo(() => isTemplateDraftDirty(editing, draft), [draft, editing]);
 
   const resetDraft = (template?: PromptTemplate | null) => {
     setEditing(template ?? null);
@@ -574,6 +582,8 @@ function PromptTemplatesPanel({
     },
     onError: (error) => toast(toErrorToast(error, "模板保存失败")),
   });
+
+  useUnsavedChangesPrompt(draftDirty && !saveMutation.isPending, "模板还没保存，确定离开吗？");
 
   const duplicateMutation = useMutation({
     mutationFn: duplicatePromptTemplate,
@@ -857,6 +867,30 @@ function InfoCard({ label, value }: { label: string; value: string }) {
       <p className="text-sm text-muted-foreground">{label}</p>
       <p className="mt-1 break-all font-mono text-base text-foreground">{value}</p>
     </div>
+  );
+}
+
+function areRecordValuesEqual(left: Record<string, string>, right: Record<string, string>) {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if ((left[key] ?? "") !== (right[key] ?? "")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isTemplateDraftDirty(
+  editing: PromptTemplate | null,
+  draft: { name: string; description: string; content: string }
+) {
+  if (!editing) {
+    return Boolean(draft.name.trim() || draft.description.trim() || draft.content.trim());
+  }
+  return (
+    draft.name !== editing.name ||
+    draft.description !== (editing.description ?? "") ||
+    draft.content !== editing.content
   );
 }
 
