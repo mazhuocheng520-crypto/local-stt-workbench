@@ -96,7 +96,7 @@ function DiffResultView({
   const acceptedCount = diff.filter((item) => item.accepted === true).length;
 
   return (
-    <div className="flex h-[calc(100vh-178px)] min-h-[520px] flex-col">
+    <div className="flex h-[calc(100dvh-178px)] min-h-[520px] flex-col">
       <ResultToolbar
         left={
           <>
@@ -184,7 +184,7 @@ function QuestionResultView({
   const acceptedCount = questions.filter((item) => item.accepted === true).length;
 
   return (
-    <div className="flex h-[calc(100vh-178px)] min-h-[520px] flex-col">
+    <div className="flex h-[calc(100dvh-178px)] min-h-[520px] flex-col">
       <ResultToolbar
         left={
           <>
@@ -241,7 +241,7 @@ function SummaryResultView({ revision, onJumpToMs }: { revision: TranscriptRevis
   const markdown = buildSummaryMarkdown(result);
 
   return (
-    <div className="h-[calc(100vh-178px)] min-h-[520px] overflow-auto p-4">
+    <div className="h-[calc(100dvh-178px)] min-h-[520px] overflow-auto p-4">
       <div className="space-y-4">
         <section className="rounded-lg border bg-muted/20 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">

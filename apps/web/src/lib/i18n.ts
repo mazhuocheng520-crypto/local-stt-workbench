@@ -2,6 +2,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import enUS from "@/locales/en-US.json";
 import zhCN from "@/locales/zh-CN.json";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 
 export const languageStorageKey = "language";
 export const supportedLanguages = ["zh-CN", "en-US"] as const;
@@ -12,7 +13,8 @@ function normalizeLanguage(value: string | null | undefined): SupportedLanguage 
 }
 
 export function getInitialLanguage(): SupportedLanguage {
-  return normalizeLanguage(window.localStorage.getItem(languageStorageKey) ?? window.navigator.language);
+  const browserLanguage = typeof window === "undefined" ? null : window.navigator.language;
+  return normalizeLanguage(safeReadStorage(languageStorageKey) ?? browserLanguage);
 }
 
 void i18n.use(initReactI18next).init({
@@ -30,7 +32,7 @@ void i18n.use(initReactI18next).init({
 });
 
 export function persistLanguage(language: SupportedLanguage) {
-  window.localStorage.setItem(languageStorageKey, language);
+  safeWriteStorage(languageStorageKey, language);
 }
 
 export default i18n;

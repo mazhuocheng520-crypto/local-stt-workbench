@@ -129,12 +129,12 @@ export function BatchJobsPage() {
                       </Button>
                     )}
                     {(job.status === "pending" || job.status === "running") && (
-                      <Button type="button" variant="outline" size="sm" onClick={() => cancelMutation.mutate(job.id)}>
+                      <Button type="button" variant="outline" size="sm" disabled={cancelMutation.isPending} onClick={() => cancelMutation.mutate(job.id)}>
                         取消
                       </Button>
                     )}
                     {(job.status === "failed" || job.status === "cancelled") && (
-                      <Button type="button" size="sm" onClick={() => retryMutation.mutate(job.id)}>
+                      <Button type="button" size="sm" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate(job.id)}>
                         重试
                       </Button>
                     )}

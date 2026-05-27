@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation } from "react-router-dom";
@@ -249,6 +249,7 @@ export function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
   const isWorkbench = location.pathname.startsWith("/app/jobs/");
   const isWideWorkspace =
     isWorkbench ||
@@ -264,6 +265,10 @@ export function AppLayout() {
     refetchInterval: 2000,
   });
   const activeBatchJob = (batchJobsQuery.data ?? []).find((job) => job.status === "pending" || job.status === "running");
+
+  useEffect(() => {
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -321,9 +326,11 @@ export function AppLayout() {
             <ThemeSwitcher compact />
           </div>
         </div>
-        <div
+        <main
+          ref={mainRef}
+          tabIndex={-1}
           className={cn(
-            "min-h-screen w-full",
+            "min-h-screen w-full outline-none",
             isWorkbench ? "max-w-none px-0 py-0" : "mx-auto px-4 py-6 sm:px-6 lg:px-8 lg:py-8",
             !isWorkbench && (isWideWorkspace ? "max-w-screen-2xl" : "max-w-7xl")
           )}
@@ -340,7 +347,7 @@ export function AppLayout() {
               <span className="mt-1 block text-sm text-muted-foreground">{t("status.batchHint")}</span>
             </Link>
           )}
-        </div>
+        </main>
       </div>
     </div>
   );

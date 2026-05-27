@@ -84,7 +84,7 @@
   body {
     @apply bg-background text-foreground;
     min-width: 320px;
-    min-height: 100vh;
+    min-height: 100dvh;
     font-family:
       "PingFang SC",
       "Hiragino Sans GB",

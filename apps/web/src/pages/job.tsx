@@ -863,20 +863,20 @@ export function JobPage() {
               ))}
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                disabled={exportPreference.formats.length === 0}
+                disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
                 onSelect={() => exportSelectedMutation.mutate(exportPreference)}
               >
                 按偏好导出
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>仅导出笔记格式 (.md)</DropdownMenuItem>
+              <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("md")}>仅导出笔记格式 (.md)</DropdownMenuItem>
               {canSyncToObsidian && (
                 <DropdownMenuItem disabled={obsidianSyncMutation.isPending} onSelect={() => obsidianSyncMutation.mutate()}>
                   {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
+              <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
+              <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
+              <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
@@ -1865,7 +1865,7 @@ function ContinuousTranscriptView({
   onSaved: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
 }) {
   return (
-    <div className="h-[calc(100vh-178px)] min-h-[520px] overflow-auto p-4">
+    <div className="h-[calc(100dvh-178px)] min-h-[520px] overflow-auto p-4">
       <article className="rounded-lg border bg-background p-5 text-base leading-8">
         {segments.map((segment) => (
           <ContinuousSegmentChunk

@@ -16,6 +16,6 @@ export function safeWriteStorage(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
   } catch {
-    // 浏览器隐私模式或存储被禁用时，偏好设置可以静默降级为本次会话状态。
+    // 浏览器隐私模式或存储被禁用时，偏好设置静默降级为本次会话状态。
   }
 }
