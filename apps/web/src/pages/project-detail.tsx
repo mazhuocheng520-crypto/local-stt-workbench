@@ -79,12 +79,24 @@ export function ProjectDetailPage() {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadMedia(id!, file, setUploadProgress),
-    onSuccess: async () => {
+    mutationFn: async (files: File[]) => {
+      const uploaded: MediaFile[] = [];
+      for (let index = 0; index < files.length; index += 1) {
+        const uploadedFile = await uploadMedia(id!, files[index], (progress) => {
+          const totalProgress = Math.round(((index + progress / 100) / files.length) * 100);
+          setUploadProgress(totalProgress);
+        });
+        uploaded.push(uploadedFile);
+      }
+      return uploaded;
+    },
+    onSuccess: (files) => {
+      toast({ tone: "success", message: files.length > 1 ? `已上传 ${files.length} 个文件` : "上传完成" });
+    },
+    onSettled: async () => {
       setUploadProgress(null);
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
     },
-    onError: () => setUploadProgress(null),
   });
   const importUrlMutation = useMutation({
     mutationFn: (input: { url: string; overwrite?: boolean }) =>
@@ -212,7 +224,7 @@ export function ProjectDetailPage() {
                 importUrl={importUrl}
                 importBusy={importUrlMutation.isPending}
                 importError={importUrlMutation.isError ? toUserErrorMessage(importUrlMutation.error, "链接导入失败") : null}
-                onUpload={(file) => uploadMutation.mutate(file)}
+                onUpload={(files) => uploadMutation.mutate(files)}
                 onImportUrlChange={setImportUrl}
                 onImportUrlSubmit={() => importUrlMutation.mutate({ url: importUrl.trim() })}
               />
@@ -1025,7 +1037,7 @@ function MediaUploadArea({
   importUrl: string;
   importBusy: boolean;
   importError: string | null;
-  onUpload: (file: File) => void;
+  onUpload: (files: File[]) => void;
   onImportUrlChange: (value: string) => void;
   onImportUrlSubmit: () => void;
 }) {
@@ -1034,11 +1046,12 @@ function MediaUploadArea({
   const [showUrlImport, setShowUrlImport] = useState(false);
   const platform = detectUrlPlatformLabel(importUrl);
 
-  const handleFile = (file?: File) => {
-    if (!file || disabled) {
+  const handleFiles = (fileList?: FileList | File[] | null) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0 || disabled) {
       return;
     }
-    onUpload(file);
+    onUpload(files);
   };
 
   return (
@@ -1055,15 +1068,19 @@ function MediaUploadArea({
       onDrop={(event) => {
         event.preventDefault();
         setDragging(false);
-        handleFile(event.dataTransfer.files[0]);
+        handleFiles(event.dataTransfer.files);
       }}
     >
       <input
         ref={inputRef}
         type="file"
         className="hidden"
+        multiple
         accept=".mp3,.wav,.m4a,.mp4,.mov,.mkv,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,video/mp4,video/quicktime,video/x-matroska"
-        onChange={(event) => handleFile(event.target.files?.[0])}
+        onChange={(event) => {
+          handleFiles(event.target.files);
+          event.currentTarget.value = "";
+        }}
       />
       <Upload className="mx-auto h-8 w-8 text-muted-foreground" />
       <h2 className="mt-4 text-lg font-medium">上传音视频文件</h2>
