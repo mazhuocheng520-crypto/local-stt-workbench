@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { youtubeDl } from "youtube-dl-exec";
 import { and, eq, isNull } from "drizzle-orm";
 import { getProjectRawDir } from "../config/paths.js";
+import { timeouts } from "../config/timeouts.js";
 import { db } from "../db/client.js";
 import { mediaFiles, projects } from "../db/schema.js";
 import { HttpError, badRequest, notFound } from "../http/errors.js";
@@ -13,7 +14,6 @@ import { createTranscriptJob } from "./transcription.js";
 import type { TranscriptTransport } from "./transcript-provider.js";
 
 const maxUrlDurationSec = 5 * 60 * 60;
-const importTimeoutMs = 90 * 60 * 1000;
 
 export type ImportUrlInput = {
   projectId: string;
@@ -149,7 +149,7 @@ async function runUrlImport(
       noWarnings: true,
       windowsFilenames: true,
       restrictFilenames: true,
-    }, { timeout: importTimeoutMs });
+    }, { timeout: timeouts.urlImportMs });
 
     const originalPath = join(getProjectRawDir(media.projectId), `${media.id}.mp3`);
     const fileStat = await stat(originalPath);
@@ -188,7 +188,7 @@ async function readUrlInfo(url: string) {
     skipDownload: true,
     noPlaylist: true,
     noWarnings: true,
-  }, { timeout: 90_000 });
+  }, { timeout: timeouts.urlImportRequestMs });
   return typeof result === "string" ? (JSON.parse(result) as YtDlpInfo) : (result as YtDlpInfo);
 }
 

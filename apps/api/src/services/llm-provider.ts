@@ -1,4 +1,5 @@
 import type { VolcengineLlmCredentials } from "./settings.js";
+import { timeouts } from "../config/timeouts.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 
 export interface LLMProvider {
@@ -34,7 +35,7 @@ type ArkChatResponse = {
 };
 
 // 长稿一批可能跑 2-3 分钟，设 5 分钟避免误杀。
-const llmRequestTimeoutMs = 300_000;
+const llmRequestTimeoutMs = timeouts.llmRequestMs;
 
 export class VolcengineLLMProvider implements LLMProvider {
   readonly name = "volcengine";

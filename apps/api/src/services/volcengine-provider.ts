@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { StorageClassType, TosClient } from "@volcengine/tos-sdk";
+import { timeouts } from "../config/timeouts.js";
 import type {
   TranscriptCredentials,
   TranscriptProvider,
@@ -25,7 +26,7 @@ export class VolcengineProvider implements TranscriptProvider {
         standardQueryUrl,
         buildStandardHeaders(creds, requestId),
         {},
-        30_000
+        timeouts.asrRequestMs
       );
 
       if (response.httpStatus === 401 || response.httpStatus === 403) {
@@ -88,7 +89,7 @@ export class VolcengineProvider implements TranscriptProvider {
       standardQueryUrl,
       buildStandardHeaders(creds, providerTaskId),
       {},
-      30_000
+      timeouts.asrRequestMs
     );
     const providerStatus = response.statusCode;
 
@@ -126,7 +127,7 @@ export class VolcengineProvider implements TranscriptProvider {
         },
         request: buildAsrRequest(creds, hotwords),
       },
-      60_000
+      timeouts.asrRequestMs
     );
 
     if (response.httpStatus === 401 || response.httpStatus === 403) {
@@ -177,7 +178,7 @@ export class VolcengineProvider implements TranscriptProvider {
           },
           request: buildAsrRequest(creds, hotwords),
         },
-        30_000
+        timeouts.asrRequestMs
       );
 
       if (response.httpStatus === 401 || response.httpStatus === 403) {

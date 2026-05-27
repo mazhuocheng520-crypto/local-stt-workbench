@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { timeouts } from "../config/timeouts.js";
 import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
@@ -48,7 +49,7 @@ const fullRevisionBatchThresholdTokens = 40_000;
 const fullRevisionBatchBudgetTokens = 30_000;
 const defaultMaxTokens = 4000;
 const maxMaxTokens = 32_000;
-const revisionRetryDelaysMs = [5_000, 15_000] as const;
+const revisionRetryDelaysMs = timeouts.llmRetryDelays;
 
 type RevisionRetryLogger = {
   warn: (details: Record<string, unknown>, message: string) => void;
