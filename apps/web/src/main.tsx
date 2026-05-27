@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import AppShell from "./AppShell";
 import { ToastProvider } from "./components/toast";
+import { DisplayModeProvider } from "./lib/display-mode";
 import { installGlobalErrorReporting } from "./lib/error-reporting";
 import { initializeTheme } from "./lib/use-theme";
 import "./index.css";
@@ -17,9 +18,11 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <BrowserRouter>
-          <AppShell />
-        </BrowserRouter>
+        <DisplayModeProvider>
+          <BrowserRouter>
+            <AppShell />
+          </BrowserRouter>
+        </DisplayModeProvider>
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>

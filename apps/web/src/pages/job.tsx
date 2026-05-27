@@ -66,6 +66,8 @@ import {
 } from "./_shared";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { triggerBrowserDownload } from "@/lib/download";
+import { IfMode } from "@/lib/display-mode";
+import { useDisplayMode } from "@/lib/display-mode-core";
 import {
   applyRevision,
   batchReplaceJobTerm,
@@ -148,6 +150,7 @@ type EstimateRequest = {
 export function JobPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const displayMode = useDisplayMode();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
@@ -764,6 +767,8 @@ export function JobPage() {
     fullRevisionMutation.isPending ||
     anyRevisionBusy;
   const revisionTemplates = promptTemplatesQuery.data ?? [];
+  const visibleRevisionTemplates =
+    displayMode.mode === "simple" ? fallbackPromptTemplates : revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates;
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
 
   return (
@@ -997,7 +1002,7 @@ export function JobPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
-                  {(revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates).map((template) => (
+                  {visibleRevisionTemplates.map((template) => (
                     <DropdownMenuItem
                       key={template.id}
                       onSelect={() => {
@@ -1573,23 +1578,25 @@ function ContinuousRevisionArticle({
             {item.revisedText}
             </button>
             {flagged && (
-              <span
-                className={cn(
-                  isMobile
-                    ? "mt-1 flex flex-wrap gap-2 rounded-md border bg-popover p-1 text-sm shadow-sm"
-                    : "absolute -top-10 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover p-1 text-xs shadow group-hover:inline-flex"
-                )}
-              >
-                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
-                  ✓ 接受
-                </button>
-                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
-                  ✗ 拒绝
-                </button>
-                <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
-                  重新生成
-                </button>
-              </span>
+              <IfMode mode="standard">
+                <span
+                  className={cn(
+                    isMobile
+                      ? "mt-1 flex flex-wrap gap-2 rounded-md border bg-popover p-1 text-sm shadow-sm"
+                      : "absolute -top-10 left-0 z-10 hidden whitespace-nowrap rounded-md border bg-popover p-1 text-xs shadow group-hover:inline-flex"
+                  )}
+                >
+                  <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "accept")}>
+                    ✓ 接受
+                  </button>
+                  <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "reject")}>
+                    ✗ 拒绝
+                  </button>
+                  <button type="button" className="min-h-10 rounded px-3 py-2 hover:bg-accent" onClick={() => onHallucinationAction(item.segmentId, "regenerate")}>
+                    重新生成
+                  </button>
+                </span>
+              </IfMode>
             )}
           </span>
         );
@@ -1752,20 +1759,22 @@ function SegmentRow({
           >
             <Star className={cn("h-4 w-4", segment.isMarked && "fill-current")} />
           </button>
-          <button
-            type="button"
-            className="flex h-10 w-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="AI 校对此段"
-            aria-label="AI 校对此段"
-            onClick={() => onRevise(segment.id)}
-            disabled={revisingSegmentId === segment.id}
-          >
-            {revisingSegmentId === segment.id ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Sparkles className="h-4 w-4" />
-            )}
-          </button>
+          <IfMode mode="standard">
+            <button
+              type="button"
+              className="flex h-10 w-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              title="AI 校对此段"
+              aria-label="AI 校对此段"
+              onClick={() => onRevise(segment.id)}
+              disabled={revisingSegmentId === segment.id}
+            >
+              {revisingSegmentId === segment.id ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+            </button>
+          </IfMode>
           {saveMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : saveError ? (

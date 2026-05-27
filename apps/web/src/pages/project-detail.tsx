@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { useToast } from "@/lib/toast";
+import { IfMode } from "@/lib/display-mode";
 import {
   bulkProjectTermsToDictionary,
   createBatchJob,
@@ -237,39 +238,43 @@ export function ProjectDetailPage() {
                     {batchMode && <p className="text-sm text-muted-foreground">已选择 {selectedMediaIds.length} 个媒体</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" size="sm" onClick={() => setBatchMode((current) => !current)}>
-                      {batchMode ? "退出批量操作" : "批量操作"}
-                    </Button>
-                    {batchMode && (
-                      <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
-                          onClick={() => batchMutation.mutate({ type: "transcribe" })}
-                        >
-                          批量转写
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
-                          onClick={() => batchMutation.mutate({ type: "export" })}
-                        >
-                          批量导出
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
-                          onClick={() => setBatchDeleteConfirmOpen(true)}
-                        >
-                          批量删除
-                        </Button>
-                      </>
-                    )}
+                    <IfMode mode="standard">
+                      <Button type="button" variant="outline" size="sm" onClick={() => setBatchMode((current) => !current)}>
+                        {batchMode ? "退出批量操作" : "批量操作"}
+                      </Button>
+                    </IfMode>
+                    <IfMode mode="standard">
+                      {batchMode && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                            onClick={() => batchMutation.mutate({ type: "transcribe" })}
+                          >
+                            批量转写
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                            onClick={() => batchMutation.mutate({ type: "export" })}
+                          >
+                            批量导出
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                            onClick={() => setBatchDeleteConfirmOpen(true)}
+                          >
+                            批量删除
+                          </Button>
+                        </>
+                      )}
+                    </IfMode>
                   </div>
                 </div>
                 {mediaFiles.length === 0 ? (

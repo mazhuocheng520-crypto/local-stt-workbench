@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import type { PromptTemplate } from "@local-stt/shared";
@@ -8,6 +8,8 @@ import { PageHeader } from "@/components/page-header";
 import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
+import { IfMode } from "@/lib/display-mode";
+import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
 import {
   clearErrorReports,
   createPromptTemplate,
@@ -133,10 +135,20 @@ const settingGroups: SettingGroup[] = [
   },
 ];
 
+const simpleHiddenSettingKeys = new Set([
+  "volcengine.llm.model",
+  "volcengine.llm.endpoint",
+  "volcengine.llm.thinkingEnabled",
+  "volcengine.asr.engineType",
+  "volcengine.asr.flashApiKey",
+  "volcengine.tos.endpoint",
+]);
+
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const displayMode = useDisplayMode();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
@@ -144,6 +156,20 @@ export function SettingsPage() {
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
   const [confirmClearErrors, setConfirmClearErrors] = useState(false);
+  const visibleNavItems = useMemo(
+    () => (displayMode.mode === "simple" ? navItems.filter((item) => item.key !== "prompt-templates") : [...navItems]),
+    [displayMode.mode]
+  );
+  const visibleSettingGroups = useMemo(
+    () =>
+      settingGroups
+        .map((group) => ({
+          ...group,
+          fields: displayMode.mode === "simple" ? group.fields.filter((field) => !simpleHiddenSettingKeys.has(field.key)) : group.fields,
+        }))
+        .filter((group) => group.fields.length > 0),
+    [displayMode.mode]
+  );
 
   useEffect(() => {
     if (settingsQuery.data?.settings) {
@@ -235,7 +261,7 @@ export function SettingsPage() {
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
         <aside className="lg:sticky lg:top-8 lg:self-start">
           <nav className="panel p-2" aria-label="设置分组">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               return (
                 <a
@@ -272,9 +298,10 @@ export function SettingsPage() {
                   </div>
                   <ThemeSwitcher />
                 </div>
+                <DisplayModeSelector mode={displayMode.mode} onChange={displayMode.setMode} />
               </SettingsSection>
 
-              {settingGroups.map((group) => (
+              {visibleSettingGroups.map((group) => (
                 <SettingsGroup
                   key={group.id}
                   group={group}
@@ -288,11 +315,13 @@ export function SettingsPage() {
                 />
               ))}
 
-              <PromptTemplatesPanel
-                templates={promptTemplatesQuery.data ?? []}
-                loading={promptTemplatesQuery.isLoading}
-                onChanged={() => queryClient.invalidateQueries({ queryKey: ["prompt-templates"] })}
-              />
+              <IfMode mode="standard">
+                <PromptTemplatesPanel
+                  templates={promptTemplatesQuery.data ?? []}
+                  loading={promptTemplatesQuery.isLoading}
+                  onChanged={() => queryClient.invalidateQueries({ queryKey: ["prompt-templates"] })}
+                />
+              </IfMode>
 
               <SettingsSection id="data" title="数据" description="本地数据位置和审计入口。" icon={<Database className="h-5 w-5" />}>
                 <div className="grid gap-3 text-sm md:grid-cols-2">
@@ -376,6 +405,43 @@ export function SettingsPage() {
             />
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function DisplayModeSelector({ mode, onChange }: { mode: DisplayMode; onChange: (mode: DisplayMode) => void }) {
+  const options: Array<{ value: DisplayMode; label: string; description: string }> = [
+    { value: "simple", label: "简单", description: "少看高级选项，先完成基础转写。" },
+    { value: "standard", label: "标准", description: "默认显示当前常用功能。" },
+    { value: "expert", label: "专家", description: "显示全部高级入口。" },
+  ];
+
+  return (
+    <div className="border-t pt-4">
+      <div className="mb-3">
+        <p className="text-sm font-medium">显示模式</p>
+        <p className="mt-1 text-sm text-muted-foreground">简单模式会隐藏自定义模板、批量操作和高级语音识别字段，功能不会被删除。</p>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="显示模式">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={mode === option.value}
+            className={cn(
+              "min-h-11 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+              mode === option.value ? "border-primary bg-primary text-primary-foreground" : "bg-background"
+            )}
+            onClick={() => onChange(option.value)}
+          >
+            <span className="block font-medium">{option.label}</span>
+            <span className={cn("mt-1 block text-sm", mode === option.value ? "text-primary-foreground/85" : "text-muted-foreground")}>
+              {option.description}
+            </span>
+          </button>
+        ))}
       </div>
     </div>
   );
