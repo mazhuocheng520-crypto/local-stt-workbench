@@ -1,0 +1,131 @@
+{
+  "job": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "mediaFileId": "22222222-2222-4222-8222-222222222222",
+    "projectId": "33333333-3333-4333-8333-333333333333",
+    "projectName": "AI 自检验收项目",
+    "mediaName": "AI 自检验收音频.mp3",
+    "provider": "fixture",
+    "providerTaskId": "fixture-task",
+    "transport": "standard",
+    "status": "succeeded",
+    "errorMessage": null,
+    "progressPercent": 100,
+    "progressMessage": "转写完成",
+    "deletedAt": null,
+    "startedAt": "2026-05-27T01:00:00.000Z",
+    "finishedAt": "2026-05-27T01:01:00.000Z",
+    "rawResultJson": null,
+    "createdAt": "2026-05-27T01:00:00.000Z",
+    "updatedAt": "2026-05-27T01:01:00.000Z",
+    "durationSec": 60,
+    "audioSizeBytes": 1048576,
+    "hotwordCount": 0,
+    "chapters": [
+      {
+        "title": "课堂重点",
+        "startMs": 0,
+        "endMs": 60000,
+        "points": ["老师讲到病句修改和错别字检查"]
+      }
+    ]
+  },
+  "segments": [
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "transcriptJobId": "11111111-1111-4111-8111-111111111111",
+      "idx": 0,
+      "startMs": 0,
+      "endMs": 18000,
+      "originalText": "今天我们练习把句子改通顺。",
+      "editedText": null,
+      "edited": false,
+      "isMarked": false,
+      "reviewerNote": null,
+      "speakerId": "老师",
+      "updatedAt": "2026-05-27T01:01:00.000Z"
+    },
+    {
+      "id": "55555555-5555-4555-8555-555555555555",
+      "transcriptJobId": "11111111-1111-4111-8111-111111111111",
+      "idx": 1,
+      "startMs": 18000,
+      "endMs": 39000,
+      "originalText": "这里 AI 多写了一句课上没有说过的话。",
+      "editedText": null,
+      "edited": false,
+      "isMarked": true,
+      "reviewerNote": "自检应该标出这一段",
+      "speakerId": "老师",
+      "updatedAt": "2026-05-27T01:01:00.000Z"
+    },
+    {
+      "id": "66666666-6666-4666-8666-666666666666",
+      "transcriptJobId": "11111111-1111-4111-8111-111111111111",
+      "idx": 2,
+      "startMs": 39000,
+      "endMs": 60000,
+      "originalText": "最后我们检查每一句是不是和原文一致。",
+      "editedText": null,
+      "edited": false,
+      "isMarked": false,
+      "reviewerNote": null,
+      "speakerId": "老师",
+      "updatedAt": "2026-05-27T01:01:00.000Z"
+    }
+  ],
+  "revisions": [
+    {
+      "id": "77777777-7777-4777-8777-777777777777",
+      "jobId": "11111111-1111-4111-8111-111111111111",
+      "scope": "full",
+      "mode": "fluent",
+      "targetSegmentId": null,
+      "status": "succeeded",
+      "provider": "fixture",
+      "model": "ai-self-check-fixture",
+      "diff": [
+        {
+          "segmentId": "44444444-4444-4444-8444-444444444444",
+          "originalText": "今天我们练习把句子改通顺。",
+          "revisedText": "今天我们练习把句子改通顺。",
+          "accepted": null,
+          "kind": "revision",
+          "note": null
+        },
+        {
+          "segmentId": "55555555-5555-4555-8555-555555555555",
+          "originalText": "这里 AI 多写了一句课上没有说过的话。",
+          "revisedText": "这里 AI 多写了一句课上没有说过的话，还补了一条不存在的作业。",
+          "accepted": null,
+          "kind": "revision",
+          "note": "验收脚本用这句确认自检按钮可见"
+        },
+        {
+          "segmentId": "66666666-6666-4666-8666-666666666666",
+          "originalText": "最后我们检查每一句是不是和原文一致。",
+          "revisedText": "最后我们检查每一句是不是和原文一致。",
+          "accepted": null,
+          "kind": "revision",
+          "note": null
+        }
+      ],
+      "contentJson": null,
+      "resultJson": null,
+      "hallucinationSegments": [
+        {
+          "segmentId": "55555555-5555-4555-8555-555555555555",
+          "start": 0,
+          "end": 31,
+          "severity": "high"
+        }
+      ],
+      "tokensUsed": 128,
+      "estimatedCost": 0,
+      "finalCost": 0,
+      "errorMessage": null,
+      "createdAt": "2026-05-27T01:02:00.000Z",
+      "finishedAt": "2026-05-27T01:02:30.000Z"
+    }
+  ]
+}

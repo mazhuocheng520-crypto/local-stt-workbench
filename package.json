@@ -15,6 +15,7 @@
     "test:watch": "pnpm -r test:watch",
     "test:coverage": "pnpm -r test:coverage",
     "e2e": "playwright test",
+    "acceptance:ai-self-check": "node scripts/acceptance-ai-self-check-ui.mjs",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
