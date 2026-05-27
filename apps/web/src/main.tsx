@@ -8,6 +8,7 @@ import { DisplayModeProvider } from "./lib/display-mode";
 import { initializeDisplayPreferences } from "./lib/display-preferences";
 import { installGlobalErrorReporting } from "./lib/error-reporting";
 import { initializeTheme } from "./lib/use-theme";
+import "./lib/i18n";
 import "./index.css";
 
 const queryClient = new QueryClient();

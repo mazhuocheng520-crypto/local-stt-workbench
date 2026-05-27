@@ -94,6 +94,9 @@ async function mockWorkbenchApi(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("language", "zh-CN");
+  });
   await mockWorkbenchApi(page);
 });
 
@@ -102,7 +105,7 @@ test("smoke 1: 首页进入工作区后能看到项目列表", async ({ page }) 
   await expect(page.locator("body")).toContainText(/听课记|工作台|转写/);
 
   await page.goto("/app");
-  await expect(page.getByRole("heading", { name: "项目" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /新建项目|先新建项目/ }).first()).toBeVisible();
   await expect(page.getByRole("link", { name: /回收站/ })).toBeVisible();
 });
@@ -112,7 +115,7 @@ test("smoke 2: 设置页填写 mock 凭证后能测试连接", async ({ page }) 
 
   await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
   await page.locator('input[type="password"]').first().fill("mock-api-key");
-  await page.getByRole("button", { name: "测试连接" }).first().click();
+  await page.getByRole("button", { name: /测试连接|Test connection/ }).first().click();
 
   await expect(page.getByText("测试成功：mock 后端已响应").first()).toBeVisible();
 });

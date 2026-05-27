@@ -1,0 +1,43 @@
+{
+  "app": {
+    "name": "听课记",
+    "subtitle": "本地版工作区"
+  },
+  "nav": {
+    "quickSearch": "快速搜索",
+    "newProject": "新项目",
+    "projects": "我的项目",
+    "noProjects": "还没有项目",
+    "recentJobs": "最近转写",
+    "noRecentJobs": "暂无转写",
+    "settings": "设置",
+    "memory": "记忆中心",
+    "batchJobs": "批处理任务",
+    "obsidian": "本地笔记同步",
+    "collapseSidebar": "折叠侧边栏",
+    "expandSidebar": "展开侧边栏",
+    "openSidebar": "打开侧边栏",
+    "closeSidebar": "关闭侧边栏"
+  },
+  "language": {
+    "label": "语言",
+    "zh": "中文",
+    "en": "English"
+  },
+  "status": {
+    "batchRunning": "批处理中：{{done}}/{{total}}",
+    "batchHint": "可离开本页，结果会在批处理页保留。"
+  },
+  "actions": {
+    "testConnection": "测试连接",
+    "testing": "正在测试...",
+    "save": "保存",
+    "cancel": "取消",
+    "delete": "删除"
+  },
+  "errors": {
+    "pageCrashed": "页面出错了",
+    "retry": "刷新页面",
+    "home": "返回首页"
+  }
+}

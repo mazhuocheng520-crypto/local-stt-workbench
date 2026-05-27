@@ -1,0 +1,43 @@
+{
+  "app": {
+    "name": "Lecture Note",
+    "subtitle": "Local workspace"
+  },
+  "nav": {
+    "quickSearch": "Quick search",
+    "newProject": "New project",
+    "projects": "My projects",
+    "noProjects": "No projects yet",
+    "recentJobs": "Recent transcripts",
+    "noRecentJobs": "No transcripts yet",
+    "settings": "Settings",
+    "memory": "Memory center",
+    "batchJobs": "Batch jobs",
+    "obsidian": "Local notes sync",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar",
+    "openSidebar": "Open sidebar",
+    "closeSidebar": "Close sidebar"
+  },
+  "language": {
+    "label": "Language",
+    "zh": "中文",
+    "en": "English"
+  },
+  "status": {
+    "batchRunning": "Batch running: {{done}}/{{total}}",
+    "batchHint": "You can leave this page. Results stay on the batch jobs page."
+  },
+  "actions": {
+    "testConnection": "Test connection",
+    "testing": "Testing...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete"
+  },
+  "errors": {
+    "pageCrashed": "Page crashed",
+    "retry": "Reload page",
+    "home": "Back home"
+  }
+}

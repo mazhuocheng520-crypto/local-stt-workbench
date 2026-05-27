@@ -18,16 +18,19 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
 import { listBatchJobs, listProjects, listRecentTranscriptJobs } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "react-i18next";
 
 function openQuickSearch() {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
 }
 
 function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
+  const { t } = useTranslation();
   const location = useLocation();
   const projectsQuery = useQuery({ queryKey: ["projects", "sidebar"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["recent-jobs", "sidebar"], queryFn: listRecentTranscriptJobs });
@@ -37,20 +40,20 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
   return (
     <div className="flex h-full flex-col">
       <div className={cn("flex h-16 items-center gap-3 border-b border-border px-4", collapsed && "justify-center px-2")}>
-        <Link to="/app" className="flex min-w-0 items-center gap-3" onClick={onNavigate} title="听课记">
+        <Link to="/app" className="flex min-w-0 items-center gap-3" onClick={onNavigate} title={t("app.name")}>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm">
             听
           </span>
           {!collapsed && (
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold text-foreground">听课记</span>
-              <span className="block truncate text-xs text-muted-foreground">本地版工作区</span>
+              <span className="block truncate text-sm font-semibold text-foreground">{t("app.name")}</span>
+              <span className="block truncate text-xs text-muted-foreground">{t("app.subtitle")}</span>
             </span>
           )}
         </Link>
       </div>
 
-      <nav className={cn("flex-1 space-y-5 overflow-y-auto px-3 py-4", collapsed && "px-2")} aria-label="工作区导航">
+      <nav className={cn("flex-1 space-y-5 overflow-y-auto px-3 py-4", collapsed && "px-2")} aria-label={t("app.subtitle")}>
         <button
           type="button"
           className={cn(
@@ -58,11 +61,11 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
             collapsed && "justify-center px-2"
           )}
           onClick={openQuickSearch}
-          title="快速搜索"
+          title={t("nav.quickSearch")}
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <Search className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="truncate">快速搜索</span>}
+            {!collapsed && <span className="truncate">{t("nav.quickSearch")}</span>}
           </span>
           {!collapsed && (
             <span className="inline-flex items-center gap-1 text-xs">
@@ -75,19 +78,19 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
         <Link
           to="/app/projects/new"
           onClick={onNavigate}
-          title="新项目"
+          title={t("nav.newProject")}
           className={cn(
             "flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90",
             collapsed && "justify-center px-2"
           )}
         >
           <Plus className="h-4 w-4" />
-          {!collapsed && "新项目"}
+          {!collapsed && t("nav.newProject")}
         </Link>
 
-        <SidebarSection collapsed={collapsed} icon={<FolderOpen className="h-4 w-4" />} title="我的项目">
+        <SidebarSection collapsed={collapsed} icon={<FolderOpen className="h-4 w-4" />} title={t("nav.projects")}>
           {projects.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">还没有项目</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t("nav.noProjects")}</p>
           ) : (
             <div className="space-y-1">
               {projects.slice(0, 12).map((project) => {
@@ -111,9 +114,9 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           )}
         </SidebarSection>
 
-        <SidebarSection collapsed={collapsed} icon={<Clock3 className="h-4 w-4" />} title="最近转写">
+        <SidebarSection collapsed={collapsed} icon={<Clock3 className="h-4 w-4" />} title={t("nav.recentJobs")}>
           {recentJobs.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-muted-foreground">暂无转写</p>
+            <p className="px-3 py-2 text-xs text-muted-foreground">{t("nav.noRecentJobs")}</p>
           ) : (
             <div className="space-y-1">
               {recentJobs.map((job) => {
@@ -144,7 +147,7 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           active={location.pathname.startsWith("/app/settings")}
           to="/app/settings"
           onNavigate={onNavigate}
-          title="设置"
+          title={t("nav.settings")}
           icon={<Settings className="h-4 w-4" />}
         />
         <SidebarMenuLink
@@ -152,7 +155,7 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           active={location.pathname.startsWith("/app/dictionaries")}
           to="/app/dictionaries"
           onNavigate={onNavigate}
-          title="记忆中心"
+          title={t("nav.memory")}
           icon={<BookOpen className="h-4 w-4" />}
         />
         <SidebarMenuLink
@@ -160,7 +163,7 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           active={location.pathname.startsWith("/app/batch-jobs")}
           to="/app/batch-jobs"
           onNavigate={onNavigate}
-          title="批处理任务"
+          title={t("nav.batchJobs")}
           icon={<ListChecks className="h-4 w-4" />}
         />
         <SidebarMenuLink
@@ -168,9 +171,10 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           active={location.pathname.startsWith("/app/obsidian")}
           to="/app/obsidian"
           onNavigate={onNavigate}
-          title="本地笔记同步"
+          title={t("nav.obsidian")}
           icon={<Cloud className="h-4 w-4" />}
         />
+        <LanguageSwitcher compact={collapsed} />
         <ThemeSwitcher compact={collapsed} />
       </div>
     </div>
@@ -240,6 +244,7 @@ function SidebarSection({
 }
 
 export function AppLayout() {
+  const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const location = useLocation();
@@ -274,8 +279,8 @@ export function AppLayout() {
           size="icon"
           className="absolute -right-5 top-20 h-10 w-10 rounded-full bg-background"
           onClick={() => setDesktopCollapsed((current) => !current)}
-          aria-label={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
-          title={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+          aria-label={desktopCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+          title={desktopCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
         >
           {desktopCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
         </Button>
@@ -286,13 +291,13 @@ export function AppLayout() {
           <button
             type="button"
             className="absolute inset-0 bg-background/80 backdrop-blur-sm"
-            aria-label="关闭侧边栏"
-            title="关闭侧边栏"
+            aria-label={t("nav.closeSidebar")}
+            title={t("nav.closeSidebar")}
             onClick={() => setSidebarOpen(false)}
           />
           <aside className="absolute inset-y-0 left-0 w-72 border-r border-border bg-card shadow-xl">
             <div className="absolute right-3 top-3">
-              <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="关闭侧边栏" title="关闭侧边栏">
+              <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label={t("nav.closeSidebar")} title={t("nav.closeSidebar")}>
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -303,13 +308,16 @@ export function AppLayout() {
 
       <div className={desktopSidebarWidth}>
         <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/85 px-4 backdrop-blur xl:hidden">
-          <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} aria-label="打开侧边栏" title="打开侧边栏">
+          <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} aria-label={t("nav.openSidebar")} title={t("nav.openSidebar")}>
             <Menu className="h-5 w-5" />
           </Button>
           <Link to="/app" className="text-sm font-semibold">
-            听课记
+            {t("app.name")}
           </Link>
-          <ThemeSwitcher compact />
+          <div className="flex items-center gap-1">
+            <LanguageSwitcher compact />
+            <ThemeSwitcher compact />
+          </div>
         </div>
         <div
           className={cn(
@@ -324,8 +332,10 @@ export function AppLayout() {
               to="/app/batch-jobs"
               className="fixed bottom-4 right-4 z-50 rounded-lg border bg-card px-4 py-3 text-sm shadow-lg hover:bg-accent"
             >
-              <span className="block font-medium">批处理进行中：{activeBatchJob.done + activeBatchJob.failed}/{activeBatchJob.total}</span>
-              <span className="mt-1 block text-sm text-muted-foreground">可离开本页，结果会在批处理页保留。</span>
+              <span className="block font-medium">
+                {t("status.batchRunning", { done: activeBatchJob.done + activeBatchJob.failed, total: activeBatchJob.total })}
+              </span>
+              <span className="mt-1 block text-sm text-muted-foreground">{t("status.batchHint")}</span>
             </Link>
           )}
         </div>

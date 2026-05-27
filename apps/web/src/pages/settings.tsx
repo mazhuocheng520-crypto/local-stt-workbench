@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
@@ -172,6 +174,7 @@ const simpleHiddenSettingKeys = new Set([
 
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const displayMode = useDisplayMode();
@@ -346,7 +349,7 @@ export function SettingsPage() {
                     asr: () => asrTestMutation.mutate(),
                     tos: () => tosTestMutation.mutate(),
                     llm: () => llmTestMutation.mutate(),
-                  })}
+                  }, t)}
                 />
               ))}
 
@@ -929,7 +932,8 @@ function renderTestButton(
   asrPending: boolean,
   tosPending: boolean,
   llmPending: boolean,
-  actions: Record<NonNullable<SettingGroup["test"]>, () => void>
+  actions: Record<NonNullable<SettingGroup["test"]>, () => void>,
+  t: TFunction
 ) {
   if (!test) {
     return null;
@@ -938,7 +942,7 @@ function renderTestButton(
   return (
     <Button type="button" variant="outline" disabled={pending} onClick={actions[test]}>
       <KeyRound className={cn("h-4 w-4", pending && "animate-spin")} />
-      {pending ? "正在测试..." : "测试连接"}
+      {pending ? t("actions.testing") : t("actions.testConnection")}
     </Button>
   );
 }
