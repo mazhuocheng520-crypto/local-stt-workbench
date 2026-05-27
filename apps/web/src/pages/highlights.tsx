@@ -64,7 +64,15 @@ export function HighlightsPage() {
       {highlightsQuery.isLoading ? (
         <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">正在加载标记段...</p>
       ) : highlights.length === 0 ? (
-        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">还没有标记段。回到工作台点击每段右上角的星标即可加入精华页。</p>
+        <div className="rounded-lg border bg-card p-6">
+          <h2 className="text-lg font-semibold">还没有精华段</h2>
+          <p className="mt-2 text-base leading-7 text-muted-foreground">
+            回到工作台，看到重要内容时点每段右侧的星星按钮。点错也没关系，再点一次就能取消。
+          </p>
+          <Button asChild className="mt-4">
+            <Link to={id ? `/app/jobs/${id}` : "/app"}>回到工作台标记精华</Link>
+          </Button>
+        </div>
       ) : (
         <div className="space-y-3">
           {highlights.map((segment) => (
