@@ -44,6 +44,7 @@ type SettingGroup = {
   navKey: "llm" | "asr" | "tos";
   title: string;
   description: string;
+  stage: "required" | "advanced";
   test?: "asr" | "tos" | "llm";
   fields: SettingField[];
 };
@@ -63,12 +64,22 @@ const settingGroups: SettingGroup[] = [
   {
     id: "llm",
     navKey: "llm",
-    title: "AI 服务",
-    description: "用于校对、摘要、复习笔记和导出稿整理。",
+    title: "AI 大模型 · 必填",
+    description: "只填服务商和接入密码，模型和接口网址会使用默认值。",
+    stage: "required",
     test: "llm",
     fields: [
       { key: "llm.active", label: "AI 服务商", technicalTerm: "LLM Provider", placeholder: "volcengine" },
       { key: "volcengine.llm.apiKey", label: "接入密码", technicalTerm: "API Key", secret: true, help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。" },
+    ],
+  },
+  {
+    id: "llm-advanced",
+    navKey: "llm",
+    title: "AI 大模型 · 高级选项",
+    description: "不确定就保持默认；只有需要切换模型或接口时再展开。",
+    stage: "advanced",
+    fields: [
       {
         key: "volcengine.llm.model",
         label: "模型代码（Model）",
@@ -93,23 +104,25 @@ const settingGroups: SettingGroup[] = [
   {
     id: "asr-basic",
     navKey: "asr",
-    title: "豆包语音识别 · 通用接入信息",
-    description: "标准转写需要这些接入信息；长录音建议优先使用标准转写。",
+    title: "豆包语音识别 · 必填",
+    description: "标准转写先填这 3 项；其他字段放在高级选项里。",
+    stage: "required",
     test: "asr",
     fields: [
-      { key: "volcengine.asr.appId", label: "应用编号", technicalTerm: "App ID", secret: true, help: "豆包语音识别控制台里的应用编号，用于标准转写登录。" },
       { key: "volcengine.asr.appKey", label: "应用密码", technicalTerm: "App Key", secret: true, help: "和应用编号配套，填错会导致语音识别测试失败。" },
       { key: "volcengine.asr.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true, help: "火山引擎访问密码，不要粘贴到聊天或截图里。" },
       { key: "volcengine.asr.resourceId", label: "资源编号", technicalTerm: "Resource ID", help: "控制台分配的语音识别资源编号。没有它，标准转写无法创建任务。" },
-      { key: "volcengine.asr.engineType", label: "识别引擎", technicalTerm: "Engine Type", help: "通常使用控制台给出的默认识别引擎；不确定时先留空测试。" },
     ],
   },
   {
-    id: "asr-flash",
+    id: "asr-advanced",
     navKey: "asr",
-    title: "豆包语音识别 · 极速版接入密码",
-    description: "极速转写优先使用新版接入密码，适合较短 MP3。",
+    title: "豆包语音识别 · 高级选项",
+    description: "应用编号、识别引擎和极速版接入密码；不确定就先不填。",
+    stage: "advanced",
     fields: [
+      { key: "volcengine.asr.appId", label: "应用编号", technicalTerm: "App ID", secret: true, help: "豆包语音识别控制台里的应用编号，用于标准转写登录。" },
+      { key: "volcengine.asr.engineType", label: "识别引擎", technicalTerm: "Engine Type", help: "通常使用控制台给出的默认识别引擎；不确定时先留空测试。" },
       {
         key: "volcengine.asr.flashApiKey",
         label: "极速版接入密码",
@@ -122,14 +135,24 @@ const settingGroups: SettingGroup[] = [
   {
     id: "tos",
     navKey: "tos",
-    title: "火山云盘",
-    description: "标准转写会把音频临时上传到你配置的火山云盘。",
+    title: "火山云盘 · 必填",
+    description: "标准转写会把音频临时上传到你配置的火山云盘，先填这 3 项。",
+    stage: "required",
     test: "tos",
     fields: [
       { key: "volcengine.tos.accessKey", label: "访问密码", technicalTerm: "Access Key", secret: true, help: "用于把转码后的 MP3 临时上传到你的火山云盘。" },
       { key: "volcengine.tos.secretKey", label: "访问密码 Secret", technicalTerm: "Secret Key", secret: true, help: "和访问密码配套，保存后会脱敏显示。" },
-      { key: "volcengine.tos.region", label: "数据中心地区", technicalTerm: "Region", help: "例如 cn-beijing。要和云盘所在地区一致。" },
       { key: "volcengine.tos.bucket", label: "云盘名称", technicalTerm: "Bucket", help: "标准转写会读取这里的临时音频文件。" },
+    ],
+  },
+  {
+    id: "tos-advanced",
+    navKey: "tos",
+    title: "火山云盘 · 高级选项",
+    description: "数据中心地区默认是 cn-beijing，只有你的云盘不在默认地区时再改。",
+    stage: "advanced",
+    fields: [
+      { key: "volcengine.tos.region", label: "数据中心地区", technicalTerm: "Region", help: "例如 cn-beijing。要和云盘所在地区一致。" },
       { key: "volcengine.tos.endpoint", label: "云盘网址", technicalTerm: "Endpoint", placeholder: "留空使用 tos-{region}.volces.com", help: "如果你的云盘使用特殊网址，再填写这里。" },
     ],
   },
@@ -163,6 +186,7 @@ export function SettingsPage() {
   const visibleSettingGroups = useMemo(
     () =>
       settingGroups
+        .filter((group) => displayMode.mode !== "simple" || group.stage !== "advanced")
         .map((group) => ({
           ...group,
           fields: displayMode.mode === "simple" ? group.fields.filter((field) => !simpleHiddenSettingKeys.has(field.key)) : group.fields,
@@ -621,25 +645,34 @@ function SettingsGroup({
   testButton: ReactNode;
 }) {
   const icon = group.navKey === "llm" ? <Sparkles className="h-5 w-5" /> : group.navKey === "asr" ? <Mic2 className="h-5 w-5" /> : <ServerCog className="h-5 w-5" />;
-  const missingFields = group.fields.filter((field) => !field.checkbox && !(form[field.key] ?? "").trim());
+  const missingFields = group.stage === "required" ? group.fields.filter((field) => !field.checkbox && !(form[field.key] ?? "").trim()) : [];
 
   return (
-    <SettingsSection id={group.id} title={group.title} description={group.description} icon={icon} action={testButton}>
-      {missingFields.length > 0 && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
-          待补充：{missingFields.map((field) => field.label).join("、")}
+    <SettingsSection id={group.id} title={group.title} description={group.description} icon={icon} action={group.stage === "required" ? testButton : null}>
+      <details open={group.stage === "required"} className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2 text-base font-medium [&::-webkit-details-marker]:hidden">
+          <span>{group.stage === "required" ? "必填项已展开" : "高级选项，点击展开"}</span>
+          <span className="text-sm text-muted-foreground group-open:hidden">展开</span>
+          <span className="hidden text-sm text-muted-foreground group-open:inline">收起</span>
+        </summary>
+        <div className="mt-4">
+          {missingFields.length > 0 && (
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+              待补充：{missingFields.map((field) => field.label).join("、")}
+            </div>
+          )}
+          <div className="grid gap-4 md:grid-cols-2">
+            {group.fields.map((field) => (
+              <SettingFieldControl
+                key={field.key}
+                field={field}
+                value={form[field.key] ?? ""}
+                onChange={(value) => onFieldChange(field.key, value)}
+              />
+            ))}
+          </div>
         </div>
-      )}
-      <div className="grid gap-4 md:grid-cols-2">
-        {group.fields.map((field) => (
-          <SettingFieldControl
-            key={field.key}
-            field={field}
-            value={form[field.key] ?? ""}
-            onChange={(value) => onFieldChange(field.key, value)}
-          />
-        ))}
-      </div>
+      </details>
     </SettingsSection>
   );
 }
