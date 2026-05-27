@@ -12,3 +12,5 @@ pnpm-debug.log*
 artifacts/landing-visual-check/chrome-profile-*/
 .codex-run/
 .playwright-cli/
+output/
+test-results/

@@ -1,0 +1,118 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const now = new Date("2026-05-27T08:00:00.000Z").toISOString();
+
+async function mockWorkbenchApi(page: Page) {
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+
+    if (path === "/api/health") {
+      await route.fulfill({
+        json: {
+          ok: true,
+          service: "api",
+          message: "ready",
+          timestamp: now,
+          version: "1.0.0",
+          db: "ok",
+          ffmpegAvailable: true,
+          asrConfigured: false,
+          tosConfigured: false,
+        },
+      });
+      return;
+    }
+
+    if (path === "/api/projects" || path === "/api/projects/recent-jobs" || path === "/api/batch-jobs" || path === "/api/prompt-templates") {
+      await route.fulfill({ json: [] });
+      return;
+    }
+
+    if (path === "/api/trash") {
+      await route.fulfill({ json: { projects: [], mediaFiles: [], total: 0 } });
+      return;
+    }
+
+    if (path === "/api/settings" && request.method() === "GET") {
+      await route.fulfill({
+        json: {
+          settings: {
+            "llm.active": "volcengine",
+            "volcengine.llm.apiKey": "",
+            "volcengine.asr.appKey": "",
+            "volcengine.asr.accessKey": "",
+            "volcengine.asr.resourceId": "",
+            "volcengine.tos.accessKey": "",
+            "volcengine.tos.secretKey": "",
+            "volcengine.tos.bucket": "",
+          },
+        },
+      });
+      return;
+    }
+
+    if (path === "/api/settings" && request.method() === "PUT") {
+      const body = request.postDataJSON() as { settings?: Record<string, string> };
+      await route.fulfill({ json: { settings: body.settings ?? {} } });
+      return;
+    }
+
+    if (path === "/api/settings/test-asr" || path === "/api/settings/test-tos" || path === "/api/settings/test-llm") {
+      await route.fulfill({ json: { ok: true, message: "测试成功：mock 后端已响应" } });
+      return;
+    }
+
+    if (path === "/api/error-reports") {
+      await route.fulfill({ json: { items: [], total: 0 } });
+      return;
+    }
+
+    if (path === "/api/metrics") {
+      await route.fulfill({
+        json: {
+          database: { projects: 0, mediaFiles: 0, transcriptJobs: 0, segments: 0 },
+          disk: { totalBytes: 0, byDirectory: {} },
+          jobs: { total: 0, pending: 0, running: 0, succeeded: 0, failed: 0 },
+          recent7Days: [],
+          system: {
+            nodeVersion: "v20.18.1",
+            platform: "win32",
+            arch: "x64",
+            uptimeSec: 60,
+            memory: { rss: 100, heapUsed: 50, heapTotal: 80 },
+            dataDir: "data",
+          },
+        },
+      });
+      return;
+    }
+
+    await route.fulfill({ status: 404, json: { error: `未 mock 的接口：${path}` } });
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await mockWorkbenchApi(page);
+});
+
+test("smoke 1: 首页进入工作区后能看到项目列表", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("body")).toContainText(/听课记|工作台|转写/);
+
+  await page.goto("/app");
+  await expect(page.getByRole("heading", { name: "项目" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /新建项目|先新建项目/ }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /回收站/ })).toBeVisible();
+});
+
+test("smoke 2: 设置页填写 mock 凭证后能测试连接", async ({ page }) => {
+  await page.goto("/app/settings");
+
+  await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
+  await page.locator('input[type="password"]').first().fill("mock-api-key");
+  await page.getByRole("button", { name: "测试连接" }).first().click();
+
+  await expect(page.getByText("测试成功：mock 后端已响应").first()).toBeVisible();
+});
