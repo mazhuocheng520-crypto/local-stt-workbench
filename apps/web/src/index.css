@@ -157,11 +157,11 @@
 
 @layer utilities {
   .text-xs {
-    font-size: calc(0.75rem * var(--font-scale));
+    font-size: calc(0.875rem * var(--font-scale));
   }
 
   .text-sm {
-    font-size: calc(0.875rem * var(--font-scale));
+    font-size: calc(1rem * var(--font-scale));
   }
 
   .text-base {
