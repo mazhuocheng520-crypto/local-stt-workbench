@@ -10,6 +10,7 @@ import { ThemeSwitcher } from "@/components/theme-switcher";
 import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
+import { useHighContrastPreference } from "@/lib/display-preferences";
 import {
   clearErrorReports,
   createPromptTemplate,
@@ -323,6 +324,7 @@ export function SettingsPage() {
                   <ThemeSwitcher />
                 </div>
                 <DisplayModeSelector mode={displayMode.mode} onChange={displayMode.setMode} />
+                <HighContrastToggle />
               </SettingsSection>
 
               {visibleSettingGroups.map((group) => (
@@ -466,6 +468,32 @@ function DisplayModeSelector({ mode, onChange }: { mode: DisplayMode; onChange: 
             </span>
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function HighContrastToggle() {
+  const highContrast = useHighContrastPreference();
+  return (
+    <div className="border-t pt-4">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="text-sm font-medium">高对比度文字</p>
+          <p className="mt-1 text-sm text-muted-foreground">开启后只把文字改成纯黑或纯白，背景、边框和品牌色保持不变。</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={highContrast.enabled}
+          className={cn(
+            "inline-flex min-h-11 min-w-28 items-center justify-center rounded-md border px-4 text-sm font-medium transition-colors",
+            highContrast.enabled ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent"
+          )}
+          onClick={() => highContrast.setEnabled(!highContrast.enabled)}
+        >
+          {highContrast.enabled ? "已开启" : "未开启"}
+        </button>
       </div>
     </div>
   );

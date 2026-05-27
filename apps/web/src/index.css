@@ -49,6 +49,34 @@
     --ring: 243 75% 64%;
   }
 
+  html.high-contrast-text {
+    --foreground-strong: #000;
+    --foreground: 0 0% 0%;
+    --card-foreground: 0 0% 0%;
+    --popover-foreground: 0 0% 0%;
+    --muted-foreground: 0 0% 0%;
+    --accent-foreground: 0 0% 0%;
+    --secondary-foreground: 0 0% 0%;
+  }
+
+  html.dark.high-contrast-text {
+    --foreground-strong: #fff;
+    --foreground: 0 0% 100%;
+    --card-foreground: 0 0% 100%;
+    --popover-foreground: 0 0% 100%;
+    --muted-foreground: 0 0% 100%;
+    --accent-foreground: 0 0% 100%;
+    --secondary-foreground: 0 0% 100%;
+  }
+
+  html.high-contrast-text :is(h1, h2, h3, h4, h5, h6, p, span, a, button, label, input, textarea, select, summary, li, td, th, pre, code, small) {
+    color: var(--foreground-strong) !important;
+  }
+
+  html.high-contrast-text svg {
+    color: var(--foreground-strong) !important;
+  }
+
   * {
     @apply border-border;
   }

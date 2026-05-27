@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import AppShell from "./AppShell";
 import { ToastProvider } from "./components/toast";
 import { DisplayModeProvider } from "./lib/display-mode";
+import { initializeDisplayPreferences } from "./lib/display-preferences";
 import { installGlobalErrorReporting } from "./lib/error-reporting";
 import { initializeTheme } from "./lib/use-theme";
 import "./index.css";
@@ -12,6 +13,7 @@ import "./index.css";
 const queryClient = new QueryClient();
 
 initializeTheme();
+initializeDisplayPreferences();
 installGlobalErrorReporting();
 
 createRoot(document.getElementById("root")!).render(
