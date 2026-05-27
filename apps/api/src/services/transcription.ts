@@ -1181,3 +1181,13 @@ function normalizeTranscriptionError(error: unknown) {
 
   return error.message;
 }
+
+export const __transcriptionTestInternals = {
+  buildRawResultJson,
+  formatSpeakerId,
+  normalizeTranscriptionError,
+  parseChapters,
+  readHotwordCount,
+  validateFlashInput,
+  validateStandardInput,
+};

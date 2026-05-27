@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -353,6 +353,99 @@ describe("api routes", () => {
     expect(ignoreMissingCorrection.statusCode).toBe(404);
   });
 
+  it("covers reference materials, batch export, Obsidian sync and trash routes", async () => {
+    const createReference = await app.inject({
+      method: "POST",
+      url: "/api/reference-materials",
+      payload: { name: "集成参考资料", description: "用于路线覆盖" },
+    });
+    expect(createReference.statusCode).toBe(201);
+    const referenceId = createReference.json<{ id: string }>().id;
+
+    const listReferences = await app.inject({ method: "GET", url: "/api/reference-materials?q=集成" });
+    expect(listReferences.statusCode).toBe(200);
+    expect(listReferences.json<Array<{ id: string }>>()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: referenceId })])
+    );
+
+    const getReference = await app.inject({ method: "GET", url: `/api/reference-materials/${referenceId}` });
+    expect(getReference.statusCode).toBe(200);
+
+    const linkReference = await app.inject({
+      method: "PUT",
+      url: `/api/projects/${ids.projectId}/references`,
+      payload: { referenceIds: [referenceId] },
+    });
+    expect(linkReference.statusCode).toBe(200);
+    expect(linkReference.json<Array<{ id: string }>>()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: referenceId })])
+    );
+
+    const projectReferences = await app.inject({ method: "GET", url: `/api/projects/${ids.projectId}/references` });
+    expect(projectReferences.statusCode).toBe(200);
+
+    const createBatchExport = await app.inject({
+      method: "POST",
+      url: "/api/batch-jobs",
+      payload: { type: "export", jobIds: [ids.jobId], format: "md" },
+    });
+    expect(createBatchExport.statusCode).toBe(201);
+    const batchId = createBatchExport.json<{ id: string }>().id;
+    const batch = await waitForBatchJob(batchId, "succeeded");
+    expect(batch).toMatchObject({ id: batchId, status: "succeeded", done: 1 });
+
+    const downloadBatch = await app.inject({ method: "GET", url: `/api/batch-jobs/${batchId}/download` });
+    expect(downloadBatch.statusCode).toBe(200);
+    expect(downloadBatch.headers["content-type"]).toContain("application/zip");
+
+    const retryBatch = await app.inject({ method: "POST", url: `/api/batch-jobs/${batchId}/retry` });
+    expect(retryBatch.statusCode).toBe(201);
+    const retryBatchId = retryBatch.json<{ id: string }>().id;
+    const cancelRetry = await app.inject({ method: "POST", url: `/api/batch-jobs/${retryBatchId}/cancel` });
+    expect(cancelRetry.statusCode).toBe(200);
+
+    const vaultPath = join(tempDataDir, "obsidian-vault");
+    await mkdir(vaultPath, { recursive: true });
+    const obsidianConfig = await app.inject({
+      method: "PUT",
+      url: "/api/obsidian/config",
+      payload: {
+        vaultPath,
+        subfolder: "听课记",
+        syncOptions: { includeOriginal: true, includeHighlights: true },
+      },
+    });
+    expect(obsidianConfig.statusCode).toBe(200);
+
+    const syncJob = await app.inject({ method: "POST", url: "/api/obsidian/sync", payload: { jobId: ids.jobId } });
+    expect(syncJob.statusCode).toBe(200);
+    expect(syncJob.json<{ path: string }>().path).toContain("听课记");
+
+    const syncByJobRoute = await app.inject({ method: "POST", url: `/api/jobs/${ids.jobId}/obsidian-sync` });
+    expect(syncByJobRoute.statusCode).toBe(200);
+
+    const syncAll = await app.inject({ method: "POST", url: "/api/obsidian/sync-all" });
+    expect(syncAll.statusCode).toBe(200);
+    expect(syncAll.json<{ total: number }>().total).toBeGreaterThanOrEqual(1);
+
+    const deleteProject = await app.inject({ method: "DELETE", url: `/api/projects/${ids.projectId}` });
+    expect(deleteProject.statusCode).toBe(204);
+
+    const trash = await app.inject({ method: "GET", url: "/api/trash" });
+    expect(trash.statusCode).toBe(200);
+    expect(trash.json<{ total: number }>().total).toBeGreaterThanOrEqual(1);
+
+    const restoreProject = await app.inject({ method: "POST", url: `/api/trash/projects/${ids.projectId}/restore` });
+    expect(restoreProject.statusCode).toBe(200);
+    expect(restoreProject.json()).toEqual({ restored: true, id: ids.projectId });
+
+    const deleteProjectAgain = await app.inject({ method: "DELETE", url: `/api/projects/${ids.projectId}` });
+    expect(deleteProjectAgain.statusCode).toBe(204);
+
+    const permanentDeleteProject = await app.inject({ method: "DELETE", url: `/api/trash/projects/${ids.projectId}` });
+    expect(permanentDeleteProject.statusCode).toBe(204);
+  });
+
   it("covers audit route output after mutations", async () => {
     const auditModule = await import("../src/services/audit.js");
     await auditModule.createAuditLog({
@@ -422,6 +515,18 @@ describe("api routes", () => {
     });
   });
 });
+
+async function waitForBatchJob(id: string, status: string) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const response = await app.inject({ method: "GET", url: "/api/batch-jobs" });
+    const job = response.json<Array<{ id: string; status: string; done: number }>>().find((item) => item.id === id);
+    if (job?.status === status) {
+      return job;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`batch job ${id} did not reach ${status}`);
+}
 
 function seedTranscriptFixture() {
   const timestamp = new Date().toISOString();

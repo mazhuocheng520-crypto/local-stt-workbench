@@ -261,3 +261,12 @@ async function runWithConcurrency<T>(items: T[], concurrency: number, worker: (i
   });
   await Promise.all(workers);
 }
+
+export const __batchJobTestInternals = {
+  formatDateForFilename,
+  listPayloadItems,
+  parsePayload,
+  runWithConcurrency,
+  uniqueZipName,
+  writeBatchExportZip,
+};
