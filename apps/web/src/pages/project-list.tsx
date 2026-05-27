@@ -212,7 +212,7 @@ export function ProjectListPage() {
         }
       />
 
-      {!onboardingDismissed && <OnboardingPanel steps={onboardingSteps} onDismiss={() => {
+      {!onboardingDismissed && projects.length > 0 && <OnboardingPanel steps={onboardingSteps} onDismiss={() => {
         safeWriteStorage("onboarding.completed", "true");
         setOnboardingDismissed(true);
       }} />}
@@ -273,6 +273,14 @@ export function ProjectListPage() {
             <LoadingSkeleton variant={projectViewMode === "card" ? "card" : "list"} />
           ) : projectsQuery.isError ? (
             <ErrorPanel message="项目加载失败" onRetry={() => projectsQuery.refetch()} />
+          ) : projects.length === 0 && !onboardingDismissed ? (
+            <FirstRunGuide
+              steps={onboardingSteps}
+              onDismiss={() => {
+                safeWriteStorage("onboarding.completed", "true");
+                setOnboardingDismissed(true);
+              }}
+            />
           ) : projects.length === 0 ? (
             <EmptyState
               icon={<FolderPlus className="h-5 w-5" />}
@@ -386,6 +394,51 @@ export function ProjectListPage() {
         />
       )}
     </div>
+  );
+}
+
+function FirstRunGuide({ steps, onDismiss }: { steps: OnboardingStep[]; onDismiss: () => void }) {
+  return (
+    <section className="flex min-h-[560px] items-center justify-center rounded-2xl border bg-card p-6 shadow-sm">
+      <div className="w-full max-w-4xl">
+        <p className="text-sm font-medium text-primary">第一次使用</p>
+        <h2 className="mt-2 text-3xl font-semibold">欢迎使用听课记</h2>
+        <p className="mt-3 max-w-2xl text-base leading-7 text-muted-foreground">
+          按下面 4 步走就能完成第一次转写。不会弄坏数据，后面每一步都可以返回重来。
+        </p>
+        <div className="mt-6 grid gap-3 md:grid-cols-2">
+          {steps.map((step, index) => (
+            <div key={step.title} className="rounded-xl border bg-background p-4">
+              <div className="flex items-start gap-3">
+                <span
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
+                    step.done ? "border-emerald-500 bg-emerald-500 text-white" : "border-primary/30 bg-primary/10 text-primary"
+                  )}
+                >
+                  {step.done ? <CheckCircle2 className="h-5 w-5" /> : index + 1}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold">{step.title}</h3>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">{step.description}</p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button asChild size="lg">
+            <Link to="/app/settings">立即配置</Link>
+          </Button>
+          <Button asChild size="lg" variant="outline">
+            <Link to="/app/projects/new">先新建项目</Link>
+          </Button>
+          <Button type="button" size="lg" variant="ghost" onClick={onDismiss}>
+            稍后
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
