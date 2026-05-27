@@ -22,6 +22,10 @@ const configBodySchema = z.object({
     .optional(),
 });
 
+const syncBodySchema = z.object({
+  jobId: z.string().uuid(),
+});
+
 export async function registerObsidianRoutes(app: FastifyInstance) {
   app.get("/api/obsidian/config", async () => getObsidianConfig());
 
@@ -38,6 +42,18 @@ export async function registerObsidianRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/obsidian/sync-all", async () => syncAllJobsToObsidian());
+
+  app.post("/api/obsidian/sync", async (request) => {
+    const body = syncBodySchema.parse(request.body ?? {});
+    const result = syncJobToObsidian(body.jobId);
+    createAuditLog({
+      action: "export",
+      entityType: "obsidian_config",
+      entityId: "singleton",
+      changes: { jobId: body.jobId, path: result.path },
+    });
+    return result;
+  });
 
   app.post("/api/jobs/:id/obsidian-sync", async (request) => {
     const params = idParamsSchema.parse(request.params);

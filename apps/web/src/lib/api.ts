@@ -1083,5 +1083,8 @@ export async function syncAllToObsidian(): Promise<{ total: number; results: Arr
 }
 
 export async function syncJobToObsidian(id: string): Promise<{ path: string }> {
-  return requestJson(`/api/jobs/${id}/obsidian-sync`, { method: "POST" });
+  return requestJson("/api/obsidian/sync", {
+    method: "POST",
+    body: JSON.stringify({ jobId: id }),
+  });
 }

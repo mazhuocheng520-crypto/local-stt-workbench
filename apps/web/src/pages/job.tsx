@@ -76,6 +76,7 @@ import {
   getJob,
   getJobSegments,
   getFrequentTerms,
+  getObsidianConfig,
   listProjectTerms,
   listJobRevisions,
   updateSegmentMark,
@@ -87,6 +88,7 @@ import {
   acceptHallucinationSegment,
   rejectHallucinationSegment,
   regenerateHallucinationSegment,
+  syncJobToObsidian,
   type TranscriptExportOptions,
   type TranscriptExportFormat,
 } from "@/lib/api";
@@ -219,6 +221,11 @@ export function JobPage() {
   const promptTemplatesQuery = useQuery({
     queryKey: ["prompt-templates"],
     queryFn: listPromptTemplates,
+    enabled: jobQuery.data?.status === "succeeded",
+  });
+  const obsidianConfigQuery = useQuery({
+    queryKey: ["obsidian-config"],
+    queryFn: getObsidianConfig,
     enabled: jobQuery.data?.status === "succeeded",
   });
 
@@ -402,6 +409,16 @@ export function JobPage() {
       toast({ tone: "success", message: "已按偏好开始导出" });
     },
     onError: (error) => toast({ tone: "error", message: toUserErrorMessage(error, "导出失败") }),
+  });
+
+  const obsidianSyncMutation = useMutation({
+    mutationFn: () => syncJobToObsidian(id!),
+    onSuccess: (result) => {
+      toast({ tone: "success", message: `已同步到 Obsidian：${result.path}` });
+    },
+    onError: (error) => {
+      toast({ tone: "error", message: toUserErrorMessage(error, "同步到 Obsidian 失败") });
+    },
   });
 
   const estimateMutation = useMutation({
@@ -747,6 +764,7 @@ export function JobPage() {
     fullRevisionMutation.isPending ||
     anyRevisionBusy;
   const revisionTemplates = promptTemplatesQuery.data ?? [];
+  const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
 
   return (
     <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
@@ -833,6 +851,11 @@ export function JobPage() {
                 按偏好导出
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("md")}>仅导出笔记格式 (.md)</DropdownMenuItem>
+              {canSyncToObsidian && (
+                <DropdownMenuItem disabled={obsidianSyncMutation.isPending} onSelect={() => obsidianSyncMutation.mutate()}>
+                  {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
