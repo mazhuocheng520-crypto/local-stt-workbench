@@ -275,6 +275,7 @@ export function AppLayout() {
           className="absolute -right-5 top-20 h-10 w-10 rounded-full bg-background"
           onClick={() => setDesktopCollapsed((current) => !current)}
           aria-label={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+          title={desktopCollapsed ? "展开侧边栏" : "折叠侧边栏"}
         >
           {desktopCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
         </Button>
@@ -286,11 +287,12 @@ export function AppLayout() {
             type="button"
             className="absolute inset-0 bg-background/80 backdrop-blur-sm"
             aria-label="关闭侧边栏"
+            title="关闭侧边栏"
             onClick={() => setSidebarOpen(false)}
           />
           <aside className="absolute inset-y-0 left-0 w-72 border-r border-border bg-card shadow-xl">
             <div className="absolute right-3 top-3">
-              <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="关闭侧边栏">
+              <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(false)} aria-label="关闭侧边栏" title="关闭侧边栏">
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -301,7 +303,7 @@ export function AppLayout() {
 
       <div className={desktopSidebarWidth}>
         <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/85 px-4 backdrop-blur xl:hidden">
-          <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} aria-label="打开侧边栏">
+          <Button type="button" variant="ghost" size="icon" onClick={() => setSidebarOpen(true)} aria-label="打开侧边栏" title="打开侧边栏">
             <Menu className="h-5 w-5" />
           </Button>
           <Link to="/app" className="text-sm font-semibold">

@@ -39,6 +39,7 @@ export function HelpHint({ children, className, label = "查看帮助" }: HelpHi
         aria-label={label}
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
+        title={label}
         className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border bg-background text-sm font-semibold text-muted-foreground shadow-sm transition hover:border-primary/50 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
         onClick={(event) => {
           event.preventDefault();

@@ -269,7 +269,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
           {loading ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <Kbd>Esc</Kbd>}
-          <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="关闭命令面板">
+          <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="关闭命令面板" title="关闭命令面板">
             <X className="h-4 w-4" />
           </Button>
         </div>
