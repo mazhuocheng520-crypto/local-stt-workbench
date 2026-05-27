@@ -119,6 +119,7 @@ export async function createTranscriptJob(
       sizeBytes: audioStat.size,
       transport,
       hotwords,
+      logger: options.logger,
     });
 
     if (submitResult.transport === "flash") {
@@ -911,7 +912,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
     const provider = getActiveTranscriptProvider(job.provider);
     const creds = buildTranscriptCredentials(settings);
     logger.info({ jobId: job.id, providerTaskId: job.providerTaskId }, "standard transcription poll started");
-    const result = await provider.query(creds, job.providerTaskId, "standard");
+    const result = await provider.query(creds, job.providerTaskId, "standard", logger);
 
     if (result.status === "running") {
       const hotwordCount = readHotwordCount(job.rawResultJson);

@@ -4,6 +4,7 @@ import { StorageClassType, TosClient } from "@volcengine/tos-sdk";
 import { timeouts } from "../config/timeouts.js";
 import type {
   TranscriptCredentials,
+  TranscriptLogger,
   TranscriptProvider,
   TranscriptSegment,
   TranscriptTransport,
@@ -68,16 +69,22 @@ export class VolcengineProvider implements TranscriptProvider {
       sizeBytes: number;
       transport: TranscriptTransport;
       hotwords?: string[];
+      logger?: TranscriptLogger;
     }
   ) {
     if (input.transport === "flash") {
-      return this.submitFlash(creds, input.audioFilePath, input.hotwords ?? []);
+      return this.submitFlash(creds, input.audioFilePath, input.hotwords ?? [], input.logger);
     }
 
-    return this.submitStandard(creds, input.audioFilePath, input.hotwords ?? []);
+    return this.submitStandard(creds, input.audioFilePath, input.hotwords ?? [], input.logger);
   }
 
-  async query(creds: TranscriptCredentials, providerTaskId: string, transport: TranscriptTransport) {
+  async query(
+    creds: TranscriptCredentials,
+    providerTaskId: string,
+    transport: TranscriptTransport,
+    logger?: TranscriptLogger
+  ) {
     if (transport === "flash") {
       return {
         status: "failed" as const,
@@ -89,7 +96,8 @@ export class VolcengineProvider implements TranscriptProvider {
       standardQueryUrl,
       buildStandardHeaders(creds, providerTaskId),
       {},
-      timeouts.asrRequestMs
+      timeouts.asrRequestMs,
+      logger
     );
     const providerStatus = response.statusCode;
 
@@ -114,7 +122,7 @@ export class VolcengineProvider implements TranscriptProvider {
     };
   }
 
-  private async submitFlash(creds: TranscriptCredentials, audioFilePath: string, hotwords: string[]) {
+  private async submitFlash(creds: TranscriptCredentials, audioFilePath: string, hotwords: string[], logger?: TranscriptLogger) {
     const providerTaskId = randomUUID();
     const file = await readFile(audioFilePath);
     const response = await postJsonWithRetry(
@@ -127,7 +135,8 @@ export class VolcengineProvider implements TranscriptProvider {
         },
         request: buildAsrRequest(creds, hotwords),
       },
-      timeouts.asrRequestMs
+      timeouts.asrRequestMs,
+      logger
     );
 
     if (response.httpStatus === 401 || response.httpStatus === 403) {
@@ -146,7 +155,7 @@ export class VolcengineProvider implements TranscriptProvider {
     };
   }
 
-  private async submitStandard(creds: TranscriptCredentials, audioFilePath: string, hotwords: string[]) {
+  private async submitStandard(creds: TranscriptCredentials, audioFilePath: string, hotwords: string[], logger?: TranscriptLogger) {
     const client = buildTosClient(creds);
     const bucket = requireValue(creds.tosBucket, "TOS bucket 未配置");
     const requestId = randomUUID();
@@ -178,7 +187,8 @@ export class VolcengineProvider implements TranscriptProvider {
           },
           request: buildAsrRequest(creds, hotwords),
         },
-        timeouts.asrRequestMs
+        timeouts.asrRequestMs,
+        logger
       );
 
       if (response.httpStatus === 401 || response.httpStatus === 403) {
@@ -326,20 +336,38 @@ function toNumber(value: unknown) {
   return Number.isFinite(numberValue) ? numberValue : 0;
 }
 
-async function postJsonWithRetry(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) {
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+async function postJsonWithRetry(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs: number,
+  logger?: TranscriptLogger
+) {
+  const maxAttempts = timeouts.asrRetryDelays.length + 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const response = await postJson(url, headers, body, timeoutMs);
-      if (response.httpStatus < 500 || attempt === maxAttempts) {
+      if (!isRetryableHttpStatus(response.httpStatus) || attempt === maxAttempts) {
         return response;
       }
+      const delayMs = getAsrRetryDelayMs(response.httpStatus, attempt - 1);
+      logger?.warn(
+        { url, httpStatus: response.httpStatus, attempt, maxAttempts, delayMs },
+        "ASR 外部请求返回临时错误，准备重试"
+      );
+      await delay(delayMs);
     } catch (error) {
       if (!isRetryable(error) || attempt === maxAttempts) {
         throw error;
       }
+      const status = getErrorStatus(error);
+      const delayMs = getAsrRetryDelayMs(status, attempt - 1);
+      logger?.warn(
+        { url, httpStatus: status, attempt, maxAttempts, delayMs, message: error instanceof Error ? error.message : String(error) },
+        "ASR 外部请求失败，准备重试"
+      );
+      await delay(delayMs);
     }
-    await delay(1000 * attempt);
   }
   return postJson(url, headers, body, timeoutMs);
 }
@@ -401,7 +429,33 @@ function isRetryable(error: unknown) {
   if (error instanceof DOMException && error.name === "AbortError") {
     return true;
   }
-  return error instanceof TypeError;
+  const status = getErrorStatus(error);
+  if (status !== null && isRetryableHttpStatus(status)) {
+    return true;
+  }
+  if (error instanceof TypeError) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("超时") || message.includes("ECONN") || message.includes("ETIMEDOUT") || message.includes("EAI_AGAIN");
+}
+
+function isRetryableHttpStatus(status: number | null) {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function getAsrRetryDelayMs(status: number | null, attemptIndex: number) {
+  const baseDelay = timeouts.asrRetryDelays[attemptIndex] ?? timeouts.asrRetryDelays[timeouts.asrRetryDelays.length - 1];
+  return status === 429 ? baseDelay * 2 : baseDelay;
+}
+
+function getErrorStatus(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return null;
+  }
+  const record = error as { httpStatus?: unknown; statusCode?: unknown; status?: unknown };
+  const status = record.httpStatus ?? record.statusCode ?? record.status;
+  return typeof status === "number" && Number.isFinite(status) ? status : null;
 }
 
 function normalizeAsrError(error: unknown) {
@@ -421,3 +475,9 @@ function requireValue(value: string | undefined, message: string) {
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+export const __volcengineProviderTestInternals = {
+  postJsonWithRetry,
+  isRetryable,
+  getAsrRetryDelayMs,
+};

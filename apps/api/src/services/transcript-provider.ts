@@ -12,6 +12,10 @@ export type TranscriptSegment = {
   speakerId?: string | null;
 };
 
+export type TranscriptLogger = {
+  warn: (value: unknown, message?: string) => void;
+};
+
 export interface TranscriptProvider {
   readonly name: string;
   testConnection(creds: TranscriptCredentials): Promise<{ ok: boolean; message?: string }>;
@@ -23,6 +27,7 @@ export interface TranscriptProvider {
       sizeBytes: number;
       transport: TranscriptTransport;
       hotwords?: string[];
+      logger?: TranscriptLogger;
     }
   ): Promise<{
     providerTaskId: string;
@@ -33,7 +38,8 @@ export interface TranscriptProvider {
   query(
     creds: TranscriptCredentials,
     providerTaskId: string,
-    transport: TranscriptTransport
+    transport: TranscriptTransport,
+    logger?: TranscriptLogger
   ): Promise<{
     status: "running" | "succeeded" | "failed";
     errorMessage?: string;
