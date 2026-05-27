@@ -1769,6 +1769,29 @@ function SegmentRow({
               }
             }}
           />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              onClick={() => onFocusRelative(segment.id, -1)}
+            >
+              上一段
+            </button>
+            <button
+              type="button"
+              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              onClick={() => onJump(segment.startMs)}
+            >
+              跳到开头
+            </button>
+            <button
+              type="button"
+              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              onClick={() => onFocusRelative(segment.id, 1)}
+            >
+              下一段
+            </button>
+          </div>
         </div>
         <div className="flex items-start justify-start gap-2 pt-1 sm:justify-center sm:pt-3">
           <button
