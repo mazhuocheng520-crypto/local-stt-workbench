@@ -130,7 +130,7 @@ export function ProjectDetailPage() {
     },
   });
 
-  const mediaFiles = projectQuery.data?.mediaFiles ?? [];
+  const mediaFiles = useMemo(() => projectQuery.data?.mediaFiles ?? [], [projectQuery.data?.mediaFiles]);
   const selectedMediaFiles = useMemo(
     () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
     [mediaFiles, selectedMediaIds]
