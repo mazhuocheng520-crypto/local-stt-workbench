@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
+import { HelpHint } from "@/components/help-hint";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { SimpleConfirmDialog } from "@/components/shared-dialogs";
@@ -787,8 +788,11 @@ function SettingFieldControl({
 }) {
   return (
     <label className="block">
-      <span className="text-base font-medium">{field.label}</span>
-      {field.technicalTerm && <span className="ml-1 text-sm text-muted-foreground">({field.technicalTerm})</span>}
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span className="text-base font-medium">{field.label}</span>
+        {field.technicalTerm && <span className="text-sm text-muted-foreground">({field.technicalTerm})</span>}
+        {field.help && <HelpHint>{field.help}</HelpHint>}
+      </span>
       {field.secret ? (
         <SecretInput value={value} placeholder={field.placeholder} onChange={onChange} />
       ) : field.checkbox ? (
