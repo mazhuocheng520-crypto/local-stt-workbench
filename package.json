@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "node -e \"const major=parseInt(process.versions.node.split('.')[0]); if (major !== 20) { console.error('\\n❌ 需要 Node 20.x，当前 '+process.versions.node+'\\n用 nvm use 20.18.1 切换后重试\\n'); process.exit(1); }\" && concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web dev\" \"pnpm --filter @local-stt/api dev\"",
     "dev:docker": "concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web exec vite --host 0.0.0.0 --port 5173\" \"pnpm --filter @local-stt/api dev\"",
-    "build": "pnpm -r build",
+    "build": "pnpm --filter @local-stt/shared build && pnpm --filter @local-stt/api build && pnpm --filter @local-stt/web build",
+    "desktop:build": "pnpm --filter @local-stt/desktop build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm --filter @local-stt/web lint",
     "test": "pnpm -r test",
