@@ -1,0 +1,17 @@
+{
+  "name": "@local-stt/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "typecheck": "echo \"desktop shell has no TypeScript sources\"",
+    "test": "echo \"desktop shell has no tests\"",
+    "test:coverage": "echo \"desktop shell has no coverage\""
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.3"
+  }
+}
