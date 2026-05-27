@@ -198,20 +198,19 @@ export function AuditHistory({ open, onClose }: Props) {
           </div>
           <div className="flex items-center gap-2">
             <Button
-              size="sm"
               variant="ghost"
               onClick={loadLogs}
               disabled={loading}
-              className="gap-1.5"
+              className="min-h-11 gap-1.5"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               刷新
             </Button>
-            <Button size="sm" variant="ghost" onClick={handleExportCsv} disabled={exporting} className="gap-1.5">
+            <Button variant="ghost" onClick={handleExportCsv} disabled={exporting} className="min-h-11 gap-1.5">
               <Download className="h-4 w-4" />
               导出 CSV
             </Button>
-            <Button size="sm" variant="ghost" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose} className="min-h-11">
               关闭
             </Button>
           </div>
@@ -222,7 +221,7 @@ export function AuditHistory({ open, onClose }: Props) {
           <select
             value={entityFilter}
             onChange={(event) => setEntityFilter(event.target.value as typeof entityFilter)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+            className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-700 outline-none focus:border-slate-400"
           >
             {entityFilterOptions.map((option) => (
               <option key={option.value} value={option.value}>
@@ -233,7 +232,7 @@ export function AuditHistory({ open, onClose }: Props) {
           <select
             value={actionFilter}
             onChange={(event) => setActionFilter(event.target.value as typeof actionFilter)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+            className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-700 outline-none focus:border-slate-400"
           >
             {actionFilterOptions.map((option) => (
               <option key={option.value} value={option.value}>
@@ -245,13 +244,13 @@ export function AuditHistory({ open, onClose }: Props) {
             type="date"
             value={dateFrom}
             onChange={(event) => setDateFrom(event.target.value)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+            className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-700 outline-none focus:border-slate-400"
           />
           <input
             type="date"
             value={dateTo}
             onChange={(event) => setDateTo(event.target.value)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-slate-400"
+            className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-base text-slate-700 outline-none focus:border-slate-400"
           />
         </div>
 
