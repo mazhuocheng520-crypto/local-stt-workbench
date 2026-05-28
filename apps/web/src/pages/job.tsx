@@ -276,9 +276,65 @@ export function JobPage() {
     return map;
   }, [revisionsQuery.data]);
   const selectedRevision = revisionsByMode.get(selectedAiMode) ?? null;
+  const selectedRevisionId = selectedRevision?.id ?? null;
+  const selectedRevisionStatus = selectedRevision?.status ?? null;
   const summaryRevision = revisionsByMode.get("summary") ?? null;
   const doubtRevision = revisionsByMode.get("doubts") ?? null;
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
+
+  useEffect(() => {
+    if (!id || !selectedRevisionId || (selectedRevisionStatus !== "pending" && selectedRevisionStatus !== "running")) {
+      return;
+    }
+
+    let source: EventSource | null = null;
+    let retryCount = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    const revisionId = selectedRevisionId;
+
+    const upsertRevision = (revision: TranscriptRevision) => {
+      queryClient.setQueryData<TranscriptRevision[]>(["job", id, "revisions"], (current) => {
+        const rows = current ?? [];
+        if (rows.some((item) => item.id === revision.id)) {
+          return rows.map((item) => (item.id === revision.id ? revision : item));
+        }
+        return [revision, ...rows];
+      });
+    };
+
+    const connect = () => {
+      source?.close();
+      source = new EventSource(`/api/revisions/${revisionId}/events`);
+      source.addEventListener("revision", (event) => {
+        retryCount = 0;
+        upsertRevision(JSON.parse(event.data) as TranscriptRevision);
+      });
+      source.addEventListener("done", (event) => {
+        upsertRevision(JSON.parse(event.data) as TranscriptRevision);
+        source?.close();
+        void queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+      });
+      source.onerror = () => {
+        source?.close();
+        if (retryCount >= 1) {
+          void queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+          return;
+        }
+        retryCount += 1;
+        reconnectTimer = setTimeout(connect, 1_000);
+      };
+    };
+
+    connect();
+
+    return () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+      }
+      source?.close();
+    };
+  }, [id, queryClient, selectedRevisionId, selectedRevisionStatus]);
+
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
   const activeSegmentIndex = useMemo(
@@ -1665,6 +1721,8 @@ function RevisionProgressCard({
     currentBatch?: unknown;
     completedSteps?: unknown;
     pendingSteps?: unknown;
+    streamContent?: unknown;
+    streamContentTruncated?: unknown;
   };
   const completedSteps = Array.isArray(detail.completedSteps)
     ? detail.completedSteps.filter((item): item is string => typeof item === "string")
@@ -1676,6 +1734,8 @@ function RevisionProgressCard({
   const currentStep = revision.progressStep ?? "准备数据";
   const currentBatch = typeof detail.currentBatch === "number" ? detail.currentBatch : null;
   const totalBatches = typeof detail.totalBatches === "number" ? detail.totalBatches : null;
+  const streamContent = typeof detail.streamContent === "string" ? detail.streamContent : "";
+  const streamContentTruncated = detail.streamContentTruncated === true;
 
   return (
     <div className="p-4">
@@ -1707,6 +1767,17 @@ function RevisionProgressCard({
           {currentStep && <p className="text-muted-foreground">进行中：⏳ {currentStep}</p>}
           {pendingSteps.length > 0 && <p className="text-muted-foreground">待处理：{pendingSteps.join(" / ")}</p>}
         </div>
+        {streamContent && (
+          <div className="mt-4 rounded-md border bg-background">
+            <div className="flex items-center justify-between border-b px-3 py-2 text-xs text-muted-foreground">
+              <span>LLM 实时输出</span>
+              {streamContentTruncated && <span>仅显示最新部分</span>}
+            </div>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 text-xs leading-relaxed text-foreground">
+              {streamContent}
+            </pre>
+          </div>
+        )}
       </div>
     </div>
   );
