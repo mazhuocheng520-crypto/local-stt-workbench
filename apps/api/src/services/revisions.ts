@@ -10,6 +10,7 @@ import {
   normalizeLlmError,
   classifyLlmError,
   type LLMProvider,
+  type LlmGenerateOptions,
 } from "./llm-provider.js";
 import { resolveLlmProvider } from "./llm-providers/registry.js";
 import { getProviderMaxContextTokens, type LlmProviderKind } from "./llm-providers/presets.js";
@@ -398,13 +399,11 @@ async function runTextRevision(
   for (let index = 0; index < batches.length; index += 1) {
     ensureRevisionNotCancelled(revisionId);
     const startedAt = Date.now();
-    updateRevisionProgress(
-      revisionId,
-      Math.floor(10 + (index / Math.max(1, batches.length)) * 70),
-      `调用 LLM 第 ${index + 1}/${batches.length} 批`,
-      buildProgressDetail(batches.length, index, index + 1, batchDurationsSec),
-      estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds)
-    );
+    const batchPercent = Math.floor(10 + (index / Math.max(1, batches.length)) * 70);
+    const batchStep = `调用 LLM 第 ${index + 1}/${batches.length} 批`;
+    const batchDetail = buildProgressDetail(batches.length, index, index + 1, batchDurationsSec);
+    const batchRemainingSeconds = estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds);
+    updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
     try {
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
@@ -421,6 +420,13 @@ async function runTextRevision(
             batchIndex: index + 1,
             batchCount: batches.length,
             logger,
+            onPartialContent: createRevisionPartialUpdater(
+              revisionId,
+              batchPercent,
+              batchStep,
+              batchDetail,
+              batchRemainingSeconds
+            ),
           }),
       });
       diff.push(...result.diff);
@@ -486,13 +492,11 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   for (let index = 0; index < batches.length; index += 1) {
     ensureRevisionNotCancelled(revisionId);
     const startedAt = Date.now();
-    updateRevisionProgress(
-      revisionId,
-      Math.floor(10 + (index / Math.max(1, batches.length)) * 70),
-      `调用 LLM 第 ${index + 1}/${batches.length} 批`,
-      buildProgressDetail(batches.length, index, index + 1, batchDurationsSec),
-      estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds)
-    );
+    const batchPercent = Math.floor(10 + (index / Math.max(1, batches.length)) * 70);
+    const batchStep = `调用 LLM 第 ${index + 1}/${batches.length} 批`;
+    const batchDetail = buildProgressDetail(batches.length, index, index + 1, batchDurationsSec);
+    const batchRemainingSeconds = estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds);
+    updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
     try {
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
@@ -507,6 +511,13 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
             batchIndex: index + 1,
             batchCount: batches.length,
             logger,
+            onPartialContent: createRevisionPartialUpdater(
+              revisionId,
+              batchPercent,
+              batchStep,
+              batchDetail,
+              batchRemainingSeconds
+            ),
           }),
       });
       summaries.push(result.summary);
@@ -600,6 +611,43 @@ function updateRevisionProgress(
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+}
+
+function createRevisionPartialUpdater(
+  revisionId: string,
+  percent: number,
+  step: string,
+  detail: Record<string, unknown>,
+  estimatedRemainingSeconds: number | null
+) {
+  let lastUpdateAt = 0;
+  return (content: string) => {
+    const timestamp = Date.now();
+    if (timestamp - lastUpdateAt < 1_000) {
+      return;
+    }
+    lastUpdateAt = timestamp;
+    updateRevisionProgress(
+      revisionId,
+      percent,
+      step,
+      {
+        ...detail,
+        streamContent: truncateStreamContent(content),
+        streamContentTruncated: content.length > maxStreamProgressChars,
+      },
+      estimatedRemainingSeconds
+    );
+  };
+}
+
+const maxStreamProgressChars = 20_000;
+
+function truncateStreamContent(content: string) {
+  if (content.length <= maxStreamProgressChars) {
+    return content;
+  }
+  return content.slice(-maxStreamProgressChars);
 }
 
 function buildProgressDetail(totalBatches: number, completedBatches: number, currentBatch: number | null, batchDurationsSec: number[]) {
@@ -877,7 +925,7 @@ function getThinkingEnabled(input: ResolvedLlmCredentials) {
   return input.kind === "volcengine" ? input.creds.thinkingEnabled : false;
 }
 
-async function reviseBatch(input: {
+type ReviseBatchInput = {
   llm: ResolvedLlmCredentials;
   provider: LLMProvider;
   hotwords: string[];
@@ -888,7 +936,38 @@ async function reviseBatch(input: {
   batchIndex: number;
   batchCount: number;
   logger?: RevisionRetryLogger;
-}) {
+  onPartialContent?: (content: string) => void;
+};
+
+type SummaryBatchInput = {
+  llm: ResolvedLlmCredentials;
+  provider: LLMProvider;
+  hotwords: string[];
+  memory: string;
+  segments: RevisionSegment[];
+  batchIndex: number;
+  batchCount: number;
+  logger?: RevisionRetryLogger;
+  onPartialContent?: (content: string) => void;
+};
+
+async function generateWithStream(
+  provider: LLMProvider,
+  creds: unknown,
+  options: LlmGenerateOptions,
+  onPartialContent?: (content: string) => void
+) {
+  let assembled = "";
+  return provider.generateStream(creds, options, (chunk) => {
+    if (chunk.done) {
+      return;
+    }
+    assembled += chunk.delta;
+    onPartialContent?.(assembled);
+  });
+}
+
+async function reviseBatch(input: ReviseBatchInput) {
   const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, input.mode);
   try {
     return await executeReviseBatch(input, maxTokens);
@@ -898,21 +977,10 @@ async function reviseBatch(input: {
 }
 
 async function executeReviseBatch(
-  input: {
-    llm: ResolvedLlmCredentials;
-    provider: LLMProvider;
-    hotwords: string[];
-    memory: string;
-    mode: Exclude<RevisionMode, "summary">;
-    customPrompt?: string | null;
-    segments: RevisionSegment[];
-    batchIndex: number;
-    batchCount: number;
-    logger?: RevisionRetryLogger;
-  },
+  input: ReviseBatchInput,
   maxTokens: number
 ) {
-  const baseOptions = {
+  const baseOptions: LlmGenerateOptions = {
     systemPrompt: appendPersonalMemoryToSystemPrompt(input.customPrompt?.trim() || buildSystemPrompt(input.mode), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
@@ -921,10 +989,10 @@ async function executeReviseBatch(
     thinkingEnabled: getThinkingEnabled(input.llm),
     log: input.logger,
   };
-  let response = await input.provider.generate(input.llm.creds, {
+  let response = await generateWithStream(input.provider, input.llm.creds, {
     ...baseOptions,
     jsonSchema: revisionJsonSchema(input.mode),
-  });
+  }, input.onPartialContent);
   let parsedItems: Array<{ segmentId: string; revisedText: string; note?: string | null; kind?: "revision" | "question" }>;
   try {
     parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
@@ -932,7 +1000,8 @@ async function executeReviseBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
-    response = await input.provider.generate(input.llm.creds, baseOptions);
+    input.onPartialContent?.("");
+    response = await generateWithStream(input.provider, input.llm.creds, baseOptions, input.onPartialContent);
     parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
   }
 
@@ -975,18 +1044,7 @@ async function executeReviseBatch(
 }
 
 async function retryReviseBatchAfterJsonError(
-  input: {
-    llm: ResolvedLlmCredentials;
-    provider: LLMProvider;
-    hotwords: string[];
-    memory: string;
-    mode: Exclude<RevisionMode, "summary">;
-    customPrompt?: string | null;
-    segments: RevisionSegment[];
-    batchIndex: number;
-    batchCount: number;
-    logger?: RevisionRetryLogger;
-  },
+  input: ReviseBatchInput,
   maxTokens: number,
   error: unknown
 ) {
@@ -1047,16 +1105,7 @@ async function retryReviseBatchAfterJsonError(
   }
 }
 
-async function summarizeBatch(input: {
-  llm: ResolvedLlmCredentials;
-  provider: LLMProvider;
-  hotwords: string[];
-  memory: string;
-  segments: RevisionSegment[];
-  batchIndex: number;
-  batchCount: number;
-  logger?: RevisionRetryLogger;
-}) {
+async function summarizeBatch(input: SummaryBatchInput) {
   const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, "summary");
   try {
     return await executeSummarizeBatch(input, maxTokens);
@@ -1066,19 +1115,10 @@ async function summarizeBatch(input: {
 }
 
 async function executeSummarizeBatch(
-  input: {
-    llm: ResolvedLlmCredentials;
-    provider: LLMProvider;
-    hotwords: string[];
-    memory: string;
-    segments: RevisionSegment[];
-    batchIndex: number;
-    batchCount: number;
-    logger?: RevisionRetryLogger;
-  },
+  input: SummaryBatchInput,
   maxTokens: number
 ) {
-  const baseOptions = {
+  const baseOptions: LlmGenerateOptions = {
     systemPrompt: appendPersonalMemoryToSystemPrompt(buildSystemPrompt("summary"), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
@@ -1087,10 +1127,10 @@ async function executeSummarizeBatch(
     thinkingEnabled: getThinkingEnabled(input.llm),
     log: input.logger,
   };
-  let response = await input.provider.generate(input.llm.creds, {
+  let response = await generateWithStream(input.provider, input.llm.creds, {
     ...baseOptions,
     jsonSchema: summaryJsonSchema,
-  });
+  }, input.onPartialContent);
   let summary: SummaryResult;
   try {
     summary = parseSummaryResponse(response.content, input.logger);
@@ -1098,7 +1138,8 @@ async function executeSummarizeBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
-    response = await input.provider.generate(input.llm.creds, baseOptions);
+    input.onPartialContent?.("");
+    response = await generateWithStream(input.provider, input.llm.creds, baseOptions, input.onPartialContent);
     summary = parseSummaryResponse(response.content, input.logger);
   }
 
@@ -1111,16 +1152,7 @@ async function executeSummarizeBatch(
 }
 
 async function retrySummarizeBatchAfterJsonError(
-  input: {
-    llm: ResolvedLlmCredentials;
-    provider: LLMProvider;
-    hotwords: string[];
-    memory: string;
-    segments: RevisionSegment[];
-    batchIndex: number;
-    batchCount: number;
-    logger?: RevisionRetryLogger;
-  },
+  input: SummaryBatchInput,
   maxTokens: number,
   error: unknown
 ) {

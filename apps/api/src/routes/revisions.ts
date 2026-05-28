@@ -96,6 +96,60 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
     return getRevision(params.id);
   });
 
+  app.get("/api/revisions/:id/events", async (request, reply) => {
+    const params = idParamsSchema.parse(request.params);
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    let eventId = 0;
+    const send = (event: string, data: unknown) => {
+      if (reply.raw.writableEnded) {
+        return;
+      }
+      reply.raw.write(`id: ${eventId++}\n`);
+      reply.raw.write(`event: ${event}\n`);
+      reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const close = () => {
+      clearInterval(heartbeat);
+      clearInterval(poller);
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+    };
+
+    const pushRevision = () => {
+      try {
+        const revision = getRevision(params.id);
+        send("revision", revision);
+        if (revision.status === "succeeded" || revision.status === "failed" || revision.status === "cancelled") {
+          send("done", revision);
+          close();
+        }
+      } catch (error) {
+        send("error", { message: error instanceof Error ? error.message : "读取 AI 整理进度失败" });
+        close();
+      }
+    };
+
+    const heartbeat = setInterval(() => {
+      if (!reply.raw.writableEnded) {
+        reply.raw.write(": ping\n\n");
+      }
+    }, 15_000);
+    heartbeat.unref?.();
+    const poller = setInterval(pushRevision, 1_000);
+    poller.unref?.();
+    request.raw.on("close", close);
+    pushRevision();
+  });
+
   app.post("/api/revisions/:id/cancel", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const revision = cancelRevision(params.id);
