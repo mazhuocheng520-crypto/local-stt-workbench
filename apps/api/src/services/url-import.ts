@@ -1,7 +1,8 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { youtubeDl } from "youtube-dl-exec";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { getProjectRawDir } from "../config/paths.js";
 import { timeouts } from "../config/timeouts.js";
@@ -10,10 +11,14 @@ import { mediaFiles, projects } from "../db/schema.js";
 import { HttpError, badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { convertMediaNow } from "./media-processing.js";
+import { readEffectiveSettings } from "./settings.js";
 import { createTranscriptJob } from "./transcription.js";
 import type { TranscriptTransport } from "./transcript-provider.js";
 
 const maxUrlDurationSec = 5 * 60 * 60;
+const maxYtDlpFileSize = "2G";
+
+export type UrlImportCookiesSource = "browser:firefox" | "browser:chrome" | "browser:edge" | "file" | "none";
 
 export type ImportUrlInput = {
   projectId: string;
@@ -21,15 +26,26 @@ export type ImportUrlInput = {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: TranscriptTransport;
+  cookiesSource?: UrlImportCookiesSource;
 };
 
-export type ImportUrlPlatform =
-  | "douyin"
-  | "bilibili"
-  | "xiaoyuzhou"
-  | "ximalaya"
-  | "zhihu"
-  | "youtube";
+export type UrlImportOptions = {
+  projectId: string;
+  url: string;
+  mediaId?: string;
+  cookiesSource?: UrlImportCookiesSource;
+  ytDlpPath?: string;
+};
+
+export type UrlImportResult = {
+  filePath: string;
+  title: string;
+  durationSec: number | null;
+  thumbnail?: string;
+  uploader?: string;
+};
+
+export type ImportUrlPlatform = "douyin" | "bilibili" | "xiaoyuzhou" | "ximalaya" | "zhihu" | "youtube" | "generic";
 
 type Logger = {
   info: (value: unknown, message?: string) => void;
@@ -42,18 +58,36 @@ type YtDlpInfo = {
   fulltitle?: string;
   duration?: number;
   webpage_url?: string;
+  thumbnail?: string;
+  uploader?: string;
 };
+
+type YtDlpRunResult = {
+  stdout: string;
+  stderr: string;
+};
+
+export class UrlImportError extends HttpError {
+  constructor(
+    code: string,
+    message: string,
+    readonly docsUrl?: string,
+    statusCode = 400
+  ) {
+    super(statusCode, code, message);
+  }
+}
 
 export function detectImportUrlPlatform(input: string): ImportUrlPlatform | null {
   const host = parseUrl(input)?.hostname.replace(/^www\./, "").toLowerCase();
   if (!host) return null;
   if (host.includes("douyin.com") || host.includes("iesdouyin.com") || host.includes("amemv.com")) return "douyin";
   if (host.includes("bilibili.com") || host === "b23.tv") return "bilibili";
-  if (host.includes("xiaoyuzhoufm.com")) return "xiaoyuzhou";
+  if (host.includes("xiaoyuzhoufm.com") || host.includes("xyzcdn.net") || host.includes("xyz.fm")) return "xiaoyuzhou";
   if (host.includes("ximalaya.com")) return "ximalaya";
   if (host.includes("zhihu.com") || host === "zhi.hu") return "zhihu";
   if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
-  return null;
+  return "generic";
 }
 
 export function normalizeImportUrl(input: string) {
@@ -65,16 +99,26 @@ export function normalizeImportUrl(input: string) {
   return parsed.toString();
 }
 
-export function createMediaFromUrlImport(input: ImportUrlInput, logger?: Logger) {
+export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: Logger) {
   const project = db.select().from(projects).where(and(eq(projects.id, input.projectId), isNull(projects.deletedAt))).get();
   if (!project) {
     throw notFound("项目不存在");
   }
 
+  const ytDlpPath = await resolveYtDlpBinary();
+  if (!ytDlpPath) {
+    throw new UrlImportError(
+      "YT_DLP_NOT_FOUND",
+      "未检测到 yt-dlp。请先安装 yt-dlp（推荐独立 exe，不需要 Python）",
+      "https://github.com/yt-dlp/yt-dlp#installation",
+      424
+    );
+  }
+
   const sourceUrl = normalizeImportUrl(input.url);
   const platform = detectImportUrlPlatform(sourceUrl);
   if (!platform) {
-    throw badRequest("暂不支持这个平台，请使用抖音 / B 站 / 小宇宙 / 喜马拉雅 / 知乎视频 / YouTube 链接");
+    throw badRequest("请输入有效链接");
   }
 
   const duplicate = db
@@ -118,46 +162,118 @@ export function createMediaFromUrlImport(input: ImportUrlInput, logger?: Logger)
     platform,
     autoTranscribe: input.autoTranscribe ?? true,
     transport: input.transport ?? "standard",
+    cookiesSource: input.cookiesSource,
+    ytDlpPath,
     logger,
   });
 
   return { ...mediaFile, importPlatform: platform, duplicate: Boolean(duplicate) };
 }
 
+export async function importMediaFromUrl(options: UrlImportOptions): Promise<UrlImportResult> {
+  const ytDlpPath = options.ytDlpPath ?? (await resolveYtDlpBinary());
+  if (!ytDlpPath) {
+    throw new UrlImportError(
+      "YT_DLP_NOT_FOUND",
+      "未检测到 yt-dlp。请先安装 yt-dlp（推荐独立 exe，不需要 Python）",
+      "https://github.com/yt-dlp/yt-dlp#installation",
+      424
+    );
+  }
+
+  const url = normalizeImportUrl(options.url);
+  const platform = detectImportUrlPlatform(url);
+  if (!platform) {
+    throw badRequest("请输入有效链接");
+  }
+
+  const rawDir = getProjectRawDir(options.projectId);
+  const tmpDir = join(rawDir, ".import-tmp", options.mediaId ?? randomUUID());
+  await mkdir(tmpDir, { recursive: true });
+
+  try {
+    const cookiesSource = normalizeCookiesSource(options.cookiesSource ?? readEffectiveSettings()["urlImport.cookiesSource"]);
+    const info = await readUrlInfo(ytDlpPath, url, cookiesSource);
+    if (typeof info.duration === "number" && info.duration > maxUrlDurationSec) {
+      throw new UrlImportError("TOO_LONG", "视频时长超过 5 小时，请直接下载后上传文件");
+    }
+
+    const download = await runYtDlp(
+      ytDlpPath,
+      buildYtDlpDownloadArgs({
+        url,
+        outDir: tmpDir,
+        cookiesSource,
+      }),
+      { timeoutMs: timeouts.urlImportMs }
+    );
+    const tempFilePath = parseDownloadedFilePath(download.stdout) ?? (await findDownloadedMediaFile(tmpDir));
+    if (!tempFilePath) {
+      throw new UrlImportError("OUTPUT_NOT_FOUND", "下载完成但没有找到输出文件，请检查 yt-dlp 和 FFmpeg 是否可用");
+    }
+
+    const finalPath = join(rawDir, `${options.mediaId ?? randomUUID()}.mp3`);
+    await rm(finalPath, { force: true });
+    await rename(tempFilePath, finalPath);
+
+    return {
+      filePath: finalPath,
+      title: sanitizeMediaTitle(info.title || info.fulltitle || basename(finalPath, extname(finalPath))),
+      durationSec: typeof info.duration === "number" && Number.isFinite(info.duration) ? info.duration : null,
+      thumbnail: info.thumbnail,
+      uploader: info.uploader,
+    };
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export async function readUrlImportInfo(url: string, cookiesSource?: UrlImportCookiesSource) {
+  const ytDlpPath = await resolveYtDlpBinary();
+  if (!ytDlpPath) {
+    throw new UrlImportError(
+      "YT_DLP_NOT_FOUND",
+      "未检测到 yt-dlp。请先安装 yt-dlp（推荐独立 exe，不需要 Python）",
+      "https://github.com/yt-dlp/yt-dlp#installation",
+      424
+    );
+  }
+  return readUrlInfo(ytDlpPath, normalizeImportUrl(url), cookiesSource);
+}
+
 async function runUrlImport(
   mediaId: string,
-  options: { url: string; platform: ImportUrlPlatform; autoTranscribe: boolean; transport: TranscriptTransport; logger?: Logger }
+  options: {
+    url: string;
+    platform: ImportUrlPlatform;
+    autoTranscribe: boolean;
+    transport: TranscriptTransport;
+    cookiesSource?: UrlImportCookiesSource;
+    ytDlpPath: string;
+    logger?: Logger;
+  }
 ) {
   try {
     const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, mediaId), isNull(mediaFiles.deletedAt))).get();
     if (!media) return;
 
     await mkdir(getProjectRawDir(media.projectId), { recursive: true });
-    const info = await readUrlInfo(options.url);
-    if (typeof info.duration === "number" && info.duration > maxUrlDurationSec) {
-      throw new Error("视频时长超过 5 小时，暂不支持导入");
-    }
-
-    const title = sanitizeMediaTitle(info.title || info.fulltitle || basename(media.originalName));
-    const outputTemplate = join(getProjectRawDir(media.projectId), `${media.id}.%(ext)s`);
     options.logger?.info({ mediaId, platform: options.platform }, "url import download started");
-    await youtubeDl(options.url, {
-      noPlaylist: true,
-      extractAudio: true,
-      audioFormat: "mp3",
-      output: outputTemplate,
-      noWarnings: true,
-      windowsFilenames: true,
-      restrictFilenames: true,
-    }, { timeout: timeouts.urlImportMs });
+    const imported = await importMediaFromUrl({
+      projectId: media.projectId,
+      mediaId,
+      url: options.url,
+      cookiesSource: options.cookiesSource,
+      ytDlpPath: options.ytDlpPath,
+    });
+    const fileStat = await stat(imported.filePath);
 
-    const originalPath = join(getProjectRawDir(media.projectId), `${media.id}.mp3`);
-    const fileStat = await stat(originalPath);
     db.update(mediaFiles)
       .set({
-        originalName: `${title}.mp3`,
-        originalPath,
+        originalName: `${imported.title}.mp3`,
+        originalPath: imported.filePath,
         sizeBytes: fileStat.size,
+        durationSec: imported.durationSec,
         errorMessage: null,
         updatedAt: nowIso(),
       })
@@ -182,14 +298,195 @@ async function runUrlImport(
   }
 }
 
-async function readUrlInfo(url: string) {
-  const result = await youtubeDl(url, {
-    dumpSingleJson: true,
-    skipDownload: true,
-    noPlaylist: true,
-    noWarnings: true,
-  }, { timeout: timeouts.urlImportRequestMs });
-  return typeof result === "string" ? (JSON.parse(result) as YtDlpInfo) : (result as YtDlpInfo);
+async function readUrlInfo(ytDlpPath: string, url: string, cookiesSource?: UrlImportCookiesSource) {
+  const result = await runYtDlp(ytDlpPath, buildYtDlpInfoArgs({ url, cookiesSource }), { timeoutMs: timeouts.urlImportRequestMs });
+  const jsonText = extractLastJsonObject(result.stdout);
+  if (!jsonText) {
+    throw new UrlImportError("METADATA_PARSE_FAILED", "yt-dlp 没有返回可解析的视频信息，请升级 yt-dlp 后重试");
+  }
+  return JSON.parse(jsonText) as YtDlpInfo;
+}
+
+export function buildYtDlpInfoArgs(input: { url: string; cookiesSource?: UrlImportCookiesSource }) {
+  return [
+    "--dump-single-json",
+    "--skip-download",
+    "--no-warnings",
+    "--no-playlist",
+    "--max-filesize",
+    maxYtDlpFileSize,
+    ...buildCookiesArgs(input.cookiesSource),
+    input.url,
+  ];
+}
+
+export function buildYtDlpDownloadArgs(input: { url: string; outDir: string; cookiesSource?: UrlImportCookiesSource }) {
+  return [
+    "-x",
+    "--audio-format",
+    "mp3",
+    "--audio-quality",
+    "64K",
+    "-o",
+    join(input.outDir, "%(title).200B.%(ext)s"),
+    "--print",
+    "after_move:filepath",
+    "--no-warnings",
+    "--no-playlist",
+    "--max-filesize",
+    maxYtDlpFileSize,
+    "--windows-filenames",
+    "--restrict-filenames",
+    ...buildCookiesArgs(input.cookiesSource),
+    input.url,
+  ];
+}
+
+function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
+  const source = normalizeCookiesSource(cookiesSource);
+  if (source.startsWith("browser:")) {
+    return ["--cookies-from-browser", source.split(":")[1] ?? ""];
+  }
+  if (source === "file") {
+    const cookiesPath = readEffectiveSettings()["urlImport.cookiesFile"];
+    if (cookiesPath && existsSync(cookiesPath)) {
+      return ["--cookies", cookiesPath];
+    }
+  }
+  return [];
+}
+
+export function classifyYtDlpError(stderr: string) {
+  const text = stderr.toLowerCase();
+  if (text.includes("login required") || text.includes("private video") || text.includes("403") || text.includes("cookies")) {
+    return {
+      code: "LOGIN_REQUIRED",
+      message: "该视频需要登录才能下载。请到设置页配置「URL 导入 · 登录态」后重试",
+    };
+  }
+  if (text.includes("video unavailable") || text.includes("not available") || text.includes("has been removed")) {
+    return {
+      code: "VIDEO_UNAVAILABLE",
+      message: "视频不可用，可能已删除、地区限制或链接无效",
+    };
+  }
+  if (text.includes("unsupported url") || text.includes("no suitable extractor")) {
+    return {
+      code: "PLATFORM_UNSUPPORTED",
+      message: "该平台 yt-dlp 暂不支持。请升级 yt-dlp 或换一个平台链接",
+    };
+  }
+  if (text.includes("filesize") && (text.includes("exceeds") || text.includes("larger than"))) {
+    return {
+      code: "TOO_LARGE",
+      message: "视频超过 2GB，请用浏览器下载后再上传文件",
+    };
+  }
+  if (text.includes("network") || text.includes("connection") || text.includes("timed out") || text.includes("timeout")) {
+    return {
+      code: "NETWORK",
+      message: "网络问题。请检查网络或代理后重试",
+    };
+  }
+  if (text.includes("ffmpeg") && (text.includes("not found") || text.includes("not installed"))) {
+    return {
+      code: "FFMPEG_NOT_FOUND",
+      message: "未检测到 FFmpeg。请先安装 FFmpeg 后再导入链接",
+    };
+  }
+  return {
+    code: "UNKNOWN",
+    message: `下载失败：${stderr.trim().slice(0, 500) || "yt-dlp 未返回错误详情"}`,
+  };
+}
+
+export async function resolveYtDlpBinary() {
+  const configured = process.env.YT_DLP_PATH?.trim();
+  if (configured && existsSync(configured)) {
+    return configured;
+  }
+
+  for (const candidate of ["yt-dlp", "yt-dlp.exe"]) {
+    const found = await findExecutableOnPath(candidate);
+    if (found) return found;
+  }
+  return null;
+}
+
+function runYtDlp(binary: string, args: string[], opts: { timeoutMs: number }) {
+  return new Promise<YtDlpRunResult>((resolve, reject) => {
+    const child = spawn(binary, args, { windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback();
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(() => {
+        reject(new UrlImportError("TIMEOUT", "下载超时（默认 90 分钟），请考虑直接下载后上传"));
+      });
+    }, opts.timeoutMs);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+
+    child.on("error", (error) => {
+      finish(() => {
+        const code = (error as NodeJS.ErrnoException).code;
+        reject(
+          code === "ENOENT"
+            ? new UrlImportError(
+                "YT_DLP_NOT_FOUND",
+                "未检测到 yt-dlp。请先安装 yt-dlp（推荐独立 exe，不需要 Python）",
+                "https://github.com/yt-dlp/yt-dlp#installation",
+                424
+              )
+            : new UrlImportError("SPAWN_FAILED", `执行 yt-dlp 失败：${error.message}`)
+        );
+      });
+    });
+
+    child.on("close", (code) => {
+      finish(() => {
+        if (code === 0) {
+          resolve({ stdout, stderr });
+          return;
+        }
+        const friendly = classifyYtDlpError(stderr);
+        reject(new UrlImportError(friendly.code, friendly.message));
+      });
+    });
+  });
+}
+
+function findExecutableOnPath(command: string) {
+  const locator = process.platform === "win32" ? "where.exe" : "which";
+  return new Promise<string | null>((resolve) => {
+    const child = spawn(locator, [command], { windowsHide: true });
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.once("error", () => resolve(null));
+    child.once("close", (code) => {
+      if (code !== 0) {
+        resolve(null);
+        return;
+      }
+      resolve(stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null);
+    });
+  });
 }
 
 function parseUrl(input: string) {
@@ -201,11 +498,53 @@ function parseUrl(input: string) {
   }
 }
 
+function normalizeCookiesSource(value: string | undefined): UrlImportCookiesSource {
+  if (value === "browser:firefox" || value === "browser:chrome" || value === "browser:edge" || value === "file" || value === "none") {
+    return value;
+  }
+  return "none";
+}
+
+function extractLastJsonObject(stdout: string) {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (line?.startsWith("{") && line.endsWith("}")) {
+      return line;
+    }
+  }
+  return null;
+}
+
+function parseDownloadedFilePath(stdout: string) {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .reverse()
+    .find((line) => line.toLowerCase().endsWith(".mp3") && existsSync(line));
+}
+
+async function findDownloadedMediaFile(dir: string) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.toLowerCase().endsWith(".mp3")) {
+      return join(dir, entry.name);
+    }
+  }
+  return null;
+}
+
 function sanitizeMediaTitle(value: string) {
   return value.replace(/[<>:"/\\|?*\u0000-\u001F]+/g, "_").replace(/\s+/g, " ").trim().slice(0, 80) || "url-import";
 }
 
 function normalizeUrlImportError(error: unknown) {
+  if (error instanceof UrlImportError) {
+    return error.message;
+  }
   const message = error instanceof Error ? error.message : String(error);
   if (/not found|private|unavailable|404|403/i.test(message)) {
     return "链接失效或没有访问权限";
@@ -217,7 +556,13 @@ function normalizeUrlImportError(error: unknown) {
     return "下载超时，请稍后重试";
   }
   if (/ENOENT|yt-dlp/i.test(message)) {
-    return "yt-dlp 工具不可用，请重新安装依赖后重试";
+    return "未检测到 yt-dlp。请先安装 yt-dlp 后重试";
   }
   return message || "URL 导入失败";
 }
+
+export const __urlImportTestInternals = {
+  runYtDlp,
+  normalizeCookiesSource,
+  parseDownloadedFilePath,
+};

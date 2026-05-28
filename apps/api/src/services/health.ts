@@ -5,12 +5,14 @@ import { workspaceRoot } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { appSettings } from "../db/schema.js";
 import { buildTranscriptCredentials, readEffectiveSettings } from "./settings.js";
+import { resolveYtDlpBinary } from "./url-import.js";
 
 const appVersion = readAppVersion();
 
 export async function buildHealthResponse() {
   const dbStatus = checkDatabase();
   const ffmpegAvailable = await checkCommandAvailable("ffmpeg", ["-version"]);
+  const ytDlp = await readYtDlpStatus();
   const settings = readEffectiveSettings();
   const creds = buildTranscriptCredentials(settings);
   const asrConfigured = Boolean(creds.flashApiKey || (creds.appKey && creds.accessKey && creds.resourceId));
@@ -24,6 +26,8 @@ export async function buildHealthResponse() {
     version: appVersion,
     db: dbStatus,
     ffmpegAvailable,
+    ytDlpAvailable: ytDlp.available,
+    ytDlpVersion: ytDlp.version,
     asrConfigured,
     tosConfigured,
   };
@@ -67,6 +71,39 @@ function checkCommandAvailable(command: string, args: string[]) {
     child.once("close", (code) => {
       clearTimeout(timer);
       resolve(code === 0);
+    });
+  });
+}
+
+async function readYtDlpStatus() {
+  const binary = await resolveYtDlpBinary();
+  if (!binary) {
+    return { available: false, version: null as string | null };
+  }
+
+  const version = await readCommandOutput(binary, ["--version"]);
+  return { available: Boolean(version), version };
+}
+
+function readCommandOutput(command: string, args: string[]) {
+  return new Promise<string | null>((resolve) => {
+    const child = spawn(command, args, { windowsHide: true });
+    let stdout = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(null);
+    }, 1500);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? stdout.trim() || null : null);
     });
   });
 }

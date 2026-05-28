@@ -58,10 +58,13 @@ describe("shared schemas", () => {
       version: "0.1.0",
       db: "ok",
       ffmpegAvailable: true,
+      ytDlpAvailable: false,
+      ytDlpVersion: null,
       asrConfigured: false,
       tosConfigured: false,
     });
 
     expect(response.service).toBe("api");
+    expect(response.ytDlpAvailable).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ export const encryptedSettingKeys = new Set([
   "kimi.apiKey",
   "openai.apiKey",
   "custom.apiKey",
+  "urlImport.cookiesFile",
 ]);
 
 let cachedKey: Buffer | null = null;

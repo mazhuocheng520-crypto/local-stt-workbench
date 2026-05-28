@@ -58,6 +58,8 @@ export const settingDefinitions: SettingDefinition[] = [
   { key: "custom.apiKey", env: "CUSTOM_LLM_API_KEY", sensitive: true },
   { key: "custom.endpoint", env: "CUSTOM_LLM_ENDPOINT", defaultValue: PROVIDER_PRESETS.custom.defaultEndpoint },
   { key: "custom.model", env: "CUSTOM_LLM_MODEL", defaultValue: PROVIDER_PRESETS.custom.defaultModel },
+  { key: "urlImport.cookiesSource", env: "URL_IMPORT_COOKIES_SOURCE", defaultValue: "none" },
+  { key: "urlImport.cookiesFile", env: "URL_IMPORT_COOKIES_FILE", sensitive: true },
 ];
 
 const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));

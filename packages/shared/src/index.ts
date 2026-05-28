@@ -97,6 +97,8 @@ export const healthResponseSchema = z.object({
   version: z.string(),
   db: z.enum(["ok", "error"]),
   ffmpegAvailable: z.boolean(),
+  ytDlpAvailable: z.boolean().optional().default(false),
+  ytDlpVersion: z.string().nullable().optional().default(null),
   asrConfigured: z.boolean(),
   tosConfigured: z.boolean(),
 });
