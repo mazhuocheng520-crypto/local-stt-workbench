@@ -66,6 +66,7 @@ import {
   useDocumentTitle,
 } from "./_shared";
 import { JobStatusBadge } from "@/components/job-status-badge";
+import { TextToolbar, TextToolbarFrame, TextToolbarProvider, stripMarkdownFormatting, useTextToolbar } from "@/components/text-toolbar";
 import { triggerBrowserDownload } from "@/lib/download";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode } from "@/lib/display-mode-core";
@@ -801,7 +802,9 @@ export function JobPage() {
   const revisionTemplates = promptTemplatesQuery.data ?? [];
   const visibleRevisionTemplates =
     displayMode.mode === "simple" ? fallbackPromptTemplates : revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates;
+  const customRevisionTemplates = visibleRevisionTemplates.filter((template) => !template.isBuiltIn);
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
+  const selectedRevisionText = selectedRevision ? revisionToPlainText(selectedRevision) : "";
   const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
     setSelectedAiMode(mode);
     if (revisionsByMode.has(mode) || job.status !== "succeeded" || segments.length === 0 || revisionBusy || estimateMutation.isPending) {
@@ -927,39 +930,6 @@ export function JobPage() {
             <div className="min-w-0">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm font-medium">音频播放器</p>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="outline"
-                      disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-                    >
-                      {estimateMutation.isPending || revisionBusy ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Sparkles className="mr-2 h-4 w-4" />
-                      )}
-                      整理
-                      <ChevronDown className="ml-2 h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-64">
-                    {visibleRevisionTemplates.map((template) => (
-                      <DropdownMenuItem
-                        key={template.id}
-                        onSelect={() => {
-                          const mode = modeFromTemplate(template);
-                          setSelectedAiMode(mode.mode);
-                          beginFullRevision(mode.mode, true, template.id);
-                        }}
-                      >
-                        <div>
-                          <p className="font-medium">{template.name}</p>
-                          <p className="text-xs text-muted-foreground">{template.description ?? "自定义整理模板"}</p>
-                        </div>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
               </div>
               <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
               <div className="mt-3 flex items-center gap-3">
@@ -1267,126 +1237,130 @@ export function JobPage() {
           )}
         </section>
 
-        <section className="min-w-0 rounded-lg border bg-card">
-          <div className="border-b px-4 py-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-medium">AI 整理结果</h2>
-                <p className="text-xs text-muted-foreground">
-                  {selectedRevision
-                    ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}`
-                    : "选择模式后在结果区顶部开始整理"}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {selectedRevisionCanApply && selectedRevision && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={
-                      selectedRevision.status !== "succeeded" ||
-                      applyRevisionMutation.isPending ||
-                      !selectedRevision.diff.some((item) => item.accepted === true)
-                    }
-                    onClick={() => applyRevisionMutation.mutate(selectedRevision.id)}
-                  >
-                    应用修订
-                  </Button>
-                )}
-                {selectedRevision?.status === "succeeded" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      triggerBrowserDownload(
-                        new Blob([revisionToMarkdown(selectedRevision)], { type: "text/markdown;charset=utf-8" }),
-                        `${sanitizeFilename(job.mediaName ?? "AI整理稿")}-${formatRevisionModeName(selectedRevision.mode)}.md`
-                      )
-                    }
-                  >
-                    导出此整理稿
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {fullRevisionModes.map((mode) => (
-                <button
-                  key={mode.mode}
-                  type="button"
-                  title={mode.description}
-                  className={cn(
-                    "rounded-md border px-3 py-1.5 text-sm transition-colors",
-                    selectedAiMode === mode.mode
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+        <TextToolbarProvider>
+          <TextToolbarFrame>
+            <div className="border-b px-4 py-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-medium">AI 整理结果</h2>
+                  <p className="text-xs text-muted-foreground">
+                    {selectedRevision
+                      ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}`
+                      : "还没有生成整理稿"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {selectedRevisionCanApply && selectedRevision && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        selectedRevision.status !== "succeeded" ||
+                        applyRevisionMutation.isPending ||
+                        !selectedRevision.diff.some((item) => item.accepted === true)
+                      }
+                      onClick={() => applyRevisionMutation.mutate(selectedRevision.id)}
+                    >
+                      应用修订
+                    </Button>
                   )}
-                  onClick={() => handleAiModeSelected(mode.mode)}
-                >
-                  {mode.label}
-                  {revisionsByMode.has(mode.mode) && <span className="ml-1 text-xs opacity-80">●</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-          {!selectedRevision && !aiPromptDismissed ? (
-            <div className="p-4">
-              <div className="rounded-lg border bg-muted/20 p-4">
-                <div className="flex items-start gap-3">
-                  <Sparkles className="mt-1 h-5 w-5 text-primary" />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="font-semibold">生成 AI 整理稿</h3>
-                    <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                      选择一种整理方式，点击生成后会先显示费用估算，确认后才会开始。不同模式会并存，方便来回对比。
-                    </p>
-                    <div className="mt-3 grid gap-2">
-                      {fullRevisionModes.map((mode) => (
-                        <button
-                          key={mode.mode}
-                          type="button"
-                          className={cn(
-                            "rounded-md border bg-background p-3 text-left text-sm",
-                            selectedAiMode === mode.mode && "border-primary ring-1 ring-primary"
-                          )}
-                          onClick={() => handleAiModeSelected(mode.mode)}
-                        >
-                          <span className="font-medium">{mode.label}</span>
-                          <span className="mt-1 block text-xs text-muted-foreground">{mode.description}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-                        onClick={() => beginFullRevision(selectedAiMode)}
-                      >
-                        {estimateMutation.isPending ? "正在估算..." : "生成 AI 整理稿"}
-                      </Button>
-                      <Button type="button" variant="ghost" onClick={() => setAiPromptDismissed(true)}>
-                        跳过
-                      </Button>
-                    </div>
-                  </div>
+                  {selectedRevision?.status === "succeeded" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        triggerBrowserDownload(
+                          new Blob([revisionToMarkdown(selectedRevision)], { type: "text/markdown;charset=utf-8" }),
+                          `${sanitizeFilename(job.mediaName ?? "AI整理稿")}-${formatRevisionModeName(selectedRevision.mode)}.md`
+                        )
+                      }
+                    >
+                      导出此整理稿
+                    </Button>
+                  )}
                 </div>
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">模式：</span>
+                <div className="flex overflow-hidden rounded-md border bg-background">
+                  {fullRevisionModes.map((mode) => (
+                    <button
+                      key={mode.mode}
+                      type="button"
+                      title={mode.description}
+                      className={cn(
+                        "border-r px-3 py-1.5 text-sm transition-colors last:border-r-0",
+                        selectedAiMode === mode.mode ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      )}
+                      onClick={() => handleAiModeSelected(mode.mode)}
+                    >
+                      {mode.label}
+                      <span className="ml-1 text-xs opacity-80" title={mode.description}>
+                        ?
+                      </span>
+                      {revisionsByMode.has(mode.mode) && <span className="ml-1 text-xs opacity-80">●</span>}
+                    </button>
+                  ))}
+                </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" disabled={customRevisionTemplates.length === 0}>
+                      我的模板
+                      <ChevronDown className="ml-2 h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-72">
+                    {customRevisionTemplates.map((template) => (
+                      <DropdownMenuItem
+                        key={template.id}
+                        onSelect={() => {
+                          const mode = modeFromTemplate(template);
+                          setSelectedAiMode(mode.mode);
+                          beginFullRevision(mode.mode, true, template.id);
+                        }}
+                      >
+                        <div>
+                          <p className="font-medium">{template.name}</p>
+                          <p className="text-xs text-muted-foreground">{template.description ?? "自定义整理模板"}</p>
+                        </div>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
+                  onClick={() => beginFullRevision(selectedAiMode)}
+                >
+                  {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+                  开始整理
+                </Button>
+                {!selectedRevision && !aiPromptDismissed && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setAiPromptDismissed(true)}>
+                    跳过
+                  </Button>
+                )}
+              </div>
             </div>
-          ) : !selectedRevision ? (
-            <p className="p-4 text-sm text-muted-foreground">选择模式后点击开始整理，或切换到还没生成过的模式直接创建整理稿。</p>
-          ) : (
-            <ContinuousRevisionArticle
-              revision={selectedRevision}
-              segments={deferredSegments}
-              loading={revisionsQuery.isLoading}
-              onJumpToSegment={jumpToSegment}
-              onHallucinationAction={(segmentId, action) =>
-                hallucinationActionMutation.mutate({ revisionId: selectedRevision.id, segmentId, action })
-              }
-            />
-          )}
-        </section>
+            <TextToolbar text={selectedRevisionText} onMessage={(message, tone = "info") => toast({ tone, message })} />
+            {!selectedRevision ? (
+              <p className="p-4 text-sm text-muted-foreground">请选择模式后开始整理。</p>
+            ) : (
+              <ContinuousRevisionArticle
+                revision={selectedRevision}
+                segments={deferredSegments}
+                loading={revisionsQuery.isLoading}
+                onJumpToSegment={jumpToSegment}
+                onHallucinationAction={(segmentId, action) =>
+                  hallucinationActionMutation.mutate({ revisionId: selectedRevision.id, segmentId, action })
+                }
+              />
+            )}
+          </TextToolbarFrame>
+        </TextToolbarProvider>
       </div>
 
       {contextMenu && (
@@ -1589,6 +1563,7 @@ function ContinuousRevisionArticle({
   onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
   const isMobile = useMediaQuery("(max-width: 768px)");
+  const toolbar = useTextToolbar();
 
   if (loading || revision.status === "pending" || revision.status === "running") {
     return <p className="p-4 text-sm text-muted-foreground">AI 整理中...</p>;
@@ -1600,15 +1575,33 @@ function ContinuousRevisionArticle({
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   const hallucinationBySegmentId = new Map((revision.hallucinationSegments ?? []).map((item) => [item.segmentId, item]));
   const items = revision.diff.filter((item) => item.kind !== "question");
+  const summaryText = revision.mode === "summary" ? revisionToPlainText(revision) : "";
+  const articleStyle: CSSProperties = {
+    fontSize: toolbar.fontSize,
+    lineHeight: toolbar.lineHeight,
+  };
+  const articleClassName = cn(
+    "overflow-auto p-4 text-base",
+    toolbar.fullscreen ? "min-h-0 flex-1" : "h-[calc(100dvh-330px)] min-h-[460px]"
+  );
+  if (summaryText && items.length === 0) {
+    const text = toolbar.plainText ? stripMarkdownFormatting(summaryText) : summaryText;
+    return (
+      <article className={cn(articleClassName, "whitespace-pre-wrap")} style={articleStyle}>
+        {renderHighlightedText(text, toolbar.searchQuery)}
+      </article>
+    );
+  }
   if (items.length === 0) {
     return <p className="p-4 text-sm text-muted-foreground">暂无整理稿内容。</p>;
   }
 
   return (
-    <article className="h-[calc(100dvh-330px)] min-h-[460px] overflow-auto p-4 text-base leading-8">
+    <article className={articleClassName} style={articleStyle}>
       {items.map((item, index) => {
         const segment = segmentById.get(item.segmentId);
         const flagged = hallucinationBySegmentId.has(item.segmentId);
+        const text = toolbar.plainText ? stripMarkdownFormatting(item.revisedText) : item.revisedText;
         return (
           <span
             key={`${item.segmentId}-${index}`}
@@ -1621,9 +1614,9 @@ function ContinuousRevisionArticle({
               flagged && "bg-yellow-200"
             )}
             title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "跳到原文段"}
-            onClick={() => onJumpToSegment(item.segmentId, segment?.startMs, "doubt", item.revisedText)}
+            onClick={() => onJumpToSegment(item.segmentId, segment?.startMs, "doubt", text)}
           >
-            {item.revisedText}
+            {renderHighlightedText(text, toolbar.searchQuery)}
             </button>
             {flagged && (
               <IfMode mode="standard">
@@ -1668,6 +1661,24 @@ function useMediaQuery(query: string) {
   }, [query]);
 
   return matches;
+}
+
+function renderHighlightedText(text: string, query: string): ReactNode {
+  const needle = query.trim();
+  if (!needle) {
+    return text;
+  }
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((part, index) =>
+    part.toLowerCase() === needle.toLowerCase() ? (
+      <mark key={`${part}-${index}`} className="rounded bg-yellow-200 px-0.5 text-foreground">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
 }
 
 function SegmentRow({
@@ -2773,6 +2784,16 @@ function resizeTextarea(node: HTMLTextAreaElement | null) {
 
 function sanitizeFilename(value: string) {
   return value.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "AI整理稿";
+}
+
+function revisionToPlainText(revision: TranscriptRevision) {
+  if (revision.mode === "summary") {
+    return revisionToMarkdown(revision).replace(/^# .+\n\n/, "");
+  }
+  return revision.diff
+    .filter((item) => item.kind !== "question")
+    .map((item) => item.revisedText)
+    .join("\n\n");
 }
 
 function revisionToMarkdown(revision: TranscriptRevision) {
