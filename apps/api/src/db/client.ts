@@ -23,6 +23,7 @@ export const db = drizzle(sqlite, { schema });
 
 export function applyMigrations() {
   markSoftDeleteMigrationAppliedIfPartiallyPresent();
+  markLlmProfilesMigrationAppliedIfPresent();
   migrate(db, { migrationsFolder: migrationsDir });
   applyCompatMigrations();
 }
@@ -55,6 +56,39 @@ function markSoftDeleteMigrationAppliedIfPartiallyPresent() {
   const applied = sqlite.prepare("SELECT 1 FROM __drizzle_migrations WHERE hash = ?").get(hash);
   if (!applied) {
     sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1779883078073);
+  }
+}
+
+function markLlmProfilesMigrationAppliedIfPresent() {
+  if (!tableExists("__drizzle_migrations") || !tableExists("llm_profiles")) {
+    return;
+  }
+
+  const expectedColumns = [
+    "id",
+    "name",
+    "provider_kind",
+    "creds_json",
+    "is_default",
+    "notes",
+    "last_tested_at",
+    "last_test_ok",
+    "last_test_message",
+    "created_at",
+    "updated_at",
+  ];
+
+  const hasCompatTable = expectedColumns.every((columnName) => columnExists("llm_profiles", columnName));
+  if (!hasCompatTable) {
+    return;
+  }
+
+  const hash = createHash("sha256")
+    .update(readFileSync(join(migrationsDir, "0012_llm_profiles.sql"), "utf8"))
+    .digest("hex");
+  const applied = sqlite.prepare("SELECT 1 FROM __drizzle_migrations WHERE hash = ?").get(hash);
+  if (!applied) {
+    sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1780020000000);
   }
 }
 
