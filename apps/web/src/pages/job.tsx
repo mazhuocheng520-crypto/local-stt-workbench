@@ -86,6 +86,7 @@ import {
   listJobRevisions,
   updateSegmentMark,
   updateSegment,
+  updateRevisionDiff,
   createDictionaryEntry,
   listDictionaries,
   recordPendingAction,
@@ -477,7 +478,19 @@ export function JobPage() {
   });
 
   const applyRevisionMutation = useMutation({
-    mutationFn: (revisionId: string) => applyRevision(revisionId),
+    mutationFn: async (revision: TranscriptRevision) => {
+      const changedItems = revision.diff.filter((item) => item.originalText !== item.revisedText);
+      const acceptedCount = changedItems.filter((item) => item.accepted === true).length;
+
+      if (acceptedCount === 0 && changedItems.length > 0) {
+        await updateRevisionDiff(
+          revision.id,
+          changedItems.map((item) => ({ segmentId: item.segmentId, accepted: true }))
+        );
+      }
+
+      return applyRevision(revision.id);
+    },
     onSuccess: async (result) => {
       toast({ tone: "success", message: `已应用 ${result.applied} 条修订` });
       await Promise.all([
@@ -525,6 +538,14 @@ export function JobPage() {
   const selectedRevisionMode = selectedRevision?.mode as string | undefined;
   const selectedRevisionCanApply =
     selectedRevisionMode === "verbatim" || selectedRevisionMode === "polished" || selectedRevisionMode === "fluent";
+  const selectedRevisionChangedCount =
+    selectedRevision?.diff.filter((item) => item.originalText !== item.revisedText).length ?? 0;
+  const selectedRevisionAcceptedCount = selectedRevision?.diff.filter((item) => item.accepted === true).length ?? 0;
+  const selectedRevisionApplyLabel = selectedRevisionAcceptedCount > 0 ? "应用修订" : "应用全部修订";
+  const selectedRevisionApplyTitle =
+    selectedRevisionAcceptedCount > 0
+      ? "应用已勾选的修订"
+      : "未单独勾选时，会应用本次整理中所有发生变化的段落";
   const anyRevisionBusy = (revisionsQuery.data ?? []).some(
     (revision) => revision.status === "pending" || revision.status === "running"
   );
@@ -1262,11 +1283,12 @@ export function JobPage() {
                       disabled={
                         selectedRevision.status !== "succeeded" ||
                         applyRevisionMutation.isPending ||
-                        !selectedRevision.diff.some((item) => item.accepted === true)
+                        selectedRevisionChangedCount === 0
                       }
-                      onClick={() => applyRevisionMutation.mutate(selectedRevision.id)}
+                      title={selectedRevisionApplyTitle}
+                      onClick={() => applyRevisionMutation.mutate(selectedRevision)}
                     >
-                      应用修订
+                      {selectedRevisionApplyLabel}
                     </Button>
                   )}
                   {selectedRevision?.status === "succeeded" && (
