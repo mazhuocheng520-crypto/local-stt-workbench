@@ -1200,6 +1200,7 @@ function MediaRow({
   const queryClient = useQueryClient();
   const [activeJobId, setActiveJobId] = useState(media.latestJob?.id ?? null);
   const [retryPanelOpen, setRetryPanelOpen] = useState(false);
+  const [hotwordsOpen, setHotwordsOpen] = useState(false);
   const [selectedDictionaryIds, setSelectedDictionaryIds] = useState<string[]>([]);
   const [includeProjectTerms, setIncludeProjectTerms] = useState(true);
   const liveMediaQuery = useQuery({
@@ -1351,6 +1352,8 @@ function MediaRow({
             pending={transcribeMutation.isPending}
             canFlash={canFlash}
             title={disabledTitle}
+            open={hotwordsOpen}
+            onToggleOpen={() => setHotwordsOpen((current) => !current)}
             onIncludeProjectTermsChange={setIncludeProjectTerms}
             onSelectedIdsChange={setSelectedDictionaryIds}
             onStandard={() => startTranscribe("standard")}
@@ -1388,6 +1391,8 @@ function ReferenceTranscribeCard({
   pending,
   canFlash,
   title,
+  open,
+  onToggleOpen,
   onIncludeProjectTermsChange,
   onSelectedIdsChange,
   onStandard,
@@ -1401,33 +1406,43 @@ function ReferenceTranscribeCard({
   pending: boolean;
   canFlash: boolean;
   title?: string;
+  open: boolean;
+  onToggleOpen: () => void;
   onIncludeProjectTermsChange: (checked: boolean) => void;
   onSelectedIdsChange: (ids: string[]) => void;
   onStandard: () => void;
   onFlash: () => void;
 }) {
   return (
-    <div className="min-w-[280px] rounded-lg border bg-muted/20 p-3">
-      <ReferenceDictionarySelector
-        dictionaries={dictionaries}
-        projectTermCount={projectTermCount}
-        includeProjectTerms={includeProjectTerms}
-        selectedIds={selectedIds}
-        disabled={disabled || pending}
-        onIncludeProjectTermsChange={onIncludeProjectTermsChange}
-        onSelectedIdsChange={onSelectedIdsChange}
-      />
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
+    <div className="min-w-[260px] rounded-lg border bg-muted/20 p-3">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" disabled={disabled} title={title} onClick={onStandard}>
           {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-          开始标准转写
+          开始转写
         </Button>
         {canFlash && (
           <Button type="button" variant="outline" disabled={disabled} title={flashTooltip} onClick={onFlash}>
-            开始极速转写
+            极速转写
           </Button>
         )}
+        <Button type="button" variant="outline" disabled={disabled || pending} onClick={onToggleOpen}>
+          <ChevronDown className={cn("mr-2 h-4 w-4 transition-transform", open && "rotate-180")} />
+          热词
+        </Button>
       </div>
+      {open && (
+        <div className="mt-3 border-t pt-3">
+          <ReferenceDictionarySelector
+            dictionaries={dictionaries}
+            projectTermCount={projectTermCount}
+            includeProjectTerms={includeProjectTerms}
+            selectedIds={selectedIds}
+            disabled={disabled || pending}
+            onIncludeProjectTermsChange={onIncludeProjectTermsChange}
+            onSelectedIdsChange={onSelectedIdsChange}
+          />
+        </div>
+      )}
     </div>
   );
 }
