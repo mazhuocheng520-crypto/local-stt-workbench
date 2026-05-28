@@ -359,6 +359,9 @@ async function runRevision(revisionId: string, customPrompt: string | null = nul
       .set({
         status: "failed",
         errorMessage: normalizeLlmError(error),
+        progressStep: "失败",
+        progressDetail: JSON.stringify({ currentStep: "失败", completedSteps: [], pendingSteps: [] }),
+        estimatedRemainingSeconds: 0,
         finishedAt: nowIso(),
       })
       .where(eq(transcriptRevisions.id, revisionId))
@@ -381,7 +384,7 @@ async function runTextRevision(
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, mode, getBatchLimits(activeLlm.kind, activeLlm.creds.model));
+  const batches = makeBatches(sourceSegments, hotwords, memory, mode, getBatchLimits(activeLlm.kind, activeLlm.creds.model, mode));
   const diff: RevisionDiffItem[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -469,7 +472,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, "summary", getBatchLimits(activeLlm.kind, activeLlm.creds.model));
+  const batches = makeBatches(sourceSegments, hotwords, memory, "summary", getBatchLimits(activeLlm.kind, activeLlm.creds.model, "summary"));
   const summaries: SummaryResult[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -1231,11 +1234,28 @@ function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): Rev
   };
 }
 
-export function getBatchLimits(providerKind: LlmProviderKind, model?: string) {
+const modeBatchInputBudgets: Record<RevisionMode, number> = {
+  verbatim: 10_000,
+  polished: 10_000,
+  summary: 20_000,
+  doubts: 12_000,
+};
+
+const providerBatchInputBudgets: Record<LlmProviderKind, number> = {
+  volcengine: 10_000,
+  deepseek: 16_000,
+  kimi: 16_000,
+  openai: 16_000,
+  custom: 10_000,
+};
+
+export function getBatchLimits(providerKind: LlmProviderKind, model?: string, mode: RevisionMode = "polished") {
   const maxContext = getProviderMaxContextTokens(providerKind, model);
+  const contextBudget = Math.max(1_000, Math.floor(maxContext * 0.35));
+  const budget = Math.min(contextBudget, providerBatchInputBudgets[providerKind], modeBatchInputBudgets[mode]);
   return {
-    threshold: Math.floor(maxContext * 0.6),
-    budget: Math.floor(maxContext * 0.5),
+    threshold: budget,
+    budget,
   };
 }
 
