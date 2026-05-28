@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Copy, Eraser, Maximize2, Minimize2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
