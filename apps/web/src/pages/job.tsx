@@ -411,20 +411,6 @@ export function JobPage() {
     [activeFrequentTerm, frequentTermsQuery.data, updateSegmentCache]
   );
 
-  const exportMutation = useMutation({
-    mutationFn: (format: TranscriptExportFormat) => exportJobFile(id!, format, exportPreference.options),
-    onMutate: (format) => {
-      toast({ tone: "info", message: `正在准备 ${formatExportName(format)} 导出，通常 10 秒内开始下载。` });
-    },
-    onSuccess: ({ blob, filename }) => {
-      triggerBrowserDownload(blob, filename);
-      toast({ tone: "success", message: "导出文件已开始下载" });
-    },
-    onError: (error) => {
-      toast(toErrorToast(error, "导出失败"));
-    },
-  });
-
   const exportSelectedMutation = useMutation({
     mutationFn: async (preference: ExportPreference) =>
       Promise.all(preference.formats.map((format) => exportJobFile(id!, format, preference.options))),
@@ -856,8 +842,8 @@ export function JobPage() {
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" disabled={exportMutation.isPending || exportSelectedMutation.isPending || segments.length === 0}>
-                  {exportMutation.isPending || exportSelectedMutation.isPending ? (
+                <Button variant="outline" disabled={exportSelectedMutation.isPending || segments.length === 0}>
+                  {exportSelectedMutation.isPending ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
                     <FileDown className="mr-2 h-4 w-4" />
@@ -901,21 +887,30 @@ export function JobPage() {
                   </DropdownMenuCheckboxItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
-                  onSelect={() => exportSelectedMutation.mutate(exportPreference)}
-                >
-                  按偏好导出
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("md")}>仅导出笔记格式 (.md)</DropdownMenuItem>
+                <div className="p-2">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
+                    onClick={() => exportSelectedMutation.mutate(exportPreference)}
+                  >
+                    {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
+                    开始导出
+                  </Button>
+                </div>
                 {canSyncToObsidian && (
-                  <DropdownMenuItem disabled={obsidianSyncMutation.isPending} onSelect={() => obsidianSyncMutation.mutate()}>
-                    {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
-                  </DropdownMenuItem>
+                  <div className="px-2 pb-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full"
+                      disabled={obsidianSyncMutation.isPending}
+                      onClick={() => obsidianSyncMutation.mutate()}
+                    >
+                      {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
+                    </Button>
+                  </div>
                 )}
-                <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("txt")}>仅导出 TXT</DropdownMenuItem>
-                <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("srt")}>仅导出 SRT 字幕</DropdownMenuItem>
-                <DropdownMenuItem disabled={exportMutation.isPending} onSelect={() => exportMutation.mutate("vtt")}>仅导出 VTT 字幕</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
             <Button variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
