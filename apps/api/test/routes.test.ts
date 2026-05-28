@@ -98,20 +98,20 @@ describe("api routes", () => {
     expect(invalidSettings.statusCode).toBe(400);
   });
 
-  it("covers URL import detection and unsupported platform errors", async () => {
+  it("covers URL import detection and validation errors", async () => {
     const detect = await app.inject({
       method: "GET",
       url: "/api/media/import-url/detect?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dtest",
     });
     expect(detect.statusCode).toBe(200);
-    expect(detect.json()).toEqual({ platform: "youtube" });
+    expect(detect.json()).toEqual({ platform: "youtube", needsLogin: true });
 
-    const unsupportedImport = await app.inject({
+    const invalidImport = await app.inject({
       method: "POST",
       url: "/api/media/import-url",
-      payload: { projectId: ids.projectId, url: "https://example.com/video" },
+      payload: { projectId: ids.projectId, url: "not-a-url" },
     });
-    expect(unsupportedImport.statusCode).toBe(400);
+    expect(invalidImport.statusCode).toBe(400);
   });
 
   it("covers prompt template CRUD and built-in protections", async () => {

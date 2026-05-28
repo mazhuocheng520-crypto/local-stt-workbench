@@ -105,6 +105,12 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
     throw notFound("项目不存在");
   }
 
+  const sourceUrl = normalizeImportUrl(input.url);
+  const platform = detectImportUrlPlatform(sourceUrl);
+  if (!platform) {
+    throw badRequest("请输入有效链接");
+  }
+
   const ytDlpPath = await resolveYtDlpBinary();
   if (!ytDlpPath) {
     throw new UrlImportError(
@@ -113,12 +119,6 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
       "https://github.com/yt-dlp/yt-dlp#installation",
       424
     );
-  }
-
-  const sourceUrl = normalizeImportUrl(input.url);
-  const platform = detectImportUrlPlatform(sourceUrl);
-  if (!platform) {
-    throw badRequest("请输入有效链接");
   }
 
   const duplicate = db
@@ -171,6 +171,12 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
 }
 
 export async function importMediaFromUrl(options: UrlImportOptions): Promise<UrlImportResult> {
+  const url = normalizeImportUrl(options.url);
+  const platform = detectImportUrlPlatform(url);
+  if (!platform) {
+    throw badRequest("请输入有效链接");
+  }
+
   const ytDlpPath = options.ytDlpPath ?? (await resolveYtDlpBinary());
   if (!ytDlpPath) {
     throw new UrlImportError(
@@ -179,12 +185,6 @@ export async function importMediaFromUrl(options: UrlImportOptions): Promise<Url
       "https://github.com/yt-dlp/yt-dlp#installation",
       424
     );
-  }
-
-  const url = normalizeImportUrl(options.url);
-  const platform = detectImportUrlPlatform(url);
-  if (!platform) {
-    throw badRequest("请输入有效链接");
   }
 
   const rawDir = getProjectRawDir(options.projectId);
@@ -229,6 +229,7 @@ export async function importMediaFromUrl(options: UrlImportOptions): Promise<Url
 }
 
 export async function readUrlImportInfo(url: string, cookiesSource?: UrlImportCookiesSource) {
+  const normalizedUrl = normalizeImportUrl(url);
   const ytDlpPath = await resolveYtDlpBinary();
   if (!ytDlpPath) {
     throw new UrlImportError(
@@ -238,7 +239,7 @@ export async function readUrlImportInfo(url: string, cookiesSource?: UrlImportCo
       424
     );
   }
-  return readUrlInfo(ytDlpPath, normalizeImportUrl(url), cookiesSource);
+  return readUrlInfo(ytDlpPath, normalizedUrl, cookiesSource);
 }
 
 async function runUrlImport(
