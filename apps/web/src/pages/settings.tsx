@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Database, Eye, EyeOff, Globe2, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
 import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
@@ -371,15 +371,9 @@ export function SettingsPage() {
         title="设置"
         description="连接你的语音识别、火山云盘和 AI 服务。敏感字段只保存在本机数据库里。"
         actions={
-          <>
-            <Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
-              <History className="h-4 w-4" />
-              操作历史
-            </Button>
-            <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? "正在保存..." : "保存设置"}
-            </Button>
-          </>
+          <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+            {saveMutation.isPending ? "正在保存..." : "保存设置"}
+          </Button>
         }
       />
 
