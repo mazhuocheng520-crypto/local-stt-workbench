@@ -921,7 +921,8 @@ export function uploadMedia(projectId: string, file: File, onProgress: (progress
   });
 }
 
-export type ImportUrlPlatform = "douyin" | "bilibili" | "xiaoyuzhou" | "ximalaya" | "zhihu" | "youtube";
+export type ImportUrlPlatform = "douyin" | "bilibili" | "xiaoyuzhou" | "ximalaya" | "zhihu" | "youtube" | "generic";
+export type UrlImportCookiesSource = "browser:firefox" | "browser:chrome" | "browser:edge" | "file" | "none";
 
 export async function importMediaFromUrl(input: {
   projectId: string;
@@ -929,12 +930,39 @@ export async function importMediaFromUrl(input: {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: "standard" | "flash";
+  cookiesSource?: UrlImportCookiesSource;
 }): Promise<MediaFile> {
-  const data = await requestJson<unknown>("/api/media/import-url", {
+  const data = await requestJson<unknown>(`/api/projects/${input.projectId}/media/import-url`, {
+    method: "POST",
+    body: JSON.stringify({
+      url: input.url,
+      overwrite: input.overwrite,
+      autoTranscribe: input.autoTranscribe,
+      transport: input.transport,
+      cookiesSource: input.cookiesSource,
+    }),
+  });
+  return mediaFileSchema.parse(data);
+}
+
+export async function uploadUrlImportCookies(file: File): Promise<{ ok: boolean; cookiesSource: UrlImportCookiesSource; configured: boolean }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await safeFetch("/api/url-import/cookies", {
+    method: "POST",
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return (await response.json()) as { ok: boolean; cookiesSource: UrlImportCookiesSource; configured: boolean };
+}
+
+export async function testUrlImportCookies(input: { url: string; cookiesSource?: UrlImportCookiesSource }) {
+  return requestJson<{ ok: boolean; title: string; durationSec: number | null; uploader: string | null }>("/api/url-import/test-cookies", {
     method: "POST",
     body: JSON.stringify(input),
   });
-  return mediaFileSchema.parse(data);
 }
 
 export function uploadProjectAsset(projectId: string, file: File, onProgress: (progress: number) => void): Promise<ProjectAsset> {

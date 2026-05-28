@@ -26,6 +26,7 @@ import {
   deleteProjectAsset,
   deleteProjectTerm,
   getJob,
+  getHealth,
   getMedia,
   getProject,
   getSettings,
@@ -71,6 +72,7 @@ export function ProjectDetailPage() {
   useDocumentTitle(projectQuery.data ? `${projectQuery.data.name} · ${appTitle}` : `项目详情 · ${appTitle}`);
 
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
   const dictionariesQuery = useQuery({ queryKey: ["dictionaries"], queryFn: () => listDictionaries() });
   const projectTermsQuery = useQuery({
     queryKey: ["project", id, "terms", "enabled-count"],
@@ -159,7 +161,10 @@ export function ProjectDetailPage() {
     () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
     [mediaFiles, selectedMediaIds]
   );
-  const standardReady = isStandardConfigured(settingsQuery.data?.settings ?? {});
+  const settings = settingsQuery.data?.settings ?? {};
+  const standardReady = isStandardConfigured(settings);
+  const cookiesConfigured = isUrlImportCookiesConfigured(settings);
+  const ytDlpAvailable = healthQuery.data?.ytDlpAvailable ?? true;
   const commonDictionaries = useMemo(
     () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common" && dictionary.enabled),
     [dictionariesQuery.data]
@@ -234,6 +239,8 @@ export function ProjectDetailPage() {
                 importUrl={importUrl}
                 importBusy={importUrlMutation.isPending}
                 importError={importUrlMutation.isError ? toUserErrorMessage(importUrlMutation.error, "链接导入失败") : null}
+                ytDlpAvailable={ytDlpAvailable}
+                cookiesConfigured={cookiesConfigured}
                 onUpload={(files) => uploadMutation.mutate(files)}
                 onImportUrlChange={setImportUrl}
                 onImportUrlSubmit={() => importUrlMutation.mutate({ url: importUrl.trim() })}
@@ -1039,6 +1046,8 @@ function MediaUploadArea({
   importUrl,
   importBusy,
   importError,
+  ytDlpAvailable,
+  cookiesConfigured,
   onUpload,
   onImportUrlChange,
   onImportUrlSubmit,
@@ -1048,6 +1057,8 @@ function MediaUploadArea({
   importUrl: string;
   importBusy: boolean;
   importError: string | null;
+  ytDlpAvailable: boolean;
+  cookiesConfigured: boolean;
   onUpload: (files: File[]) => void;
   onImportUrlChange: (value: string) => void;
   onImportUrlSubmit: () => void;
@@ -1055,7 +1066,7 @@ function MediaUploadArea({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [showUrlImport, setShowUrlImport] = useState(false);
-  const platform = detectUrlPlatformLabel(importUrl);
+  const platform = detectUrlPlatformInfo(importUrl);
 
   const handleFiles = (fileList?: FileList | File[] | null) => {
     const files = Array.from(fileList ?? []);
@@ -1118,6 +1129,20 @@ function MediaUploadArea({
       </DropdownMenu>
       {showUrlImport && (
         <div className="mx-auto mt-5 max-w-2xl rounded-lg border bg-background p-4 text-left">
+          {ytDlpAvailable === false && (
+            <Link
+              to="/docs/URL_IMPORT.md"
+              className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>未安装 yt-dlp，URL 导入功能暂不可用。查看安装步骤</span>
+            </Link>
+          )}
+          {!cookiesConfigured && (
+            <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+              B站、抖音、YouTube 等平台可能需要登录。遇到权限错误时，去设置页配置 URL 导入 cookies。
+            </p>
+          )}
           <label className="block">
             <span className="text-sm font-medium">媒体链接</span>
             <input
@@ -1131,7 +1156,7 @@ function MediaUploadArea({
             <span className={cn("text-xs", platform ? "text-muted-foreground" : "text-destructive")}>
               {importUrl.trim() ? platform ? `识别平台：${platform}` : "暂不支持这个链接平台" : "每次只能导入一个链接"}
             </span>
-            <Button type="button" disabled={!platform || importBusy} onClick={onImportUrlSubmit}>
+            <Button type="button" disabled={!platform || !ytDlpAvailable || importBusy} onClick={onImportUrlSubmit}>
               {importBusy ? "下载中..." : "开始下载并转写"}
             </Button>
           </div>
@@ -1148,7 +1173,7 @@ function MediaUploadArea({
   );
 }
 
-function detectUrlPlatformLabel(value: string) {
+function detectUrlPlatformInfo(value: string) {
   let host = "";
   try {
     host = new URL(value.trim()).hostname.replace(/^www\./, "").toLowerCase();
@@ -1161,7 +1186,7 @@ function detectUrlPlatformLabel(value: string) {
   if (host.includes("ximalaya.com")) return "喜马拉雅";
   if (host.includes("zhihu.com") || host === "zhi.hu") return "知乎视频";
   if (host.includes("youtube.com") || host === "youtu.be") return "YouTube";
-  return null;
+  return "其他平台（yt-dlp）";
 }
 
 function MediaRow({
@@ -1693,6 +1718,13 @@ function isStandardConfigured(settings: Record<string, string>) {
   );
 }
 
+function isUrlImportCookiesConfigured(settings: Record<string, string>) {
+  const source = settings["urlImport.cookiesSource"] ?? "none";
+  if (source.startsWith("browser:")) {
+    return true;
+  }
+  return source === "file" && Boolean(settings["urlImport.cookiesFile"]);
+}
 
 function formatBytes(value: number) {
   if (value < 1024) {

@@ -13,6 +13,16 @@ const rawMessageMap: Array<[RegExp, string]> = [
   [/TOS.*上传失败|云盘.*上传失败|bucket|Bucket/i, "云盘上传失败，请检查云盘配置和网络"],
 ];
 
+const errorCodeMessageMap: Record<string, string> = {
+  YT_DLP_NOT_FOUND: "未安装 yt-dlp，URL 导入功能暂不可用。请按文档安装后重启后端服务",
+  LOGIN_REQUIRED: "该视频需要登录。请到设置页配置「URL 导入 · 登录态」后重试",
+  VIDEO_UNAVAILABLE: "视频不可用。请检查链接是否正确，或是否有地区限制",
+  PLATFORM_UNSUPPORTED: "平台暂不支持。请升级 yt-dlp 或换一个平台链接",
+  TOO_LARGE: "视频超过 2GB，请用浏览器下载后再本地上传",
+  NETWORK: "网络问题。请检查网络或代理后重试",
+  TIMEOUT: "下载超时（90 分钟）。视频可能太长，建议本地下载后上传",
+};
+
 const technicalPatterns = [
   /invalid_type/i,
   /ZodError/i,
@@ -53,8 +63,10 @@ export function toErrorToast(error: unknown, fallback = defaultMessage) {
 
 export async function readFriendlyResponseError(response: Response) {
   let raw = "";
+  let code = "";
   try {
-    const body = (await response.clone().json()) as { error?: { message?: string }; message?: string };
+    const body = (await response.clone().json()) as { error?: { code?: string; message?: string }; message?: string };
+    code = body.error?.code ?? "";
     raw = body.error?.message ?? body.message ?? "";
   } catch {
     try {
@@ -64,18 +76,26 @@ export async function readFriendlyResponseError(response: Response) {
     }
   }
 
+  if (code && errorCodeMessageMap[code]) {
+    return errorCodeMessageMap[code];
+  }
   return normalizeErrorMessage(raw, messageForStatus(response.status));
 }
 
 export function readFriendlyXhrError(xhr: XMLHttpRequest) {
   let raw = "";
+  let code = "";
   try {
-    const body = JSON.parse(xhr.responseText) as { error?: { message?: string }; message?: string };
+    const body = JSON.parse(xhr.responseText) as { error?: { code?: string; message?: string }; message?: string };
+    code = body.error?.code ?? "";
     raw = body.error?.message ?? body.message ?? "";
   } catch {
     raw = xhr.responseText;
   }
 
+  if (code && errorCodeMessageMap[code]) {
+    return errorCodeMessageMap[code];
+  }
   return normalizeErrorMessage(raw, messageForStatus(xhr.status));
 }
 

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Database, Eye, EyeOff, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { AlertTriangle, Database, Eye, EyeOff, Globe2, History, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
 import type { PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
@@ -28,7 +28,10 @@ import {
   testAsrSettings,
   testLlmSettings,
   testTosSettings,
+  testUrlImportCookies,
   updatePromptTemplate,
+  uploadUrlImportCookies,
+  type UrlImportCookiesSource,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
@@ -238,6 +241,7 @@ export function SettingsPage() {
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
+  const [cookiesTestUrl, setCookiesTestUrl] = useState("");
   const [confirmClearErrors, setConfirmClearErrors] = useState(false);
   const visibleNavItems = useMemo(
     () => (displayMode.mode === "simple" ? navItems.filter((item) => item.key !== "prompt-templates") : [...navItems]),
@@ -319,6 +323,35 @@ export function SettingsPage() {
       const message = toUserErrorMessage(error, "AI 服务测试失败");
       setTestMessage(message);
       toast({ ...toErrorToast(error, "AI 服务测试失败"), message });
+    },
+  });
+
+  const uploadCookiesMutation = useMutation({
+    mutationFn: uploadUrlImportCookies,
+    onSuccess: async () => {
+      setForm((current) => ({ ...current, "urlImport.cookiesSource": "file", "urlImport.cookiesFile": "已配置" }));
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      toast({ tone: "success", message: "cookies.txt 已保存" });
+    },
+    onError: (error) => toast(toErrorToast(error, "cookies.txt 上传失败")),
+  });
+
+  const testCookiesMutation = useMutation({
+    mutationFn: () =>
+      testUrlImportCookies({
+        url: cookiesTestUrl.trim(),
+        cookiesSource: normalizeCookiesSource(form["urlImport.cookiesSource"]),
+      }),
+    onSuccess: (result) => {
+      const title = result.title || "链接可访问";
+      const message = `cookies 测试成功：${title}`;
+      setTestMessage(message);
+      toast({ tone: "success", message });
+    },
+    onError: (error) => {
+      const message = toUserErrorMessage(error, "cookies 测试失败");
+      setTestMessage(message);
+      toast({ ...toErrorToast(error, "cookies 测试失败"), message });
     },
   });
 
@@ -404,6 +437,17 @@ export function SettingsPage() {
                   tos: () => tosTestMutation.mutate(),
                   llm: () => llmTestMutation.mutate(),
                 }, t)}
+              />
+
+              <UrlImportSettingsSection
+                form={form}
+                testUrl={cookiesTestUrl}
+                uploadPending={uploadCookiesMutation.isPending}
+                testPending={testCookiesMutation.isPending}
+                onFieldChange={(key, value) => setForm((current) => ({ ...current, [key]: value }))}
+                onTestUrlChange={setCookiesTestUrl}
+                onUpload={(file) => uploadCookiesMutation.mutate(file)}
+                onTest={() => testCookiesMutation.mutate()}
               />
 
               {visibleSettingGroups.map((group) => (
@@ -920,6 +964,112 @@ function isRequiredLlmFieldMissing(active: LlmProviderKind, field: SettingField,
     return true;
   }
   return active === "custom" && (field.key.endsWith(".endpoint") || field.key.endsWith(".model"));
+}
+
+function UrlImportSettingsSection({
+  form,
+  testUrl,
+  uploadPending,
+  testPending,
+  onFieldChange,
+  onTestUrlChange,
+  onUpload,
+  onTest,
+}: {
+  form: Record<string, string>;
+  testUrl: string;
+  uploadPending: boolean;
+  testPending: boolean;
+  onFieldChange: (key: string, value: string) => void;
+  onTestUrlChange: (value: string) => void;
+  onUpload: (file: File) => void;
+  onTest: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const cookiesSource = normalizeCookiesSource(form["urlImport.cookiesSource"]);
+  const hasCookiesFile = Boolean(form["urlImport.cookiesFile"]);
+
+  return (
+    <SettingsSection
+      id="url-import"
+      title="URL 导入 · 登录态"
+      description="某些网站需要登录才能下载。优先读取你本机浏览器 cookies，也可以上传 cookies.txt。"
+      icon={<Globe2 className="h-5 w-5" />}
+    >
+      <div className="space-y-5">
+        <label className="block max-w-xl">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="text-base font-medium">cookies 来源</span>
+            <HelpHint>先在浏览器登录目标网站，再选择对应浏览器。Chrome / Edge 在 Windows 上可能需要先关闭所有浏览器窗口。</HelpHint>
+          </span>
+          <select
+            className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+            value={cookiesSource}
+            onChange={(event) => onFieldChange("urlImport.cookiesSource", normalizeCookiesSource(event.target.value))}
+          >
+            <option value="none">不使用 cookies</option>
+            <option value="browser:firefox">读取 Firefox 登录态（推荐）</option>
+            <option value="browser:chrome">读取 Chrome 登录态</option>
+            <option value="browser:edge">读取 Edge 登录态</option>
+            <option value="file">使用上传的 cookies.txt</option>
+          </select>
+        </label>
+
+        <div className="rounded-lg border bg-background p-4">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="text-base font-medium">cookies.txt 文件</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                当前：{hasCookiesFile ? "已配置" : "未配置"}。只接受 Netscape 格式 cookies.txt，保存到本机 data/secrets。
+              </p>
+            </div>
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".txt,text/plain"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.currentTarget.value = "";
+                if (file) onUpload(file);
+              }}
+            />
+            <Button type="button" variant="outline" disabled={uploadPending} onClick={() => inputRef.current?.click()}>
+              <Upload className="h-4 w-4" />
+              {uploadPending ? "正在上传..." : "上传 cookies.txt"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+          Windows 安全提示：如果选 Chrome / Edge，请先关闭所有浏览器窗口，yt-dlp 才能读取 cookies 文件；Firefox 通常不需要关闭。
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+          <label className="block">
+            <span className="text-base font-medium">测试链接</span>
+            <input
+              className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+              value={testUrl}
+              placeholder="粘贴一条你能访问、可能需要登录的视频链接"
+              onChange={(event) => onTestUrlChange(event.target.value)}
+            />
+          </label>
+          <Button type="button" variant="outline" disabled={testPending || !testUrl.trim()} onClick={onTest}>
+            <KeyRound className={cn("h-4 w-4", testPending && "animate-spin")} />
+            {testPending ? "测试中..." : "测试 cookies"}
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
+  );
+}
+
+function normalizeCookiesSource(value: string | undefined): UrlImportCookiesSource {
+  if (value === "browser:firefox" || value === "browser:chrome" || value === "browser:edge" || value === "file" || value === "none") {
+    return value;
+  }
+  return "none";
 }
 
 function SettingsGroup({
