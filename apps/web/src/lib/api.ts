@@ -521,6 +521,13 @@ export async function testLlmProfile(id: string): Promise<LlmProfileTestResponse
   return llmProfileTestResponseSchema.parse(data);
 }
 
+export async function testLlmProfileDraft(input: UpsertLlmProfileRequest): Promise<{ ok: boolean; message: string }> {
+  return requestJson("/api/llm-profiles/test", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export async function getPersonalMemory(): Promise<PersonalMemory> {
   const data = await requestJson<unknown>("/api/personal-memory");
   return personalMemorySchema.parse(data);

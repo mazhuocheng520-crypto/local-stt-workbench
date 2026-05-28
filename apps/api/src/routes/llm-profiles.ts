@@ -8,6 +8,7 @@ import {
   listLlmProfiles,
   setDefaultLlmProfile,
   testLlmProfile,
+  testLlmProfileDraft,
   updateLlmProfile,
 } from "../services/llm-profiles.js";
 
@@ -32,6 +33,11 @@ const updateProfileSchema = createProfileSchema.partial();
 
 export async function registerLlmProfileRoutes(app: FastifyInstance) {
   app.get("/api/llm-profiles", async () => listLlmProfiles());
+
+  app.post("/api/llm-profiles/test", async (request) => {
+    const body = createProfileSchema.parse(request.body ?? {});
+    return testLlmProfileDraft(body);
+  });
 
   app.get("/api/llm-profiles/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);

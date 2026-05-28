@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, ServerCog, Settings2, ShieldCheck, Sparkles, Trash2, Upload } from "lucide-react";
-import type { PromptTemplate } from "@local-stt/shared";
+import { AlertTriangle, CheckCircle2, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
+import type { LlmProfile, LlmProviderKind, PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
@@ -17,20 +17,28 @@ import { useFontScalePreference, useHighContrastPreference, type FontScaleOption
 import { useUnsavedChangesPrompt } from "@/lib/use-unsaved-changes";
 import {
   clearErrorReports,
+  createLlmProfile,
   createPromptTemplate,
+  deleteLlmProfile,
   deletePromptTemplate,
   duplicatePromptTemplate,
   getMetrics,
   getSettings,
+  listLlmProfiles,
   listErrorReports,
   listPromptTemplates,
   saveSettings,
+  setDefaultLlmProfile,
   testAsrSettings,
+  testLlmProfile,
+  testLlmProfileDraft,
   testLlmSettings,
   testTosSettings,
   testUrlImportCookies,
   updatePromptTemplate,
+  updateLlmProfile,
   uploadUrlImportCookies,
+  type UpsertLlmProfileRequest,
   type UrlImportCookiesSource,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -175,8 +183,6 @@ const simpleHiddenSettingKeys = new Set([
   "volcengine.tos.endpoint",
 ]);
 
-type LlmProviderKind = "volcengine" | "deepseek" | "kimi" | "openai" | "custom";
-
 const llmProviderOptions: Array<{
   value: LlmProviderKind;
   label: string;
@@ -229,6 +235,21 @@ function normalizeLlmProviderKind(value: string | undefined): LlmProviderKind {
   return value === "deepseek" || value === "kimi" || value === "openai" || value === "custom" ? value : "volcengine";
 }
 
+type LlmProfileFormValues = {
+  name: string;
+  providerKind: LlmProviderKind;
+  apiKey: string;
+  endpoint: string;
+  model: string;
+  thinkingEnabled: boolean;
+  notes: string;
+  isDefault: boolean;
+};
+
+type LlmProfileEditorState =
+  | { mode: "create"; values: LlmProfileFormValues }
+  | { mode: "edit"; profile: LlmProfile; values: LlmProfileFormValues };
+
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const { t } = useTranslation();
@@ -236,11 +257,14 @@ export function SettingsPage() {
   const { toast } = useToast();
   const displayMode = useDisplayMode();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const llmProfilesQuery = useQuery({ queryKey: ["llm-profiles"], queryFn: listLlmProfiles });
   const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
+  const [profileEditor, setProfileEditor] = useState<LlmProfileEditorState | null>(null);
+  const [deleteProfileTarget, setDeleteProfileTarget] = useState<LlmProfile | null>(null);
   const [cookiesTestUrl, setCookiesTestUrl] = useState("");
   const [confirmClearErrors, setConfirmClearErrors] = useState(false);
   const visibleNavItems = useMemo(
@@ -259,7 +283,6 @@ export function SettingsPage() {
       .filter((group) => group.fields.length > 0),
     [displayMode.mode]
   );
-  const activeLlmProvider = normalizeLlmProviderKind(form["llm.active"]);
   const settingsDirty = useMemo(
     () => Boolean(settingsQuery.data?.settings) && !areRecordValuesEqual(form, settingsQuery.data?.settings ?? {}),
     [form, settingsQuery.data?.settings]
@@ -324,6 +347,60 @@ export function SettingsPage() {
       setTestMessage(message);
       toast({ ...toErrorToast(error, "AI 服务测试失败"), message });
     },
+  });
+
+  const saveProfileMutation = useMutation({
+    mutationFn: (editor: LlmProfileEditorState) => {
+      const payload = profileFormToRequest(editor.values, editor.mode);
+      return editor.mode === "create" ? createLlmProfile(payload) : updateLlmProfile(editor.profile.id, payload);
+    },
+    onSuccess: async (profile) => {
+      setProfileEditor(null);
+      setTestMessage(`AI 服务「${profile.name}」已保存`);
+      toast({ tone: "success", message: "AI 服务已保存" });
+      await queryClient.invalidateQueries({ queryKey: ["llm-profiles"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 服务保存失败")),
+  });
+
+  const draftProfileTestMutation = useMutation({
+    mutationFn: (values: LlmProfileFormValues) =>
+      testLlmProfileDraft({ ...profileFormToRequest(values, "create"), name: values.name.trim() || "未命名 AI 服务" }),
+    onSuccess: (result) => {
+      setTestMessage(result.message);
+      toast({ tone: result.ok ? "success" : "warning", message: result.message });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 服务测试失败")),
+  });
+
+  const savedProfileTestMutation = useMutation({
+    mutationFn: testLlmProfile,
+    onSuccess: async (result) => {
+      setTestMessage(result.message);
+      toast({ tone: result.ok ? "success" : "warning", message: result.message });
+      await queryClient.invalidateQueries({ queryKey: ["llm-profiles"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 服务测试失败")),
+  });
+
+  const setDefaultProfileMutation = useMutation({
+    mutationFn: setDefaultLlmProfile,
+    onSuccess: async (profile) => {
+      setTestMessage(`默认 AI 服务已改为「${profile.name}」`);
+      toast({ tone: "success", message: "默认 AI 服务已更新" });
+      await queryClient.invalidateQueries({ queryKey: ["llm-profiles"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "默认 AI 服务更新失败")),
+  });
+
+  const deleteProfileMutation = useMutation({
+    mutationFn: deleteLlmProfile,
+    onSuccess: async () => {
+      setDeleteProfileTarget(null);
+      toast({ tone: "success", message: "AI 服务已删除" });
+      await queryClient.invalidateQueries({ queryKey: ["llm-profiles"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 服务删除失败")),
   });
 
   const uploadCookiesMutation = useMutation({
@@ -423,14 +500,16 @@ export function SettingsPage() {
               </SettingsSection>
 
               <LlmSettingsSection
-                active={activeLlmProvider}
-                form={form}
-                onFieldChange={(key, value) => setForm((current) => ({ ...current, [key]: value }))}
-                testButton={renderTestButton("llm", asrTestMutation.isPending, tosTestMutation.isPending, llmTestMutation.isPending, {
-                  asr: () => asrTestMutation.mutate(),
-                  tos: () => tosTestMutation.mutate(),
-                  llm: () => llmTestMutation.mutate(),
-                }, t)}
+                profiles={llmProfilesQuery.data ?? []}
+                loading={llmProfilesQuery.isLoading}
+                testingProfileId={savedProfileTestMutation.variables ?? null}
+                settingDefaultId={setDefaultProfileMutation.variables ?? null}
+                deletingProfileId={deleteProfileMutation.variables ?? null}
+                onAdd={() => setProfileEditor({ mode: "create", values: emptyLlmProfileForm() })}
+                onEdit={(profile) => setProfileEditor({ mode: "edit", profile, values: profileToForm(profile) })}
+                onTest={(profile) => savedProfileTestMutation.mutate(profile.id)}
+                onSetDefault={(profile) => setDefaultProfileMutation.mutate(profile.id)}
+                onDelete={setDeleteProfileTarget}
               />
 
               <UrlImportSettingsSection
@@ -545,6 +624,27 @@ export function SettingsPage() {
                 setConfirmClearErrors(false);
                 clearErrorReportsMutation.mutate();
               }}
+            />
+          )}
+          {deleteProfileTarget && (
+            <SimpleConfirmDialog
+              title={`删除 AI 服务「${deleteProfileTarget.name}」？`}
+              description="删除后，工作台下拉框不会再显示它。默认 AI 服务不能直接删除，请先把别的服务设为默认。"
+              busy={deleteProfileMutation.isPending}
+              confirmLabel="删除"
+              onCancel={() => setDeleteProfileTarget(null)}
+              onConfirm={() => deleteProfileMutation.mutate(deleteProfileTarget.id)}
+            />
+          )}
+          {profileEditor && (
+            <LlmProfileEditorDialog
+              editor={profileEditor}
+              saving={saveProfileMutation.isPending}
+              testing={draftProfileTestMutation.isPending}
+              onChange={setProfileEditor}
+              onClose={() => setProfileEditor(null)}
+              onSave={() => saveProfileMutation.mutate(profileEditor)}
+              onTest={() => draftProfileTestMutation.mutate(profileEditor.values)}
             />
           )}
         </div>
@@ -820,144 +920,332 @@ function PromptTemplatesPanel({
 }
 
 function LlmSettingsSection({
-  active,
-  form,
-  onFieldChange,
-  testButton,
+  profiles,
+  loading,
+  testingProfileId,
+  settingDefaultId,
+  deletingProfileId,
+  onAdd,
+  onEdit,
+  onTest,
+  onSetDefault,
+  onDelete,
 }: {
-  active: LlmProviderKind;
-  form: Record<string, string>;
-  onFieldChange: (key: string, value: string) => void;
-  testButton: ReactNode;
+  profiles: LlmProfile[];
+  loading: boolean;
+  testingProfileId: string | null;
+  settingDefaultId: string | null;
+  deletingProfileId: string | null;
+  onAdd: () => void;
+  onEdit: (profile: LlmProfile) => void;
+  onTest: (profile: LlmProfile) => void;
+  onSetDefault: (profile: LlmProfile) => void;
+  onDelete: (profile: LlmProfile) => void;
 }) {
-  const selected = llmProviderOptions.find((item) => item.value === active) ?? llmProviderOptions[0];
-  const fields = active === "volcengine" ? buildVolcengineLlmFields(selected) : buildOpenAICompatibleFields(active, selected);
-  const missingFields = fields.filter((field) => isRequiredLlmFieldMissing(active, field, form[field.key] ?? ""));
-
   return (
     <SettingsSection
       id="llm"
-      title="AI 大模型"
-      description="用于校对、整理、关键词提取等。切换服务商不会清空其他服务商已经填写的配置。"
+      title="AI 服务（可保存多套）"
+      description="可以保存 Kimi、豆包、DeepSeek、OpenAI 等多套接入信息。默认服务用于自动整理，工作台也可以临时切换。"
       icon={<Sparkles className="h-5 w-5" />}
-      action={testButton}
+      action={
+        <Button type="button" onClick={onAdd}>
+          <Plus className="h-4 w-4" />
+          添加
+        </Button>
+      }
     >
-      <div className="space-y-5">
-        <label className="block max-w-xl">
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span className="text-base font-medium">AI 服务商</span>
-            <span className="text-sm text-muted-foreground">(LLM Provider)</span>
-            <HelpHint>选择当前要用于 AI 整理的模型厂商。已保存的其他厂商字段会保留。</HelpHint>
-          </span>
-          <select
-            className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
-            value={active}
-            onChange={(event) => onFieldChange("llm.active", normalizeLlmProviderKind(event.target.value))}
-          >
-            {llmProviderOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <p className="mt-2 text-sm leading-5 text-muted-foreground">{selected.description}</p>
-        </label>
-
-        {missingFields.length > 0 && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
-            待补全：{missingFields.map((field) => field.label).join("、")}
-          </div>
-        )}
-
-        <div className="grid gap-4 md:grid-cols-2">
-          {fields.map((field) => (
-            <SettingFieldControl
-              key={field.key}
-              field={field}
-              value={form[field.key] ?? ""}
-              onChange={(value) => onFieldChange(field.key, value)}
-            />
+      {loading ? (
+        <LoadingSkeleton variant="list" />
+      ) : profiles.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-border bg-muted/30 p-5">
+          <p className="text-base font-medium">还没有 AI 服务</p>
+          <p className="mt-1 text-sm text-muted-foreground">先添加一个服务，工作台才能生成 AI 整理稿。</p>
+          <Button type="button" className="mt-4" onClick={onAdd}>
+            <Plus className="h-4 w-4" />
+            添加第一个 AI 服务
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {profiles.map((profile) => (
+            <div key={profile.id} className="rounded-lg border border-border bg-background p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {profile.isDefault && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                        <Star className="h-3.5 w-3.5 fill-current" />
+                        默认
+                      </span>
+                    )}
+                    <h3 className="text-base font-semibold">{profile.name}</h3>
+                    <span className="rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
+                      {formatLlmProviderName(profile.providerKind)}
+                    </span>
+                  </div>
+                  <p className="mt-2 break-all text-sm text-muted-foreground">
+                    {profile.model || "未填写模型"} · {profile.endpoint || "未填写接口"}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    {profile.lastTestOk === true ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-600">
+                        <CheckCircle2 className="h-4 w-4" />
+                        已测试连接
+                      </span>
+                    ) : profile.lastTestOk === false ? (
+                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                        <XCircle className="h-4 w-4" />
+                        测试未通过
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">未测试</span>
+                    )}
+                    {profile.notes && <span className="text-muted-foreground">备注：{profile.notes}</span>}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => onEdit(profile)}>
+                    <Pencil className="h-4 w-4" />
+                    编辑
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={testingProfileId === profile.id} onClick={() => onTest(profile)}>
+                    <KeyRound className={cn("h-4 w-4", testingProfileId === profile.id && "animate-spin")} />
+                    测试
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={profile.isDefault || settingDefaultId === profile.id}
+                    onClick={() => onSetDefault(profile)}
+                  >
+                    <Star className="h-4 w-4" />
+                    {profile.isDefault ? "已是默认" : "设为默认"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={profile.isDefault || deletingProfileId === profile.id}
+                    onClick={() => onDelete(profile)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    删除
+                  </Button>
+                </div>
+              </div>
+            </div>
           ))}
         </div>
-
-        {selected.docsUrl && (
-          <a className="inline-flex text-sm font-medium text-primary hover:underline" href={selected.docsUrl} target="_blank" rel="noreferrer">
-            打开 {selected.label} 接入文档
-          </a>
-        )}
-      </div>
+      )}
     </SettingsSection>
   );
 }
 
-function buildVolcengineLlmFields(selected: (typeof llmProviderOptions)[number]): SettingField[] {
-  return [
-    {
-      key: "volcengine.llm.apiKey",
-      label: "接入密码",
-      technicalTerm: "API Key",
-      secret: true,
-      help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。",
-    },
-    {
-      key: "volcengine.llm.endpoint",
-      label: "接口网址",
-      technicalTerm: "Endpoint",
-      placeholder: selected.defaultEndpoint,
-      help: "不填写时使用默认火山方舟 Chat Completions 地址。",
-    },
-    {
-      key: "volcengine.llm.model",
-      label: "模型代码",
-      technicalTerm: "Model",
-      placeholder: selected.defaultModel,
-      help: "默认使用当前豆包模型；短稿可改成 flash 模型来降低成本。",
-    },
-    {
-      key: "volcengine.llm.thinkingEnabled",
-      label: "慢想模式",
-      technicalTerm: "thinking",
-      checkbox: true,
-      help: "校对通常不用打开；关闭会更快，也更省费用。",
-    },
-  ];
+function LlmProfileEditorDialog({
+  editor,
+  saving,
+  testing,
+  onChange,
+  onClose,
+  onSave,
+  onTest,
+}: {
+  editor: LlmProfileEditorState;
+  saving: boolean;
+  testing: boolean;
+  onChange: (editor: LlmProfileEditorState) => void;
+  onClose: () => void;
+  onSave: () => void;
+  onTest: () => void;
+}) {
+  const values = editor.values;
+  const selected = llmProviderOptions.find((item) => item.value === values.providerKind) ?? llmProviderOptions[0];
+  const updateValues = (patch: Partial<LlmProfileFormValues>) => onChange({ ...editor, values: { ...values, ...patch } });
+  const title = editor.mode === "create" ? "添加 AI 服务" : `编辑 AI 服务「${editor.profile.name}」`;
+  const apiKeyPlaceholder = editor.mode === "edit" && editor.profile.apiKeyPreview ? `已保存：${editor.profile.apiKeyPreview}` : "粘贴 API Key";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 py-8">
+      <div className="w-full max-w-3xl rounded-xl border border-border bg-card shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+          <div>
+            <h2 className="text-lg font-semibold">{title}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">名字要能看懂用途，例如“Kimi 长稿”或“OpenAI 备用”。</p>
+          </div>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            关闭
+          </Button>
+        </div>
+        <div className="space-y-5 p-5">
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block">
+              <span className="text-base font-medium">名字</span>
+              <input
+                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                value={values.name}
+                placeholder="例如：Kimi 长稿"
+                onChange={(event) => updateValues({ name: event.target.value })}
+              />
+            </label>
+            <label className="block">
+              <span className="text-base font-medium">服务商</span>
+              <select
+                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                value={values.providerKind}
+                onChange={(event) => updateValues(providerDefaultsFor(normalizeLlmProviderKind(event.target.value)))}
+              >
+                {llmProviderOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-base font-medium">接入密码</span>
+              <SecretInput value={values.apiKey} placeholder={apiKeyPlaceholder} onChange={(apiKey) => updateValues({ apiKey })} />
+              {editor.mode === "edit" && <p className="mt-1.5 text-sm text-muted-foreground">不填会保留原来的密码。</p>}
+            </label>
+            <label className="block">
+              <span className="text-base font-medium">模型代码</span>
+              <input
+                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                value={values.model}
+                placeholder={selected.defaultModel}
+                onChange={(event) => updateValues({ model: event.target.value })}
+              />
+            </label>
+            <label className="block md:col-span-2">
+              <span className="text-base font-medium">接口网址</span>
+              <input
+                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                value={values.endpoint}
+                placeholder={selected.defaultEndpoint}
+                onChange={(event) => updateValues({ endpoint: event.target.value })}
+              />
+            </label>
+            {values.providerKind === "volcengine" && (
+              <label className="flex items-center gap-2 text-base">
+                <input
+                  className="h-5 w-5 rounded border-input text-primary focus:ring-primary/40"
+                  type="checkbox"
+                  checked={values.thinkingEnabled}
+                  onChange={(event) => updateValues({ thinkingEnabled: event.target.checked })}
+                />
+                慢想模式
+              </label>
+            )}
+            <label className="block md:col-span-2">
+              <span className="text-base font-medium">备注</span>
+              <textarea
+                className="mt-2 min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                value={values.notes}
+                placeholder="可选，例如：长音频优先、便宜备用、客户项目专用"
+                onChange={(event) => updateValues({ notes: event.target.value })}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-base md:col-span-2">
+              <input
+                className="h-5 w-5 rounded border-input text-primary focus:ring-primary/40"
+                type="checkbox"
+                checked={values.isDefault}
+                onChange={(event) => updateValues({ isDefault: event.target.checked })}
+              />
+              设为默认 AI 服务
+            </label>
+          </div>
+
+          {values.providerKind === "openai" && <OpenAICodexGuide />}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            {selected.docsUrl && (
+              <a className="mr-auto inline-flex items-center text-sm font-medium text-primary hover:underline" href={selected.docsUrl} target="_blank" rel="noreferrer">
+                打开接入文档
+              </a>
+            )}
+            <Button type="button" variant="outline" disabled={testing} onClick={onTest}>
+              <KeyRound className={cn("h-4 w-4", testing && "animate-spin")} />
+              {testing ? "测试中..." : "测试连接"}
+            </Button>
+            <Button type="button" variant="outline" onClick={onClose}>
+              取消
+            </Button>
+            <Button type="button" disabled={saving || !values.name.trim()} onClick={onSave}>
+              {saving ? "保存中..." : "保存"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-function buildOpenAICompatibleFields(active: Exclude<LlmProviderKind, "volcengine">, selected: (typeof llmProviderOptions)[number]): SettingField[] {
-  const docsText = selected.docsUrl ? `接入文档：${selected.docsUrl}` : "自定义接口需兼容 OpenAI Chat Completions。";
-  return [
-    {
-      key: `${active}.apiKey`,
-      label: "接入密码",
-      technicalTerm: "API Key",
-      secret: true,
-      help: docsText,
-    },
-    {
-      key: `${active}.endpoint`,
-      label: "接口网址",
-      technicalTerm: "Endpoint",
-      placeholder: selected.defaultEndpoint,
-      help: selected.defaultEndpoint ? `不填写时使用默认地址：${selected.defaultEndpoint}` : "填写完整的 /chat/completions 接口地址。",
-    },
-    {
-      key: `${active}.model`,
-      label: "模型代码",
-      technicalTerm: "Model",
-      placeholder: selected.defaultModel,
-      help: selected.defaultModel ? `不填写时使用默认模型：${selected.defaultModel}` : "填写服务商提供的模型代码。",
-    },
-  ];
+function OpenAICodexGuide() {
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
+      <p className="text-base font-semibold">ChatGPT 订阅用户先走官方 Codex 登录</p>
+      <ol className="mt-2 list-decimal space-y-1 pl-5">
+        <li>终端运行：npm install -g @openai/codex</li>
+        <li>终端运行：codex login。如果不识别，试 codex --login。</li>
+        <li>浏览器弹出后，用你的 ChatGPT 账号登录。</li>
+        <li>登录后到 OpenAI 账户页面看是否有可用额度。过去活动写过 Plus $5、Pro $50，实际以你的账户页面为准。</li>
+        <li>只有在 platform.openai.com/api-keys 能创建 sk-... API Key，并且账户里有 API 余额时，才把 key 粘到上面的接入密码。</li>
+      </ol>
+      <p className="mt-2">不要粘贴 ChatGPT 网页登录 token。ChatGPT 订阅本身不能直接给第三方软件当 API 用。</p>
+    </div>
+  );
 }
 
-function isRequiredLlmFieldMissing(active: LlmProviderKind, field: SettingField, value: string) {
-  if (field.checkbox || value.trim()) {
-    return false;
-  }
-  if (field.key.endsWith(".apiKey")) {
-    return true;
-  }
-  return active === "custom" && (field.key.endsWith(".endpoint") || field.key.endsWith(".model"));
+function emptyLlmProfileForm(providerKind: LlmProviderKind = "volcengine"): LlmProfileFormValues {
+  return {
+    name: "",
+    apiKey: "",
+    notes: "",
+    isDefault: false,
+    ...providerDefaultsFor(providerKind),
+  };
+}
+
+function providerDefaultsFor(providerKind: LlmProviderKind): Pick<LlmProfileFormValues, "providerKind" | "endpoint" | "model" | "thinkingEnabled"> {
+  const selected = llmProviderOptions.find((item) => item.value === providerKind) ?? llmProviderOptions[0];
+  return {
+    providerKind,
+    endpoint: selected.defaultEndpoint ?? "",
+    model: selected.defaultModel ?? "",
+    thinkingEnabled: false,
+  };
+}
+
+function profileToForm(profile: LlmProfile): LlmProfileFormValues {
+  return {
+    name: profile.name,
+    providerKind: profile.providerKind,
+    apiKey: "",
+    endpoint: profile.endpoint,
+    model: profile.model,
+    thinkingEnabled: profile.thinkingEnabled,
+    notes: profile.notes ?? "",
+    isDefault: profile.isDefault,
+  };
+}
+
+function profileFormToRequest(values: LlmProfileFormValues, mode: "create" | "edit"): UpsertLlmProfileRequest {
+  return {
+    name: values.name.trim(),
+    providerKind: values.providerKind,
+    apiKey: values.apiKey.trim() || (mode === "create" ? "" : undefined),
+    endpoint: values.endpoint.trim(),
+    model: values.model.trim(),
+    thinkingEnabled: values.providerKind === "volcengine" ? values.thinkingEnabled : undefined,
+    notes: values.notes.trim() || null,
+    isDefault: values.isDefault,
+  };
+}
+
+function formatLlmProviderName(kind: LlmProviderKind) {
+  return llmProviderOptions.find((item) => item.value === kind)?.label ?? kind;
 }
 
 function UrlImportSettingsSection({

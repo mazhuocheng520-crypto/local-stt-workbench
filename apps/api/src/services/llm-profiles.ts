@@ -191,6 +191,40 @@ export async function testLlmProfile(id: string) {
   return { ...result, profile: getLlmProfile(resolved.profileId) };
 }
 
+export async function testLlmProfileDraft(input: LlmProfileInput) {
+  const kind = normalizeLlmProviderKind(input.providerKind);
+  const credentials = normalizeCredentials(input);
+  const active =
+    kind === "volcengine"
+      ? {
+          kind,
+          creds: {
+            active: kind,
+            apiKey: credentials.apiKey,
+            endpoint: credentials.endpoint,
+            model: credentials.model,
+            thinkingEnabled: Boolean(credentials.thinkingEnabled),
+          },
+          profileId: null,
+          profileLabel: input.name?.trim() || "未保存 AI 服务",
+        }
+      : {
+          kind,
+          creds: {
+            apiKey: credentials.apiKey,
+            endpoint: credentials.endpoint,
+            model: credentials.model,
+          },
+          profileId: null,
+          profileLabel: input.name?.trim() || "未保存 AI 服务",
+        };
+  const missing = validateLlmCredentialsForActive(active);
+  if (missing.length > 0) {
+    return { ok: false, message: `请先补全：${missing.join(", ")}` };
+  }
+  return resolveLlmProvider(active.kind).testConnection(active.creds);
+}
+
 export function buildLlmCredentialsForProfile(profileId?: string | null): ResolvedLlmCredentials {
   ensureMigratedDefaultLlmProfile();
   const profile = profileId ? findProfile(profileId) ?? findDefaultProfile() : findDefaultProfile();
