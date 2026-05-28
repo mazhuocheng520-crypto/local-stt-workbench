@@ -25,6 +25,7 @@ export const mediaFiles = sqliteTable("media_files", {
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
   durationSec: real("duration_sec"),
+  summaryJson: text("summary_json"),
   chaptersJson: text("chapters_json"),
   speakerSegmentsJson: text("speaker_segments_json"),
   status: text("status", { enum: ["uploaded", "converting", "converted", "failed"] }).notNull(),

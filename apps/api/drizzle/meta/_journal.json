@@ -64,6 +64,13 @@
       "when": 1779883078073,
       "tag": "0008_freezing_swordsman",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1780019530000,
+      "tag": "0009_workbench_summary_json",
+      "breakpoints": true
     }
   ]
 }

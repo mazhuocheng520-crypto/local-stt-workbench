@@ -1081,7 +1081,11 @@ export function JobPage() {
             {summaryRevision ? "重新生成总结" : "生成总结"}
           </Button>
         </div>
-        {summaryResult?.overview ? (
+        {summaryRevision?.status === "pending" || summaryRevision?.status === "running" ? (
+          <p className="mt-3 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary">
+            正在生成总结，完成后会自动显示全文概要和章节。
+          </p>
+        ) : summaryResult?.overview ? (
           <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             <p className="text-sm leading-6">{summaryResult.overview}</p>
             <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-1">
@@ -1093,7 +1097,7 @@ export function JobPage() {
             </div>
           </div>
         ) : (
-          <p className="mt-3 text-sm text-muted-foreground">生成后这里会固定显示全文概要、重点和章节依据。</p>
+          <p className="mt-3 text-sm text-muted-foreground">转写完成后会自动生成全文概要、重点和章节依据。</p>
         )}
       </section>
 

@@ -139,6 +139,28 @@ export function createFullRevision(
   return getRevision(revisionId);
 }
 
+export function enqueueSummaryRevisionForJob(jobId: string, logger?: RevisionRetryLogger) {
+  const job = requireSucceededJob(jobId);
+  const existing = db
+    .select()
+    .from(transcriptRevisions)
+    .where(and(eq(transcriptRevisions.jobId, job.id), eq(transcriptRevisions.scope, "full"), eq(transcriptRevisions.mode, "summary")))
+    .orderBy(desc(transcriptRevisions.createdAt))
+    .all()
+    .find((revision) => revision.status === "pending" || revision.status === "running" || revision.status === "succeeded");
+
+  if (existing) {
+    return serializeRevision(existing);
+  }
+
+  try {
+    return createFullRevision(job.id, "summary", undefined, logger);
+  } catch (error) {
+    logger?.warn({ jobId: job.id, message: normalizeLlmError(error) }, "自动全文总结未启动");
+    return null;
+  }
+}
+
 export function createSegmentRevision(segmentId: string, modeInput: string | undefined = "verbatim", logger?: RevisionRetryLogger) {
   const mode = normalizeMode(modeInput);
   if (mode === "summary") {
@@ -402,6 +424,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   const job = requireJob(jobId);
   db.update(mediaFiles)
     .set({
+      summaryJson: JSON.stringify(summary),
       chaptersJson: JSON.stringify(summary.chapters),
       updatedAt: nowIso(),
     })

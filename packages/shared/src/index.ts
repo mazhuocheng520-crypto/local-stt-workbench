@@ -77,6 +77,7 @@ export const mediaFileSchema = z.object({
   mimeType: z.string(),
   sizeBytes: z.number().int().nonnegative(),
   durationSec: z.number().nullable(),
+  summaryJson: z.string().nullable().optional(),
   status: mediaStatusSchema,
   errorMessage: z.string().nullable(),
   deletedAt: z.string().nullable().optional(),

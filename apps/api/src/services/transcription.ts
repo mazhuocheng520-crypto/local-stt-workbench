@@ -43,6 +43,18 @@ type Logger = {
   warn: (value: unknown, message?: string) => void;
 };
 
+function enqueueAutoSummary(jobId: string, logger?: Logger) {
+  setImmediate(() => {
+    void import("./revisions.js")
+      .then(({ enqueueSummaryRevisionForJob }) => {
+        enqueueSummaryRevisionForJob(jobId, logger);
+      })
+      .catch((error: unknown) => {
+        logger?.warn({ jobId, message: normalizeTranscriptionError(error) }, "自动全文总结启动失败");
+      });
+  });
+}
+
 export async function createTranscriptJob(
   mediaId: string,
   transport: TranscriptTransport = "standard",
@@ -137,6 +149,7 @@ export async function createTranscriptJob(
         .where(eq(transcriptJobs.id, jobId))
         .run();
       options.logger?.info({ jobId, providerTaskId: submitResult.providerTaskId }, "flash transcription completed");
+      enqueueAutoSummary(jobId, options.logger);
     } else {
       db.update(transcriptJobs)
         .set({
@@ -947,6 +960,9 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
       .where(eq(transcriptJobs.id, job.id))
       .run();
     logger.info({ jobId: job.id, status: result.status }, "standard transcription poll finished");
+    if (result.status === "succeeded") {
+      enqueueAutoSummary(job.id, logger);
+    }
   } catch (error) {
     logger.warn({ jobId: job.id, message: normalizeTranscriptionError(error) }, "standard transcription poll failed");
   }

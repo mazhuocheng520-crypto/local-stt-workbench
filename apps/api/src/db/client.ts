@@ -72,6 +72,7 @@ function applyCompatMigrations() {
   addColumnIfMissing("projects", "speaker", "text");
   addColumnIfMissing("projects", "deleted_at", "text");
   addColumnIfMissing("media_files", "audio_size_bytes", "integer");
+  addColumnIfMissing("media_files", "summary_json", "text");
   addColumnIfMissing("media_files", "deleted_at", "text");
   addColumnIfMissing("transcript_segments", "is_marked", "integer NOT NULL DEFAULT 0");
   addColumnIfMissing("transcript_segments", "reviewer_note", "text");
