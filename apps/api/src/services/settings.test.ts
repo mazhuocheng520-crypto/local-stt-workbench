@@ -4,9 +4,11 @@ vi.mock("../db/client.js", () => ({ db: {} }));
 
 import {
   buildLlmCredentials,
+  buildLlmCredentialsForActive,
   buildTranscriptCredentials,
   validateFlashCredentials,
   validateLlmCredentials,
+  validateLlmCredentialsForActive,
   validateStandardCredentials,
 } from "./settings.js";
 
@@ -65,5 +67,86 @@ describe("settings credential helpers", () => {
     });
     expect(validateLlmCredentials(creds)).toEqual([]);
     expect(validateLlmCredentials(buildLlmCredentials({ "volcengine.llm.apiKey": "" }))).toContain("volcengine.llm.apiKey");
+  });
+
+  it("按 active provider 解析 DeepSeek、Kimi、OpenAI 和自定义配置", () => {
+    expect(
+      buildLlmCredentialsForActive({
+        "llm.active": "deepseek",
+        "deepseek.apiKey": "deepseek-key",
+      })
+    ).toMatchObject({
+      kind: "deepseek",
+      creds: {
+        apiKey: "deepseek-key",
+        endpoint: "https://api.deepseek.com/v1/chat/completions",
+        model: "deepseek-chat",
+      },
+    });
+
+    expect(
+      buildLlmCredentialsForActive({
+        "llm.active": "kimi",
+        "kimi.apiKey": "kimi-key",
+        "kimi.model": "moonshot-v1-256k",
+      })
+    ).toMatchObject({
+      kind: "kimi",
+      creds: {
+        apiKey: "kimi-key",
+        endpoint: "https://api.moonshot.cn/v1/chat/completions",
+        model: "moonshot-v1-256k",
+      },
+    });
+
+    expect(
+      buildLlmCredentialsForActive({
+        "llm.active": "openai",
+        "openai.apiKey": "openai-key",
+      })
+    ).toMatchObject({
+      kind: "openai",
+      creds: {
+        apiKey: "openai-key",
+        endpoint: "https://api.openai.com/v1/chat/completions",
+        model: "gpt-4o-mini",
+      },
+    });
+
+    expect(
+      buildLlmCredentialsForActive({
+        "llm.active": "custom",
+        "custom.apiKey": "custom-key",
+        "custom.endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+        "custom.model": "local-model",
+      })
+    ).toMatchObject({
+      kind: "custom",
+      creds: {
+        apiKey: "custom-key",
+        endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+        model: "local-model",
+      },
+    });
+  });
+
+  it("多 provider 校验只检查当前 active 的字段", () => {
+    expect(
+      validateLlmCredentialsForActive(
+        buildLlmCredentialsForActive({
+          "llm.active": "deepseek",
+          "deepseek.apiKey": "",
+        })
+      )
+    ).toEqual(["deepseek.apiKey"]);
+
+    expect(
+      validateLlmCredentialsForActive(
+        buildLlmCredentialsForActive({
+          "llm.active": "custom",
+          "custom.apiKey": "custom-key",
+        })
+      )
+    ).toEqual(["custom.endpoint", "custom.model"]);
   });
 });

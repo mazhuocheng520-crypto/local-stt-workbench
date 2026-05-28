@@ -182,8 +182,8 @@ export function validateLlmCredentialsForActive(input: ActiveLlmCredentials) {
 
   const missing = [
     [`${input.kind}.apiKey`, input.creds.apiKey],
-    [`${input.kind}.model`, input.creds.model],
     [`${input.kind}.endpoint`, input.creds.endpoint],
+    [`${input.kind}.model`, input.creds.model],
   ].filter(([, value]) => !value);
 
   return missing.map(([key]) => key);

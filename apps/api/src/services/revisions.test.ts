@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { classifyLlmError, LlmHttpError } from "./llm-provider.js";
-import { estimateCost, estimateTokenCount, isRetryableRevisionError, runRevisionBatchWithRetry } from "./revisions.js";
+import { estimateCost, estimateTokenCount, getBatchLimits, isRetryableRevisionError, runRevisionBatchWithRetry } from "./revisions.js";
 
 describe("revisions pricing helpers", () => {
   it("估算中文和英文 token 时保持正数", () => {
@@ -110,5 +110,13 @@ describe("revisions pricing helpers", () => {
       kind: "rate_limit",
       retryable: true,
     });
+  });
+
+  it("按 active provider 的上下文长度计算分批阈值", () => {
+    expect(getBatchLimits("volcengine")).toEqual({ threshold: 19_200, budget: 16_000 });
+    expect(getBatchLimits("deepseek")).toEqual({ threshold: 76_800, budget: 64_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-128k")).toEqual({ threshold: 76_800, budget: 64_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-256k")).toEqual({ threshold: 153_600, budget: 128_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-128k").budget).toBeGreaterThan(60_000);
   });
 });

@@ -63,6 +63,9 @@ export function getProviderMaxContextTokens(kind: LlmProviderKind, model?: strin
     if (modelName.includes("256k")) {
       return 256_000;
     }
+    if (modelName.includes("128k")) {
+      return 128_000;
+    }
     if (modelName.includes("32k")) {
       return 32_000;
     }
