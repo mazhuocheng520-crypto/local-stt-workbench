@@ -940,7 +940,35 @@ export function JobPage() {
           </div>
         </header>
 
-        <section className={cn("rounded-lg border bg-card/95 p-4 shadow-sm backdrop-blur", mobilePane !== "player" && "hidden md:block")}>
+        <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
+          <div className="flex items-center gap-3">
+            <Button
+              size="icon"
+              className="h-9 w-9 shrink-0"
+              onClick={togglePlayback}
+              aria-label={isPlaying ? "暂停" : "播放"}
+            >
+              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </Button>
+            <input
+              aria-label="播放进度"
+              className="min-w-0 flex-1 accent-primary"
+              type="range"
+              min={0}
+              max={Math.max(audioDuration, 0)}
+              step={0.05}
+              value={progressValue}
+              onInput={(event) => seekToMs(Number(event.currentTarget.value) * 1000)}
+              onChange={(event) => seekToMs(Number(event.target.value) * 1000)}
+            />
+            <span className="w-[7.5rem] shrink-0 text-right text-xs text-muted-foreground">
+              {formatTimestamp(currentTimeMs)} / {formatTimestamp(audioDuration * 1000)}
+            </span>
+          </div>
+        </section>
+      </div>
+
+      <section className={cn("rounded-lg border bg-card/95 p-4 shadow-sm backdrop-blur", mobilePane !== "player" && "hidden md:block")}>
           <audio
             ref={audioRef}
             src={`/api/media/${job.mediaFileId}/file`}
@@ -1046,7 +1074,6 @@ export function JobPage() {
             </div>
           </div>
         </section>
-      </div>
 
       {job.errorMessage && (
         <div>
