@@ -213,7 +213,7 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
     .notNull()
     .references(() => transcriptJobs.id, { onDelete: "cascade" }),
   scope: text("scope", { enum: ["full", "segment"] }).notNull(),
-  mode: text("mode", { enum: ["verbatim", "fluent", "summary", "doubts"] }).notNull().default("fluent"),
+  mode: text("mode", { enum: ["verbatim", "polished", "summary", "doubts"] }).notNull().default("polished"),
   targetSegmentId: text("target_segment_id").references(() => transcriptSegments.id, { onDelete: "set null" }),
   status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
   provider: text("provider").notNull(),

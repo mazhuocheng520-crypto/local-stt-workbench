@@ -35,6 +35,7 @@ const revisionModeSchema = z.object({
   mode: z
     .enum([
       "verbatim",
+      "polished",
       "fluent",
       "summary",
       "doubts",

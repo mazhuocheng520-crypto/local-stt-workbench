@@ -109,11 +109,29 @@ const RevisionEstimateDialog = lazy(() =>
 
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 const fullRevisionModes: Array<{ mode: TranscriptRevisionMode; label: string; description: string }> = [
-  { mode: "verbatim", label: "逐句整理", description: "保留分段和口语原味，轻微修正错字和重复" },
-  { mode: "fluent", label: "通顺流畅整理", description: "去口语和重复，顺语序，不总结不改意思" },
+  {
+    mode: "verbatim",
+    label: "逐句整理",
+    description: "说什么打什么，只减略嗯啊、这个那个和重复词，不调换原话顺序。",
+  },
+  {
+    mode: "polished",
+    label: "通顺流畅",
+    description: "去口语、删重复、顺语序，保留原意，不总结不概括。",
+  },
+  {
+    mode: "summary",
+    label: "总结归纳",
+    description: "按讨论环节或大小标题整理成结构化笔记，保留关键观点、数据和名词。",
+  },
 ];
 const fallbackPromptTemplates: PromptTemplate[] = fullRevisionModes.map((mode, index) => ({
-  id: index === 0 ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222",
+  id:
+    index === 0
+      ? "11111111-1111-4111-8111-111111111111"
+      : index === 1
+        ? "22222222-2222-4222-8222-222222222222"
+        : "33333333-3333-4333-8333-333333333333",
   name: mode.label,
   description: mode.description,
   content: "",
@@ -167,9 +185,9 @@ export function JobPage() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const { toast } = useToast();
   const [estimateOpen, setEstimateOpen] = useState(false);
-  const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("fluent");
+  const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
-  const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("fluent");
+  const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
   const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
@@ -508,7 +526,9 @@ export function JobPage() {
     onError: (error) => toast(toErrorToast(error, "AI 自检处理失败")),
   });
 
-  const selectedRevisionCanApply = selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "fluent";
+  const selectedRevisionMode = selectedRevision?.mode as string | undefined;
+  const selectedRevisionCanApply =
+    selectedRevisionMode === "verbatim" || selectedRevisionMode === "polished" || selectedRevisionMode === "fluent";
   const anyRevisionBusy = (revisionsQuery.data ?? []).some(
     (revision) => revision.status === "pending" || revision.status === "running"
   );
@@ -521,7 +541,6 @@ export function JobPage() {
     },
     [estimateMutation]
   );
-
   const togglePlayback = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) {
@@ -783,6 +802,13 @@ export function JobPage() {
   const visibleRevisionTemplates =
     displayMode.mode === "simple" ? fallbackPromptTemplates : revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates;
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
+  const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
+    setSelectedAiMode(mode);
+    if (revisionsByMode.has(mode) || job.status !== "succeeded" || segments.length === 0 || revisionBusy || estimateMutation.isPending) {
+      return;
+    }
+    beginFullRevision(mode);
+  };
 
   return (
     <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
@@ -1249,7 +1275,7 @@ export function JobPage() {
                 <p className="text-xs text-muted-foreground">
                   {selectedRevision
                     ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}`
-                    : "在播放器右侧点击整理生成"}
+                    : "选择模式后在结果区顶部开始整理"}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1297,7 +1323,7 @@ export function JobPage() {
                       ? "border-primary bg-primary text-primary-foreground"
                       : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
                   )}
-                  onClick={() => setSelectedAiMode(mode.mode)}
+                  onClick={() => handleAiModeSelected(mode.mode)}
                 >
                   {mode.label}
                   {revisionsByMode.has(mode.mode) && <span className="ml-1 text-xs opacity-80">●</span>}
@@ -1324,7 +1350,7 @@ export function JobPage() {
                             "rounded-md border bg-background p-3 text-left text-sm",
                             selectedAiMode === mode.mode && "border-primary ring-1 ring-primary"
                           )}
-                          onClick={() => setSelectedAiMode(mode.mode)}
+                          onClick={() => handleAiModeSelected(mode.mode)}
                         >
                           <span className="font-medium">{mode.label}</span>
                           <span className="mt-1 block text-xs text-muted-foreground">{mode.description}</span>
@@ -1348,7 +1374,7 @@ export function JobPage() {
               </div>
             </div>
           ) : !selectedRevision ? (
-            <p className="p-4 text-sm text-muted-foreground">在播放器右侧点击整理生成。</p>
+            <p className="p-4 text-sm text-muted-foreground">选择模式后点击开始整理，或切换到还没生成过的模式直接创建整理稿。</p>
           ) : (
             <ContinuousRevisionArticle
               revision={selectedRevision}
@@ -2592,7 +2618,7 @@ function formatRevisionModeName(mode: string) {
   if (mode === "verbatim" || mode === "sentence") {
     return "逐句整理";
   }
-  if (mode === "fluent" || mode === "smooth") {
+  if (mode === "polished" || mode === "fluent" || mode === "smooth") {
     return "通顺流畅整理";
   }
   if (mode === "summary") {
@@ -2607,6 +2633,9 @@ function formatRevisionModeName(mode: string) {
 function modeFromTemplate(template: Pick<PromptTemplate, "name">) {
   if (template.name.includes("逐句")) {
     return fullRevisionModes[0]!;
+  }
+  if (template.name.includes("总结") || template.name.includes("归纳")) {
+    return fullRevisionModes[2]!;
   }
   return fullRevisionModes[1]!;
 }

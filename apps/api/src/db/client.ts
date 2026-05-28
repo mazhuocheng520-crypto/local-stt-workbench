@@ -162,7 +162,7 @@ function applyCompatMigrations() {
       id text PRIMARY KEY NOT NULL,
       job_id text NOT NULL REFERENCES transcript_jobs(id) ON DELETE CASCADE,
       scope text NOT NULL,
-      mode text NOT NULL DEFAULT 'fluent',
+      mode text NOT NULL DEFAULT 'polished',
       target_segment_id text REFERENCES transcript_segments(id) ON DELETE SET NULL,
       status text NOT NULL,
       provider text NOT NULL,
@@ -242,7 +242,8 @@ function applyCompatMigrations() {
       ON audit_logs(entity_type, entity_id);
   `);
 
-  addColumnIfMissing("transcript_revisions", "mode", "text NOT NULL DEFAULT 'fluent'");
+  addColumnIfMissing("transcript_revisions", "mode", "text NOT NULL DEFAULT 'polished'");
+  normalizeTranscriptRevisionModes();
   addColumnIfMissing("transcript_revisions", "content_json", "text");
   addColumnIfMissing("transcript_revisions", "result_json", "text");
   addColumnIfMissing("transcript_revisions", "hallucination_segments_json", "text");
@@ -330,6 +331,19 @@ function addColumnIfMissing(tableName: string, columnName: string, definition: s
   }
 
   sqlite.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+}
+
+function normalizeTranscriptRevisionModes() {
+  if (!tableExists("transcript_revisions") || !columnExists("transcript_revisions", "mode")) {
+    return;
+  }
+
+  sqlite.exec(`
+    UPDATE transcript_revisions SET mode = 'verbatim' WHERE mode IN ('sentence', '逐句', 'transcribe_verbatim');
+    UPDATE transcript_revisions SET mode = 'polished' WHERE mode IN ('fluent', 'smooth', '通顺', 'polish_fluent');
+    UPDATE transcript_revisions SET mode = 'summary' WHERE mode IN ('outline', '总结', 'summary_outline');
+    UPDATE transcript_revisions SET mode = 'doubts' WHERE mode IN ('suspicious', 'mark_doubts');
+  `);
 }
 
 function encryptPlaintextAppSettings() {

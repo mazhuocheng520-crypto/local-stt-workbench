@@ -24,7 +24,7 @@ import { getPromptTemplate } from "./prompt-templates.js";
 import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredentialsForActive } from "./settings.js";
 import { collectGlobalHotwords } from "./transcription.js";
 
-export const revisionModes = ["verbatim", "fluent", "summary", "doubts"] as const;
+export const revisionModes = ["verbatim", "polished", "summary", "doubts"] as const;
 export type RevisionMode = (typeof revisionModes)[number];
 
 export type RevisionDiffItem = {
@@ -66,7 +66,7 @@ type RevisionRetryLogger = {
   error?: (details: Record<string, unknown>, message: string) => void;
 };
 
-export function estimateJobRevision(jobId: string, modeInput: string | undefined = "fluent") {
+export function estimateJobRevision(jobId: string, modeInput: string | undefined = "polished") {
   const mode = normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
   const segments = loadSegmentsForJob(job.id);
@@ -91,7 +91,7 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
 
 export function createFullRevision(
   jobId: string | undefined,
-  modeInput: string | undefined = "fluent",
+  modeInput: string | undefined = "polished",
   templateId?: string,
   logger?: RevisionRetryLogger
 ) {
@@ -616,7 +616,7 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
     provider: resolveLlmProvider(activeLlm.kind),
     hotwords: collectGlobalHotwords(),
     memory: readPersonalMemoryText(),
-    mode: mode === "doubts" ? "fluent" : mode,
+    mode: mode === "doubts" ? "polished" : mode,
     customPrompt: "只重写这一段。不得加入原文没有的新事实；表达自然即可。",
     segments: [segment],
     batchIndex: 1,
@@ -1093,7 +1093,7 @@ function estimateOutputTokens(segments: RevisionSegment[], mode: RevisionMode) {
   if (mode === "doubts") {
     return Math.max(200, Math.ceil(sourceTokens * 0.2));
   }
-  if (mode === "fluent") {
+  if (mode === "polished") {
     return Math.max(1, Math.ceil(sourceTokens * 0.9));
   }
   return Math.max(1, sourceTokens);
@@ -1148,30 +1148,36 @@ function roundMoney(value: number) {
 
 const revisionPromptTemplates = {
   transcribe_verbatim: [
-    "你是专业的录音转写整理助手。逐句忠实转录用户提供的稿子：",
-    "- 默认不整理或减略整理语气词（嗯、啊、呢、呃）",
-    "- 默认不整理或减略整理口语词（这个、那个、然后、那么、这么）",
-    "- 一句话说两次只保留一次",
-    "- 重复词语说两次只保留一次",
-    "- 不改变原话语序、不补充、不删减",
-    "输出：返回连续完整稿的句子或短段，每条仍带 segmentId 作为来源引用，方便点击跳回原文。",
+    "模式定义：逐句整理。",
+    "核心规则：说什么打什么，但默认减略。",
+    "- 语气词（嗯、呢、呃、啊、唉、哈、哦、嗨）默认不出现或合并。",
+    "- 口语虚词（这个、那个、然后、那么、这么）默认减略。",
+    "- 一句话说两次，只保留一次。",
+    "- 重复词语说两次，只保留一次。",
+    "- 保留原话顺序，不调换语序。",
+    "- 不补充原文没有的信息，不改写成总结。",
   ].join("\n"),
   polish_fluent: [
-    "你是专业的录音转写整理助手。把稿子整理通顺流畅：",
-    "- 去除口语化措辞",
-    "- 去除重复内容",
-    "- 说错后又重新说的，保留正确那一遍",
-    "- 半句话要么补充完整，要么删除",
-    "- 语序乱的稍微顺一下",
-    "- 不改变原意、不总结、不概括、不改变逻辑",
-    "输出：返回连续完整稿的句子或短段，每条仍带 segmentId 作为来源引用，方便点击跳回原文。",
+    "模式定义：通顺流畅整理。",
+    "核心规则：把原话整理成可读的连贯版本。",
+    "- 去除口语和重复词。",
+    "- 顺语序，只做轻度调整。",
+    "- 口误后重说的，保留正确版本，删除错误版本。",
+    "- 半句话要么补充完整、要么删除。",
+    "- 语序乱的，稍微顺一下。",
+    "- 绝不改变原话的意思。",
+    "- 绝不总结、不概括、不改变逻辑。",
+    "- 输出仍是原话级别的连贯版本，不是摘要。",
   ].join("\n"),
   summary_outline: [
-    "你是专业的录音转写整理助手。生成结构化大纲：",
-    "- 多人讨论：按讨论环节分板块",
-    "- 单人讲解：提纲挈领，整理大小标题",
-    "输出 JSON：{ overview, chapters:[{ title, startMs, endMs, points }], keyPoints, actionItems, terms:[{ term, explanation }] }",
-    "startMs/endMs 来自输入 segments 的真实时间戳。",
+    "模式定义：总结归纳。",
+    "核心规则：输出结构化笔记，不是逐字稿。",
+    "- 讨论会场景：按讨论环节分板块整理。",
+    "- 单人讲座场景：提纲挈领，整理出大标题 / 小标题。",
+    "- 标题用 ## / ###，重点用 - 列表。",
+    "- 保留关键观点、数据、名词。",
+    "- 舍弃细节描述，不逐句复述。",
+    "- startMs/endMs 必须来自输入 segments 的真实时间戳。",
   ].join("\n"),
   mark_doubts: [
     "你是专业的录音转写校对助手。只标出疑点不直接修改：",
@@ -1181,6 +1187,21 @@ const revisionPromptTemplates = {
     "start/end 是该段内字符位置。suggestion 可空。reason 简短说明。",
   ].join("\n"),
 } as const;
+
+const revisionOutputContract = [
+  "输出格式：",
+  "- 输出严格的 JSON 数组，每段对应原文一段。",
+  "- 每个元素必须是 {\"segmentId\":\"原 segmentId\",\"revisedText\":\"整理后的文字\"}。",
+  "- 不要输出 markdown 代码块，不要输出解释文字。",
+].join("\n");
+
+const absoluteForbiddenBlock = [
+  "【绝对禁止】",
+  "- 不要编造原文没有的内容",
+  "- 不要总结（除非用户明确选了总结归纳模式）",
+  "- 不要改变事实和数字",
+  "- 输出严格的 JSON 数组，每段对应原文一段",
+].join("\n");
 
 function buildSystemPrompt(mode: RevisionMode) {
   const base = [
@@ -1192,18 +1213,18 @@ function buildSystemPrompt(mode: RevisionMode) {
   if (mode === "verbatim") {
     return [
       base,
-      "模式：逐句整理。",
       revisionPromptTemplates.transcribe_verbatim,
-      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。items 合起来应是一篇连续完整稿，不要输出分段对比说明。",
+      revisionOutputContract,
+      absoluteForbiddenBlock,
     ].join("\n");
   }
 
-  if (mode === "fluent") {
+  if (mode === "polished") {
     return [
       base,
-      "模式：通顺流畅整理。",
       revisionPromptTemplates.polish_fluent,
-      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"...\"}]}。items 合起来应是一篇连续完整稿，不要输出分段对比说明。",
+      revisionOutputContract,
+      absoluteForbiddenBlock,
     ].join("\n");
   }
 
@@ -1213,16 +1234,21 @@ function buildSystemPrompt(mode: RevisionMode) {
       "模式：疑点标注。",
       revisionPromptTemplates.mark_doubts,
       "不要直接修改原稿。没有疑点时输出空数组。",
-      "只输出 JSON：{\"items\":[{\"segmentId\":\"...\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}]}。",
+      "输出格式：输出严格的 JSON 数组，每个元素必须是 {\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}。",
+      absoluteForbiddenBlock,
     ].join("\n");
   }
 
   return [
     base,
-    "模式：总结归纳。",
     revisionPromptTemplates.summary_outline,
     "调用此模式时输入包含每段的 segmentId、startMs、endMs、text。",
-    "只输出 JSON：{\"overview\":\"2-3句话全文概要\",\"chapters\":[{\"title\":\"...\",\"startMs\":0,\"endMs\":0,\"points\":[\"...\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+    "只输出 JSON：{\"overview\":\"2-3句话全文概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+    "不要输出 markdown 代码块，不要输出解释文字。",
+    "【绝对禁止】",
+    "- 不要编造原文没有的内容",
+    "- 不要改变事实和数字",
+    "- 不要输出逐字稿",
   ].join("\n");
 }
 
@@ -1269,20 +1295,13 @@ function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">) {
   return {
     name: "transcript_revision",
     schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        items: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            properties,
-            required,
-          },
-        },
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties,
+        required,
       },
-      required: ["items"],
     },
   };
 }
@@ -1328,8 +1347,12 @@ const summaryJsonSchema = {
 };
 
 function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "summary">, logger?: RevisionRetryLogger) {
-  const parsed = parseJsonObject(content, logger);
-  const items = Array.isArray(parsed.items) ? parsed.items : [];
+  const parsed = parseJsonValue(content, logger);
+  const items: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).items)
+      ? ((parsed as Record<string, unknown>).items as unknown[])
+      : [];
   return items
     .map((item) => {
       if (!item || typeof item !== "object") {
@@ -1450,7 +1473,7 @@ function mergeSummaries(summaries: SummaryResult[]): SummaryResult {
   };
 }
 
-function parseJsonObject(content: string, logger?: RevisionRetryLogger) {
+function parseJsonValue(content: string, logger?: RevisionRetryLogger) {
   try {
     const recovered = recoverJsonFromLlmResponseWithMeta(content);
     if (recovered.strategy === "direct") {
@@ -1471,10 +1494,7 @@ function parseJsonObject(content: string, logger?: RevisionRetryLogger) {
         "LLM JSON 响应已自动修复"
       );
     }
-    if (!recovered.value || typeof recovered.value !== "object" || Array.isArray(recovered.value)) {
-      throw new LlmJsonRecoveryError(content, "解析结果不是 JSON object");
-    }
-    return recovered.value as Record<string, unknown>;
+    return recovered.value;
   } catch (error) {
     if (isLlmJsonRecoveryError(error)) {
       logger?.error?.(
@@ -1488,6 +1508,14 @@ function parseJsonObject(content: string, logger?: RevisionRetryLogger) {
     }
     throw error;
   }
+}
+
+function parseJsonObject(content: string, logger?: RevisionRetryLogger) {
+  const parsed = parseJsonValue(content, logger);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new LlmJsonRecoveryError(content, "解析结果不是 JSON object");
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function parseDiff(value: string | null): RevisionDiffItem[] {
@@ -1545,14 +1573,14 @@ function parseResultJson(value: string | null): SummaryResult | Record<string, u
 }
 
 function normalizeMode(mode: string | null): RevisionMode {
-  if (mode === "verbatim" || mode === "fluent" || mode === "summary" || mode === "doubts") {
+  if (mode === "verbatim" || mode === "polished" || mode === "summary" || mode === "doubts") {
     return mode;
   }
   if (mode === "sentence" || mode === "transcribe_verbatim") {
     return "verbatim";
   }
-  if (mode === "smooth" || mode === "polish_fluent") {
-    return "fluent";
+  if (mode === "fluent" || mode === "smooth" || mode === "通顺" || mode === "polish_fluent") {
+    return "polished";
   }
   if (mode === "suspicious" || mode === "mark_doubts") {
     return "doubts";
@@ -1560,18 +1588,21 @@ function normalizeMode(mode: string | null): RevisionMode {
   if (mode === "summary_outline") {
     return "summary";
   }
-  return "fluent";
+  return "polished";
 }
 
-function inferModeFromTemplateName(name: string, fallback: string | null | undefined): Exclude<RevisionMode, "summary"> {
+function inferModeFromTemplateName(name: string, fallback: string | null | undefined): RevisionMode {
   if (name.includes("逐句")) {
     return "verbatim";
   }
   if (name.includes("通顺") || name.includes("流畅")) {
-    return "fluent";
+    return "polished";
   }
-  const mode = normalizeMode(fallback ?? "fluent");
-  return mode === "summary" ? "fluent" : mode;
+  if (name.includes("总结") || name.includes("归纳") || name.includes("大纲")) {
+    return "summary";
+  }
+  const mode = normalizeMode(fallback ?? "polished");
+  return mode;
 }
 
 function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {

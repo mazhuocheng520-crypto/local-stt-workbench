@@ -655,7 +655,10 @@ function getLatestAiDraftExport(jobId: string) {
     .where(and(eq(transcriptRevisions.jobId, jobId), eq(transcriptRevisions.scope, "full"), eq(transcriptRevisions.status, "succeeded")))
     .orderBy(desc(transcriptRevisions.finishedAt), desc(transcriptRevisions.createdAt))
     .all();
-  const revision = revisions.find((item) => item.mode === "verbatim" || item.mode === "fluent");
+  const revision = revisions.find((item) => {
+    const mode = item.mode as string;
+    return mode === "verbatim" || mode === "polished" || mode === "fluent";
+  });
   return parseAiDraftExport(revision?.diff ?? null);
 }
 

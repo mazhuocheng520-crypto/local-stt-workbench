@@ -813,7 +813,7 @@ export async function recordPendingAction(
   });
 }
 
-export async function estimateJobRevision(id: string, mode: TranscriptRevisionMode = "fluent"): Promise<RevisionEstimate> {
+export async function estimateJobRevision(id: string, mode: TranscriptRevisionMode = "polished"): Promise<RevisionEstimate> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/estimate`, {
     method: "POST",
     body: JSON.stringify({ mode }),
@@ -823,7 +823,7 @@ export async function estimateJobRevision(id: string, mode: TranscriptRevisionMo
 
 export async function createFullRevision(
   id: string,
-  mode: TranscriptRevisionMode = "fluent",
+  mode: TranscriptRevisionMode = "polished",
   templateId?: string
 ): Promise<TranscriptRevision> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/full`, {

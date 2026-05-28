@@ -308,10 +308,10 @@ describe("api routes", () => {
     const revisionEstimate = await app.inject({
       method: "POST",
       url: `/api/jobs/${ids.jobId}/revisions/estimate`,
-      payload: { mode: "fluent" },
+      payload: { mode: "polished" },
     });
     expect(revisionEstimate.statusCode).toBe(200);
-    expect(revisionEstimate.json()).toMatchObject({ segmentCount: 1, mode: "fluent" });
+    expect(revisionEstimate.json()).toMatchObject({ segmentCount: 1, mode: "polished" });
 
     const revisionList = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/revisions` });
     expect(revisionList.statusCode).toBe(200);
@@ -590,7 +590,7 @@ function seedTranscriptFixture() {
       id: ids.revisionId,
       jobId: ids.jobId,
       scope: "full",
-      mode: "fluent",
+      mode: "polished",
       targetSegmentId: null,
       status: "succeeded",
       provider: "test",

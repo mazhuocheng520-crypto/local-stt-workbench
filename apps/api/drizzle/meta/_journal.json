@@ -71,6 +71,13 @@
       "when": 1780019530000,
       "tag": "0009_workbench_summary_json",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1780019540000,
+      "tag": "0010_revision_mode_polished",
+      "breakpoints": true
     }
   ]
 }

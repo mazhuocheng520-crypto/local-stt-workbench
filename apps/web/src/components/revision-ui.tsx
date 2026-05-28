@@ -477,7 +477,7 @@ function formatRevisionModeName(mode: string) {
   if (mode === "verbatim" || mode === "sentence") {
     return "逐句整理";
   }
-  if (mode === "fluent" || mode === "smooth") {
+  if (mode === "polished" || mode === "fluent" || mode === "smooth") {
     return "通顺流畅整理";
   }
   if (mode === "summary") {
