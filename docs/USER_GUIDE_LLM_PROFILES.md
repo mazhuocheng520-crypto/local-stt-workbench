@@ -55,8 +55,9 @@ codex --login
 ```
 
 3. 浏览器弹出后，用 ChatGPT 账号登录。
-4. 登录后到 OpenAI 账户页面查看是否有可用额度。OpenAI 的活动规则会变化，过去有 Plus / Pro 赠送额度，实际以账号页面显示为准。
-5. 只有当 `https://platform.openai.com/api-keys` 能创建 `sk-...` API Key，并且账户里有可用 API 余额时，才把 key 粘到本软件的 `接入密码`。
+4. 登录后到 OpenAI 账户页面查看是否有可用额度。符合条件的 Plus 用户可领 $5 API credit，Pro 用户可领 $50；实际以账号页面显示为准。
+5. 领取通常要求订阅超过 7 天，并且 API 组织里有默认付款方式；促销期限和过期时间以 OpenAI 页面为准。
+6. 只有当 `https://platform.openai.com/api-keys` 能创建 `sk-...` API Key，并且账户里有可用 API 余额时，才把 key 粘到本软件的 `接入密码`。
 
 注意：ChatGPT 订阅本身不能直接当第三方 API 用。Codex 专用额度也不一定等于普通 API 余额。
 

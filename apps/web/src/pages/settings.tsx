@@ -1190,7 +1190,8 @@ function OpenAICodexGuide() {
         <li>终端运行：npm install -g @openai/codex</li>
         <li>终端运行：codex login。如果不识别，试 codex --login。</li>
         <li>浏览器弹出后，用你的 ChatGPT 账号登录。</li>
-        <li>登录后到 OpenAI 账户页面看是否有可用额度。过去活动写过 Plus $5、Pro $50，实际以你的账户页面为准。</li>
+        <li>符合条件的 Plus 用户可领 $5 API credit，Pro 用户可领 $50；实际以你的账户页面为准。</li>
+        <li>通常要求订阅超过 7 天，并且 API 组织里有默认付款方式。</li>
         <li>只有在 platform.openai.com/api-keys 能创建 sk-... API Key，并且账户里有 API 余额时，才把 key 粘到上面的接入密码。</li>
       </ol>
       <p className="mt-2">不要粘贴 ChatGPT 网页登录 token。ChatGPT 订阅本身不能直接给第三方软件当 API 用。</p>

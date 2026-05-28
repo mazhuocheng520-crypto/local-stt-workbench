@@ -39,7 +39,7 @@ codex login
 codex --login
 ```
 
-登录后到 OpenAI 账户页面确认是否有可用额度，再到 `https://platform.openai.com/api-keys` 创建 `sk-...` API Key。
+登录后到 OpenAI 账户页面确认是否有可用额度。符合条件的 Plus 用户可领 $5 API credit，Pro 用户可领 $50；通常要求订阅超过 7 天，并且 API 组织里有默认付款方式。然后到 `https://platform.openai.com/api-keys` 创建 `sk-...` API Key。
 
 只有 API Key 和 API 余额可用时，才能在本软件的 OpenAI 服务里使用。ChatGPT 订阅本身不能直接给第三方软件当 API 用。
 
