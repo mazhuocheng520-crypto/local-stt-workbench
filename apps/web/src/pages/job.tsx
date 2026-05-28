@@ -71,6 +71,7 @@ import {
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbar, TextToolbarFrame, TextToolbarProvider, stripMarkdownFormatting, useTextToolbar } from "@/components/text-toolbar";
 import { triggerBrowserDownload } from "@/lib/download";
+import { notifyRevisionDone } from "@/lib/notification";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode } from "@/lib/display-mode-core";
 import {
@@ -321,7 +322,15 @@ export function JobPage() {
         upsertRevision(JSON.parse(event.data) as TranscriptRevision);
       });
       source.addEventListener("done", (event) => {
-        upsertRevision(JSON.parse(event.data) as TranscriptRevision);
+        const revision = JSON.parse(event.data) as TranscriptRevision;
+        upsertRevision(revision);
+        if (revision.status === "succeeded" || revision.status === "partial_failure" || revision.status === "failed") {
+          notifyRevisionDone({
+            jobName: jobQuery.data?.mediaName ?? "AI 整理任务",
+            status: revision.status,
+            jobUrl: window.location.href,
+          });
+        }
         source?.close();
         void queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
       });

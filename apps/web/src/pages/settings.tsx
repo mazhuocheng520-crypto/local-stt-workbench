@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, CheckCircle2, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
 import type { LlmProfile, LlmProviderKind, PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
@@ -15,6 +15,14 @@ import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
 import { useFontScalePreference, useHighContrastPreference, type FontScaleOption } from "@/lib/display-preferences";
 import { useUnsavedChangesPrompt } from "@/lib/use-unsaved-changes";
+import {
+  ensureNotificationPermission,
+  getNotificationPermissionState,
+  readRevisionNotificationPreference,
+  writeRevisionNotificationPreference,
+  type BrowserNotificationPermission,
+  type RevisionNotificationPreference,
+} from "@/lib/notification";
 import {
   clearErrorReports,
   createLlmProfile,
@@ -67,6 +75,7 @@ type SettingGroup = {
 
 const navItems = [
   { key: "general", label: "通用", icon: Settings2 },
+  { key: "notifications", label: "桌面通知", icon: Bell },
   { key: "llm", label: "AI 服务", icon: Sparkles },
   { key: "prompt-templates", label: "AI 整理模板", icon: Sparkles },
   { key: "asr", label: "语音识别", icon: Mic2 },
@@ -499,6 +508,8 @@ export function SettingsPage() {
                 <FontScaleSelector />
               </SettingsSection>
 
+              <NotificationPreferenceSection />
+
               <LlmSettingsSection
                 profiles={llmProfilesQuery.data ?? []}
                 loading={llmProfilesQuery.isLoading}
@@ -751,6 +762,95 @@ function FontScaleSelector() {
         ))}
       </div>
     </div>
+  );
+}
+
+const notificationPreferenceOptions: Array<{ value: RevisionNotificationPreference; label: string; description: string }> = [
+  { value: "all", label: "完成和失败都通知", description: "整理完成、部分完成或失败时都提醒。" },
+  { value: "success", label: "只通知完成", description: "只有全部成功时提醒。" },
+  { value: "failed", label: "只通知失败", description: "失败或部分完成时提醒，方便回来重试。" },
+  { value: "none", label: "不通知", description: "只在工作台页面显示状态。" },
+];
+
+function NotificationPreferenceSection() {
+  const { toast } = useToast();
+  const [preference, setPreference] = useState<RevisionNotificationPreference>(() => readRevisionNotificationPreference());
+  const [permission, setPermission] = useState<BrowserNotificationPermission>(() => getNotificationPermissionState());
+
+  useEffect(() => {
+    setPermission(getNotificationPermissionState());
+  }, []);
+
+  const requestPermission = async () => {
+    const ok = await ensureNotificationPermission();
+    const next = getNotificationPermissionState();
+    setPermission(next);
+    toast({
+      tone: ok ? "success" : "warning",
+      message: ok ? "桌面通知已开启。" : "浏览器没有授予通知权限，可以在浏览器设置里重新开启。",
+    });
+  };
+
+  const updatePreference = async (value: RevisionNotificationPreference) => {
+    setPreference(value);
+    writeRevisionNotificationPreference(value);
+    if (value !== "none" && permission === "default") {
+      await requestPermission();
+    }
+  };
+
+  const permissionText =
+    permission === "granted"
+      ? "浏览器通知权限已开启。"
+      : permission === "denied"
+        ? "浏览器已拒绝通知权限。"
+        : permission === "default"
+          ? "浏览器还没有授予通知权限。"
+          : "当前环境不支持浏览器通知。";
+
+  return (
+    <SettingsSection
+      id="notifications"
+      title="桌面通知"
+      description="AI 整理完成、部分完成或失败时，用浏览器通知提醒。"
+      icon={<Bell className="h-5 w-5" />}
+      action={
+        <Button
+          type="button"
+          variant={permission === "granted" ? "secondary" : "outline"}
+          onClick={requestPermission}
+          disabled={permission === "unsupported" || permission === "granted"}
+        >
+          {permission === "granted" ? "已开启" : "开启浏览器通知"}
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="AI 整理桌面通知">
+          {notificationPreferenceOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={preference === option.value}
+              className={cn(
+                "min-h-20 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+                preference === option.value ? "border-primary bg-primary text-primary-foreground" : "bg-background"
+              )}
+              onClick={() => void updatePreference(option.value)}
+            >
+              <span className="block font-medium">{option.label}</span>
+              <span className={cn("mt-1 block text-sm", preference === option.value ? "text-primary-foreground/85" : "text-muted-foreground")}>
+                {option.description}
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className={cn("rounded-md border px-3 py-2 text-sm", permission === "denied" ? "border-destructive/40 text-destructive" : "text-muted-foreground")}>
+          {permissionText}
+        </p>
+      </div>
+    </SettingsSection>
   );
 }
 
