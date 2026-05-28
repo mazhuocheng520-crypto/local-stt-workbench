@@ -1502,26 +1502,43 @@ function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): Rev
 }
 
 const modeBatchInputBudgets: Record<RevisionMode, number> = {
-  verbatim: 10_000,
-  polished: 10_000,
-  summary: 20_000,
+  verbatim: 12_000,
+  polished: 12_000,
+  summary: 12_000,
   doubts: 12_000,
 };
 
+const modeBatchInputThresholds: Record<RevisionMode, number> = {
+  verbatim: 15_000,
+  polished: 15_000,
+  summary: 15_000,
+  doubts: 15_000,
+};
+
 const providerBatchInputBudgets: Record<LlmProviderKind, number> = {
-  volcengine: 10_000,
-  deepseek: 16_000,
-  kimi: 16_000,
-  openai: 16_000,
-  custom: 10_000,
+  volcengine: 12_000,
+  deepseek: 12_000,
+  kimi: 12_000,
+  openai: 12_000,
+  custom: 12_000,
+};
+
+const providerBatchInputThresholds: Record<LlmProviderKind, number> = {
+  volcengine: 15_000,
+  deepseek: 15_000,
+  kimi: 15_000,
+  openai: 15_000,
+  custom: 15_000,
 };
 
 export function getBatchLimits(providerKind: LlmProviderKind, model?: string, mode: RevisionMode = "polished") {
   const maxContext = getProviderMaxContextTokens(providerKind, model);
-  const contextBudget = Math.max(1_000, Math.floor(maxContext * 0.35));
+  const contextBudget = Math.max(1_000, Math.floor(maxContext * 0.45));
+  const contextThreshold = Math.max(1_000, Math.floor(maxContext * 0.55));
   const budget = Math.min(contextBudget, providerBatchInputBudgets[providerKind], modeBatchInputBudgets[mode]);
+  const threshold = Math.min(contextThreshold, providerBatchInputThresholds[providerKind], modeBatchInputThresholds[mode]);
   return {
-    threshold: budget,
+    threshold: Math.max(budget, threshold),
     budget,
   };
 }
