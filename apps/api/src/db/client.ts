@@ -24,7 +24,6 @@ export const db = drizzle(sqlite, { schema });
 export function applyMigrations() {
   markSoftDeleteMigrationAppliedIfPartiallyPresent();
   markLlmProfilesMigrationAppliedIfPresent();
-  markRevisionBatchesMigrationAppliedIfCoveredByCompat();
   migrate(db, { migrationsFolder: migrationsDir });
   applyCompatMigrations();
 }
@@ -91,35 +90,6 @@ function markLlmProfilesMigrationAppliedIfPresent() {
   if (!applied) {
     sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1780020000000);
   }
-}
-
-function markRevisionBatchesMigrationAppliedIfCoveredByCompat() {
-  ensureDrizzleMigrationsTable();
-
-  const isFreshCompatDatabase = !tableExists("transcript_revisions");
-  const alreadyHasRevisionBatchSchema =
-    columnExists("transcript_revisions", "partial_failure_count") || tableExists("transcript_revision_batches");
-  if (!isFreshCompatDatabase && !alreadyHasRevisionBatchSchema) {
-    return;
-  }
-
-  const hash = createHash("sha256")
-    .update(readFileSync(join(migrationsDir, "0013_revision_batches.sql"), "utf8"))
-    .digest("hex");
-  const applied = sqlite.prepare("SELECT 1 FROM __drizzle_migrations WHERE hash = ?").get(hash);
-  if (!applied) {
-    sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1780030000000);
-  }
-}
-
-function ensureDrizzleMigrationsTable() {
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
-      id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
-      hash text NOT NULL,
-      created_at numeric
-    );
-  `);
 }
 
 function applyCompatMigrations() {
