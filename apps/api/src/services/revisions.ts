@@ -12,6 +12,7 @@ import {
   type LLMProvider,
 } from "./llm-provider.js";
 import { resolveLlmProvider } from "./llm-providers/registry.js";
+import { getProviderMaxContextTokens, type LlmProviderKind } from "./llm-providers/presets.js";
 import type { ActiveLlmCredentials } from "./settings.js";
 import {
   isLlmJsonRecoveryError,
@@ -57,8 +58,6 @@ type SummaryResult = {
 };
 
 // 单批小，单次请求快，容错好。
-const fullRevisionBatchThresholdTokens = 40_000;
-const fullRevisionBatchBudgetTokens = 30_000;
 const maxMaxTokens = 32_000;
 
 type RevisionRetryLogger = {
@@ -303,7 +302,7 @@ async function runTextRevision(
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, mode);
+  const batches = makeBatches(sourceSegments, hotwords, memory, mode, getBatchLimits(activeLlm.kind, activeLlm.creds.model));
   const diff: RevisionDiffItem[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -367,7 +366,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, "summary");
+  const batches = makeBatches(sourceSegments, hotwords, memory, "summary", getBatchLimits(activeLlm.kind, activeLlm.creds.model));
   const summaries: SummaryResult[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -1001,9 +1000,19 @@ function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): Rev
   };
 }
 
-function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
+export function getBatchLimits(providerKind: LlmProviderKind, model?: string) {
+  const maxContext = getProviderMaxContextTokens(providerKind, model);
+  return {
+    threshold: Math.floor(maxContext * 0.6),
+    budget: Math.floor(maxContext * 0.5),
+  };
+}
+
+type RevisionBatchLimits = ReturnType<typeof getBatchLimits>;
+
+function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode, limits: RevisionBatchLimits) {
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
-  if (inputTokens <= fullRevisionBatchThresholdTokens) {
+  if (inputTokens <= limits.threshold) {
     return [segments];
   }
 
@@ -1012,7 +1021,7 @@ function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: st
   let currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
   for (const segment of segments) {
     const segmentTokens = estimateTokenCount(formatSegmentForPrompt(segment));
-    if (current.length > 0 && currentTokens + segmentTokens > fullRevisionBatchBudgetTokens) {
+    if (current.length > 0 && currentTokens + segmentTokens > limits.budget) {
       batches.push(current);
       current = [];
       currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
