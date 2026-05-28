@@ -98,6 +98,65 @@ describe("api routes", () => {
     expect(invalidSettings.statusCode).toBe(400);
   });
 
+  it("covers llm profile CRUD, default protection and connection test route", async () => {
+    const createKimi = await app.inject({
+      method: "POST",
+      url: "/api/llm-profiles",
+      payload: {
+        name: "Kimi 长稿",
+        providerKind: "kimi",
+        apiKey: "kimi-secret",
+        model: "moonshot-v1-128k",
+        isDefault: true,
+      },
+    });
+    expect(createKimi.statusCode).toBe(201);
+    const kimiProfile = createKimi.json<{ id: string; apiKeyPreview: string; isDefault: boolean }>();
+    expect(kimiProfile.isDefault).toBe(true);
+    expect(kimiProfile.apiKeyPreview).not.toContain("kimi-secret");
+
+    const createCustom = await app.inject({
+      method: "POST",
+      url: "/api/llm-profiles",
+      payload: {
+        name: "本地测试网关",
+        providerKind: "custom",
+        apiKey: "local-secret",
+        endpoint: "http://127.0.0.1:9/v1/chat/completions",
+        model: "local-test",
+      },
+    });
+    expect(createCustom.statusCode).toBe(201);
+    const customProfile = createCustom.json<{ id: string; isDefault: boolean }>();
+    expect(customProfile.isDefault).toBe(false);
+
+    const deleteDefault = await app.inject({ method: "DELETE", url: `/api/llm-profiles/${kimiProfile.id}` });
+    expect(deleteDefault.statusCode).toBe(400);
+
+    const setDefault = await app.inject({ method: "POST", url: `/api/llm-profiles/${customProfile.id}/set-default` });
+    expect(setDefault.statusCode).toBe(200);
+    expect(setDefault.json()).toMatchObject({ id: customProfile.id, isDefault: true });
+
+    const listProfiles = await app.inject({ method: "GET", url: "/api/llm-profiles" });
+    expect(listProfiles.statusCode).toBe(200);
+    expect(listProfiles.json<Array<{ id: string; isDefault: boolean }>>().filter((item) => item.isDefault)).toHaveLength(1);
+
+    const testProfile = await app.inject({ method: "POST", url: `/api/llm-profiles/${customProfile.id}/test` });
+    expect(testProfile.statusCode).toBe(200);
+    expect(testProfile.json()).toMatchObject({ ok: false, profile: { id: customProfile.id } });
+
+    const updateKimi = await app.inject({
+      method: "PATCH",
+      url: `/api/llm-profiles/${kimiProfile.id}`,
+      payload: { name: "Kimi 长稿 128K", notes: "长音频优先" },
+    });
+    expect(updateKimi.statusCode).toBe(200);
+    expect(updateKimi.json()).toMatchObject({ id: kimiProfile.id, name: "Kimi 长稿 128K" });
+
+    const deleteKimi = await app.inject({ method: "DELETE", url: `/api/llm-profiles/${kimiProfile.id}` });
+    expect(deleteKimi.statusCode).toBe(204);
+  });
+
   it("covers URL import detection and validation errors", async () => {
     const detect = await app.inject({
       method: "GET",

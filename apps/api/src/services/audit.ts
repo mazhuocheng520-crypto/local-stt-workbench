@@ -29,6 +29,7 @@ export type EntityType =
   | "obsidian_config"
   | "prompt_template"
   | "personal_memory"
+  | "llm_profile"
   | "settings";
 
 export interface AuditLogOptions {

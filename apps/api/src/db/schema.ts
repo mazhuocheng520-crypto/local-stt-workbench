@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const projects = sqliteTable("projects", {
@@ -170,6 +170,26 @@ export const personalMemories = sqliteTable("personal_memories", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const llmProfiles = sqliteTable(
+  "llm_profiles",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    providerKind: text("provider_kind").notNull(),
+    credsJson: text("creds_json").notNull(),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    notes: text("notes"),
+    lastTestedAt: text("last_tested_at"),
+    lastTestOk: integer("last_test_ok", { mode: "boolean" }),
+    lastTestMessage: text("last_test_message"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    defaultUnique: uniqueIndex("llm_profiles_default_unique").on(table.isDefault).where(sql`${table.isDefault} = 1`),
+  })
+);
+
 export const transcriptJobs = sqliteTable("transcript_jobs", {
   id: text("id").primaryKey(),
   mediaFileId: text("media_file_id")
@@ -218,6 +238,8 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
   status: text("status", { enum: ["pending", "running", "succeeded", "failed", "cancelled"] }).notNull(),
   provider: text("provider").notNull(),
   model: text("model").notNull(),
+  llmProfileId: text("llm_profile_id"),
+  llmProfileLabel: text("llm_profile_label"),
   diff: text("diff"),
   contentJson: text("content_json"),
   resultJson: text("result_json"),

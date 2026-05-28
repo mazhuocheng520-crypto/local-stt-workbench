@@ -13,6 +13,8 @@ import {
   frequentTermSchema,
   healthResponseSchema,
   mediaFileSchema,
+  llmProfileSchema,
+  llmProfileTestResponseSchema,
   projectDetailSchema,
   projectAssetSchema,
   projectTermListResponseSchema,
@@ -46,6 +48,9 @@ import {
   type ErrorReportListResponse,
   type FrequentTerm,
   type HealthResponse,
+  type LlmProfile,
+  type LlmProfileTestResponse,
+  type LlmProviderKind,
   type MediaFile,
   type PersonalMemory,
   type ObsidianConfig,
@@ -467,6 +472,55 @@ export async function testLlmSettings(): Promise<{ ok: boolean; message?: string
   return requestJson("/api/settings/test-llm", { method: "POST" });
 }
 
+export type UpsertLlmProfileRequest = {
+  name: string;
+  providerKind: LlmProviderKind;
+  apiKey?: string | null;
+  endpoint?: string | null;
+  model?: string | null;
+  thinkingEnabled?: boolean | null;
+  notes?: string | null;
+  isDefault?: boolean;
+};
+
+export async function listLlmProfiles(): Promise<LlmProfile[]> {
+  const data = await requestJson<unknown>("/api/llm-profiles");
+  return llmProfileSchema.array().parse(data);
+}
+
+export async function createLlmProfile(input: UpsertLlmProfileRequest): Promise<LlmProfile> {
+  const data = await requestJson<unknown>("/api/llm-profiles", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return llmProfileSchema.parse(data);
+}
+
+export async function updateLlmProfile(id: string, input: Partial<UpsertLlmProfileRequest>): Promise<LlmProfile> {
+  const data = await requestJson<unknown>(`/api/llm-profiles/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return llmProfileSchema.parse(data);
+}
+
+export async function deleteLlmProfile(id: string): Promise<void> {
+  const response = await safeFetch(`/api/llm-profiles/${id}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+}
+
+export async function setDefaultLlmProfile(id: string): Promise<LlmProfile> {
+  const data = await requestJson<unknown>(`/api/llm-profiles/${id}/set-default`, { method: "POST" });
+  return llmProfileSchema.parse(data);
+}
+
+export async function testLlmProfile(id: string): Promise<LlmProfileTestResponse> {
+  const data = await requestJson<unknown>(`/api/llm-profiles/${id}/test`, { method: "POST" });
+  return llmProfileTestResponseSchema.parse(data);
+}
+
 export async function getPersonalMemory(): Promise<PersonalMemory> {
   const data = await requestJson<unknown>("/api/personal-memory");
   return personalMemorySchema.parse(data);
@@ -813,10 +867,14 @@ export async function recordPendingAction(
   });
 }
 
-export async function estimateJobRevision(id: string, mode: TranscriptRevisionMode = "polished"): Promise<RevisionEstimate> {
+export async function estimateJobRevision(
+  id: string,
+  mode: TranscriptRevisionMode = "polished",
+  profileId?: string | null
+): Promise<RevisionEstimate> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/estimate`, {
     method: "POST",
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, profileId }),
   });
   return revisionEstimateSchema.parse(data);
 }
@@ -824,19 +882,24 @@ export async function estimateJobRevision(id: string, mode: TranscriptRevisionMo
 export async function createFullRevision(
   id: string,
   mode: TranscriptRevisionMode = "polished",
-  templateId?: string
+  templateId?: string,
+  profileId?: string | null
 ): Promise<TranscriptRevision> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/full`, {
     method: "POST",
-    body: JSON.stringify({ mode, templateId }),
+    body: JSON.stringify({ mode, templateId, profileId }),
   });
   return transcriptRevisionSchema.parse(data);
 }
 
-export async function createSegmentRevision(id: string, mode: TranscriptRevisionMode = "verbatim"): Promise<TranscriptRevision> {
+export async function createSegmentRevision(
+  id: string,
+  mode: TranscriptRevisionMode = "verbatim",
+  profileId?: string | null
+): Promise<TranscriptRevision> {
   const data = await requestJson<unknown>(`/api/segments/${id}/revisions`, {
     method: "POST",
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, profileId }),
   });
   return transcriptRevisionSchema.parse(data);
 }

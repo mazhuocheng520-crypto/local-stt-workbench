@@ -16,6 +16,7 @@ import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
 import { registerErrorReportRoutes } from "./routes/error-reports.js";
 import { registerMetricsRoutes } from "./routes/metrics.js";
 import { registerMediaImportRoutes } from "./routes/media-import.js";
+import { registerLlmProfileRoutes } from "./routes/llm-profiles.js";
 import { registerObsidianRoutes } from "./routes/obsidian.js";
 import { registerPersonalMemoryRoutes } from "./routes/personal-memory.js";
 import { registerPromptTemplateRoutes } from "./routes/prompt-templates.js";
@@ -30,6 +31,7 @@ import { registerTrashRoutes } from "./routes/trash.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
+import { ensureMigratedDefaultLlmProfile } from "./services/llm-profiles.js";
 import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 import { startTrashCleanupTimer } from "./services/trash.js";
@@ -65,6 +67,7 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   if (options.runMigrations ?? true) {
     applyMigrations();
+    ensureMigratedDefaultLlmProfile();
     ensureDefaultGlobalDictionary();
     ensureBuiltInPromptTemplates();
   }
@@ -89,6 +92,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerBatchJobRoutes(app);
   await registerObsidianRoutes(app);
   await registerSettingsRoutes(app);
+  await registerLlmProfileRoutes(app);
   await registerSearchRoutes(app);
   await registerAuditRoutes(app);
   await registerTranscriptionRoutes(app);

@@ -167,6 +167,8 @@ function applyCompatMigrations() {
       status text NOT NULL,
       provider text NOT NULL,
       model text NOT NULL,
+      llm_profile_id text,
+      llm_profile_label text,
       diff text,
       content_json text,
       result_json text,
@@ -189,6 +191,23 @@ function applyCompatMigrations() {
       created_at text NOT NULL,
       updated_at text NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS llm_profiles (
+      id text PRIMARY KEY NOT NULL,
+      name text NOT NULL,
+      provider_kind text NOT NULL,
+      creds_json text NOT NULL,
+      is_default integer NOT NULL DEFAULT 0,
+      notes text,
+      last_tested_at text,
+      last_test_ok integer,
+      last_test_message text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS llm_profiles_default_unique
+      ON llm_profiles(is_default) WHERE is_default = 1;
 
     CREATE TABLE IF NOT EXISTS project_assets (
       id text PRIMARY KEY NOT NULL,
@@ -258,6 +277,8 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "progress_detail", "text");
   addColumnIfMissing("transcript_revisions", "estimated_remaining_seconds", "integer");
   addColumnIfMissing("transcript_revisions", "cancelled_at", "text");
+  addColumnIfMissing("transcript_revisions", "llm_profile_id", "text");
+  addColumnIfMissing("transcript_revisions", "llm_profile_label", "text");
 
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS batch_jobs (

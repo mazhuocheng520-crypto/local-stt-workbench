@@ -13,7 +13,7 @@ import {
 } from "./llm-provider.js";
 import { resolveLlmProvider } from "./llm-providers/registry.js";
 import { getProviderMaxContextTokens, type LlmProviderKind } from "./llm-providers/presets.js";
-import type { ActiveLlmCredentials } from "./settings.js";
+import { buildLlmCredentialsForProfile, type ResolvedLlmCredentials } from "./llm-profiles.js";
 import {
   isLlmJsonRecoveryError,
   recoverJsonFromLlmResponseWithMeta,
@@ -21,7 +21,7 @@ import {
 } from "./llm-json-recovery.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
-import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredentialsForActive } from "./settings.js";
+import { validateLlmCredentialsForActive } from "./settings.js";
 import { collectGlobalHotwords } from "./transcription.js";
 
 export const revisionModes = ["verbatim", "polished", "summary", "doubts"] as const;
@@ -66,12 +66,11 @@ type RevisionRetryLogger = {
   error?: (details: Record<string, unknown>, message: string) => void;
 };
 
-export function estimateJobRevision(jobId: string, modeInput: string | undefined = "polished") {
+export function estimateJobRevision(jobId: string, modeInput: string | undefined = "polished", profileId?: string | null) {
   const mode = normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
   const segments = loadSegmentsForJob(job.id);
-  const settings = readEffectiveSettings();
-  const activeLlm = buildLlmCredentialsForActive(settings);
+  const activeLlm = buildLlmCredentialsForProfile(profileId);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
@@ -80,6 +79,8 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
   return {
     model: activeLlm.creds.model,
     provider: activeLlm.kind,
+    llmProfileId: activeLlm.profileId,
+    llmProfileLabel: activeLlm.profileLabel,
     mode,
     inputTokens,
     outputTokens,
@@ -93,6 +94,7 @@ export function createFullRevision(
   jobId: string | undefined,
   modeInput: string | undefined = "polished",
   templateId?: string,
+  profileId?: string | null,
   logger?: RevisionRetryLogger
 ) {
   if (!jobId) {
@@ -101,13 +103,13 @@ export function createFullRevision(
   const template = templateId ? getPromptTemplate(templateId) : null;
   const mode = template ? inferModeFromTemplateName(template.name, modeInput) : normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
-  const estimate = estimateJobRevision(job.id, mode);
+  const estimate = estimateJobRevision(job.id, mode, profileId);
   const revisionId = randomUUID();
   const timestamp = nowIso();
-  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const activeLlm = buildLlmCredentialsForProfile(profileId);
   const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
-    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+    throw badRequest(`请先到设置页添加可用的 AI 服务：${missing.join(", ")}`);
   }
 
   db.insert(transcriptRevisions)
@@ -120,6 +122,8 @@ export function createFullRevision(
       status: "pending",
       provider: activeLlm.kind,
       model: activeLlm.creds.model,
+      llmProfileId: activeLlm.profileId,
+      llmProfileLabel: activeLlm.profileLabel,
       diff: JSON.stringify([]),
       contentJson: null,
       resultJson: null,
@@ -159,14 +163,19 @@ export function enqueueSummaryRevisionForJob(jobId: string, logger?: RevisionRet
   }
 
   try {
-    return createFullRevision(job.id, "summary", undefined, logger);
+    return createFullRevision(job.id, "summary", undefined, undefined, logger);
   } catch (error) {
     logger?.warn({ jobId: job.id, message: normalizeLlmError(error) }, "自动全文总结未启动");
     return null;
   }
 }
 
-export function createSegmentRevision(segmentId: string, modeInput: string | undefined = "verbatim", logger?: RevisionRetryLogger) {
+export function createSegmentRevision(
+  segmentId: string,
+  modeInput: string | undefined = "verbatim",
+  profileId?: string | null,
+  logger?: RevisionRetryLogger
+) {
   const mode = normalizeMode(modeInput);
   if (mode === "summary") {
     throw badRequest("单段校对不支持总结归纳模式");
@@ -178,10 +187,10 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
   }
 
   const job = requireSucceededJob(segment.transcriptJobId);
-  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const activeLlm = buildLlmCredentialsForProfile(profileId);
   const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
-    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+    throw badRequest(`请先到设置页添加可用的 AI 服务：${missing.join(", ")}`);
   }
 
   const revisionSegment = toRevisionSegment(segment);
@@ -204,6 +213,8 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
       status: "pending",
       provider: activeLlm.kind,
       model: activeLlm.creds.model,
+      llmProfileId: activeLlm.profileId,
+      llmProfileLabel: activeLlm.profileLabel,
       diff: JSON.stringify([]),
       contentJson: null,
       resultJson: null,
@@ -364,8 +375,8 @@ async function runTextRevision(
   customPrompt: string | null = null,
   logger?: RevisionRetryLogger
 ) {
-  const settings = readEffectiveSettings();
-  const activeLlm = buildLlmCredentialsForActive(settings);
+  const revision = getStoredRevision(revisionId);
+  const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const provider = resolveLlmProvider(activeLlm.kind);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
@@ -452,8 +463,8 @@ async function runTextRevision(
 }
 
 async function runSummaryRevision(revisionId: string, jobId: string, logger?: RevisionRetryLogger) {
-  const settings = readEffectiveSettings();
-  const activeLlm = buildLlmCredentialsForActive(settings);
+  const revision = getStoredRevision(revisionId);
+  const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const provider = resolveLlmProvider(activeLlm.kind);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
@@ -703,7 +714,7 @@ async function runHallucinationCheck(revisionId: string) {
   }
 
   try {
-    const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+    const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
     const missing = validateLlmCredentialsForActive(activeLlm);
     if (missing.length > 0) {
       saveHallucinationSegments(revisionId, []);
@@ -803,10 +814,10 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
   if (!segment) {
     throw notFound("转写分段不存在");
   }
-  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
-    throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
+    throw badRequest(`请先到设置页添加可用的 AI 服务：${missing.join(", ")}`);
   }
   const result = await reviseBatch({
     llm: activeLlm,
@@ -859,12 +870,12 @@ function normalizeHallucinationItem(value: unknown) {
   return { segmentId: record.segmentId, start, end, severity };
 }
 
-function getThinkingEnabled(input: ActiveLlmCredentials) {
+function getThinkingEnabled(input: ResolvedLlmCredentials) {
   return input.kind === "volcengine" ? input.creds.thinkingEnabled : false;
 }
 
 async function reviseBatch(input: {
-  llm: ActiveLlmCredentials;
+  llm: ResolvedLlmCredentials;
   provider: LLMProvider;
   hotwords: string[];
   memory: string;
@@ -885,7 +896,7 @@ async function reviseBatch(input: {
 
 async function executeReviseBatch(
   input: {
-    llm: ActiveLlmCredentials;
+    llm: ResolvedLlmCredentials;
     provider: LLMProvider;
     hotwords: string[];
     memory: string;
@@ -962,7 +973,7 @@ async function executeReviseBatch(
 
 async function retryReviseBatchAfterJsonError(
   input: {
-    llm: ActiveLlmCredentials;
+    llm: ResolvedLlmCredentials;
     provider: LLMProvider;
     hotwords: string[];
     memory: string;
@@ -1034,7 +1045,7 @@ async function retryReviseBatchAfterJsonError(
 }
 
 async function summarizeBatch(input: {
-  llm: ActiveLlmCredentials;
+  llm: ResolvedLlmCredentials;
   provider: LLMProvider;
   hotwords: string[];
   memory: string;
@@ -1053,7 +1064,7 @@ async function summarizeBatch(input: {
 
 async function executeSummarizeBatch(
   input: {
-    llm: ActiveLlmCredentials;
+    llm: ResolvedLlmCredentials;
     provider: LLMProvider;
     hotwords: string[];
     memory: string;
@@ -1098,7 +1109,7 @@ async function executeSummarizeBatch(
 
 async function retrySummarizeBatchAfterJsonError(
   input: {
-    llm: ActiveLlmCredentials;
+    llm: ResolvedLlmCredentials;
     provider: LLMProvider;
     hotwords: string[];
     memory: string;
@@ -1824,6 +1835,8 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     status: revision.status,
     provider: revision.provider,
     model: revision.model,
+    llmProfileId: revision.llmProfileId ?? null,
+    llmProfileLabel: revision.llmProfileLabel ?? null,
     diff: parseDiff(revision.diff),
     contentJson: parseResultJson(revision.contentJson ?? revision.resultJson),
     resultJson: parseResultJson(revision.resultJson),

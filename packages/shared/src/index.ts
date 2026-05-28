@@ -26,6 +26,7 @@ export const dictionaryKindSchema = z.enum(["common", "professional"]);
 export const dictMatchTypeSchema = z.enum(["exact", "contains"]);
 export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "polished", "summary", "doubts"]);
+export const llmProviderKindSchema = z.enum(["volcengine", "deepseek", "kimi", "openai", "custom"]);
 export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
 export const referenceMaterialFileTypeSchema = z.enum(["text", "document", "image"]);
@@ -159,6 +160,8 @@ export const transcriptRevisionSchema = z.object({
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
   provider: z.string(),
   model: z.string(),
+  llmProfileId: z.string().uuid().nullable().optional().default(null),
+  llmProfileLabel: z.string().nullable().optional().default(null),
   diff: z.array(transcriptRevisionDiffItemSchema),
   contentJson: transcriptRevisionResultSchema,
   resultJson: transcriptRevisionResultSchema,
@@ -239,6 +242,8 @@ export const recentTranscriptJobSchema = z.object({
 export const revisionEstimateSchema = z.object({
   model: z.string(),
   provider: z.string(),
+  llmProfileId: z.string().uuid().nullable().optional().default(null),
+  llmProfileLabel: z.string().nullable().optional().default(null),
   mode: transcriptRevisionModeSchema,
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
@@ -267,6 +272,30 @@ export const upsertPersonalMemoryRequestSchema = z.object({
 
 export const settingsResponseSchema = z.object({
   settings: z.record(z.string()),
+});
+
+export const llmProfileSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  providerKind: llmProviderKindSchema,
+  endpoint: z.string(),
+  model: z.string(),
+  thinkingEnabled: z.boolean().optional().default(false),
+  hasApiKey: z.boolean(),
+  apiKeyPreview: z.string(),
+  isDefault: z.boolean(),
+  notes: z.string().nullable(),
+  lastTestedAt: z.string().nullable(),
+  lastTestOk: z.boolean().nullable(),
+  lastTestMessage: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const llmProfileTestResponseSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  profile: llmProfileSchema,
 });
 
 export const transcribeRequestSchema = z.object({
@@ -517,6 +546,7 @@ export type TranscriptJob = z.infer<typeof transcriptJobSchema>;
 export type TranscriptSegment = z.infer<typeof transcriptSegmentSchema>;
 export type TranscriptRevisionScope = z.infer<typeof transcriptRevisionScopeSchema>;
 export type TranscriptRevisionMode = z.infer<typeof transcriptRevisionModeSchema>;
+export type LlmProviderKind = z.infer<typeof llmProviderKindSchema>;
 export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
 export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffItemSchema>;
@@ -534,6 +564,8 @@ export type MediaFile = z.infer<typeof mediaFileSchema>;
 export type ProjectDetail = z.infer<typeof projectDetailSchema>;
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type SettingsResponse = z.infer<typeof settingsResponseSchema>;
+export type LlmProfile = z.infer<typeof llmProfileSchema>;
+export type LlmProfileTestResponse = z.infer<typeof llmProfileTestResponseSchema>;
 export type DictionaryScope = z.infer<typeof dictionaryScopeSchema>;
 export type DictionaryKind = z.infer<typeof dictionaryKindSchema>;
 export type DictMatchType = z.infer<typeof dictMatchTypeSchema>;
