@@ -37,6 +37,17 @@ export type RevisionDiffItem = {
   note?: string | null;
 };
 
+export type RevisionArticleResult = {
+  article: string;
+  chapters: Array<{
+    title: string;
+    anchorSegmentId: string;
+  }>;
+};
+
+type RevisionDiffPayload = RevisionDiffItem[] | RevisionArticleResult;
+type RevisionOutputFormat = "segments" | "article";
+
 type RevisionSegment = {
   id: string;
   idx: number;
@@ -74,7 +85,8 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
   const activeLlm = buildLlmCredentialsForProfile(profileId);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
-  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+  const outputFormat: RevisionOutputFormat = mode === "verbatim" || mode === "polished" ? "article" : "segments";
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, activeLlm.kind, null, outputFormat);
   const outputTokens = estimateOutputTokens(segments, mode);
 
   return {
@@ -143,7 +155,7 @@ export function createFullRevision(
     .run();
 
   setImmediate(() => {
-    void runRevision(revisionId, template?.content ?? null, logger);
+    void runRevision(revisionId, template?.content ?? null, logger, template?.id ?? null);
   });
 
   return getRevision(revisionId);
@@ -198,7 +210,7 @@ export function createSegmentRevision(
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const estimate = {
-    inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode),
+    inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode, activeLlm.kind, null, "segments"),
     outputTokens: estimateOutputTokens([revisionSegment], mode),
   };
   const revisionId = randomUUID();
@@ -366,7 +378,12 @@ export function applyRevision(revisionId: string) {
   return { applied: acceptedItems.length };
 }
 
-async function runRevision(revisionId: string, customPrompt: string | null = null, logger?: RevisionRetryLogger) {
+async function runRevision(
+  revisionId: string,
+  customPrompt: string | null = null,
+  logger?: RevisionRetryLogger,
+  templateId: string | null = null
+) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
 
@@ -388,9 +405,9 @@ async function runRevision(revisionId: string, customPrompt: string | null = nul
   try {
     updateRevisionProgress(revisionId, 5, "准备数据", { currentStep: "准备数据", completedSteps: [], pendingSteps: ["分批", "调用 LLM", "解析 JSON", "AI 自检", "保存"] });
     if (mode === "summary") {
-      await runSummaryRevision(revisionId, revision.jobId, logger);
+      await runSummaryRevision(revisionId, revision.jobId, customPrompt, logger, templateId);
     } else {
-      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger);
+      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger, templateId);
     }
   } catch (error) {
     if (error instanceof RevisionCancelledError) {
@@ -418,7 +435,8 @@ async function runTextRevision(
   targetSegmentId: string | null,
   mode: Exclude<RevisionMode, "summary">,
   customPrompt: string | null = null,
-  logger?: RevisionRetryLogger
+  logger?: RevisionRetryLogger,
+  templateId: string | null = null
 ) {
   const revision = getStoredRevision(revisionId);
   const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
@@ -426,9 +444,20 @@ async function runTextRevision(
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, mode, getBatchLimits(activeLlm.kind, activeLlm.creds.model, mode));
+  const outputFormat: RevisionOutputFormat = scope === "full" && mode !== "doubts" ? "article" : "segments";
+  const batches = makeBatches(
+    sourceSegments,
+    hotwords,
+    memory,
+    mode,
+    getBatchLimits(activeLlm.kind, activeLlm.creds.model, mode),
+    activeLlm.kind,
+    customPrompt,
+    outputFormat
+  );
   const storedBatches = ensureRevisionBatchRows(revisionId, batches);
-  const diff: RevisionDiffItem[] = [];
+  const diffItems: RevisionDiffItem[] = [];
+  const articleResults: RevisionArticleResult[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
   let completionTokens = 0;
@@ -445,7 +474,13 @@ async function runTextRevision(
       continue;
     }
     if (storedBatch.status === "succeeded") {
-      diff.push(...parseDiff(storedBatch.resultDiffJson));
+      collectRevisionDiffPayload(
+        parseRevisionDiffPayload(storedBatch.resultDiffJson),
+        batches[index] ?? sourceSegments,
+        outputFormat,
+        diffItems,
+        articleResults
+      );
       totalTokens += storedBatch.tokensUsed ?? 0;
       promptTokens += storedBatch.promptTokens ?? 0;
       completionTokens += storedBatch.completionTokens ?? 0;
@@ -478,6 +513,9 @@ async function runTextRevision(
             memory,
             mode,
             customPrompt,
+            outputFormat,
+            revisionId,
+            templateId,
             segments: batches[index] ?? [],
             batchIndex: index + 1,
             batchCount: batches.length,
@@ -485,7 +523,7 @@ async function runTextRevision(
             onPartialContent: partialUpdater,
           }),
       });
-      diff.push(...result.diff);
+      collectRevisionDiffPayload(result.diff, batches[index] ?? sourceSegments, outputFormat, diffItems, articleResults);
       totalTokens += result.tokensUsed ?? 0;
       promptTokens += result.promptTokens ?? 0;
       completionTokens += result.completionTokens ?? 0;
@@ -508,12 +546,18 @@ async function runTextRevision(
   const finalCost =
     promptTokens > 0 || completionTokens > 0
       ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
-      : estimateCost(activeLlm.creds.model, estimateInputTokens(sourceSegments, hotwords, memory, mode), estimateOutputTokens(sourceSegments, mode));
+      : estimateCost(
+          activeLlm.creds.model,
+          estimateInputTokens(sourceSegments, hotwords, memory, mode, activeLlm.kind, customPrompt, outputFormat),
+          estimateOutputTokens(sourceSegments, mode)
+        );
+  const finalDiff: RevisionDiffPayload =
+    outputFormat === "article" ? mergeArticleRevisionResults(articleResults, sourceSegments) : diffItems;
 
   db.update(transcriptRevisions)
     .set({
       status: failedBatchCount > 0 ? "partial_failure" : "succeeded",
-      diff: JSON.stringify(diff),
+      diff: JSON.stringify(finalDiff),
       contentJson: null,
       resultJson: null,
       tokensUsed: totalTokens || null,
@@ -539,14 +583,29 @@ async function runTextRevision(
   }
 }
 
-async function runSummaryRevision(revisionId: string, jobId: string, logger?: RevisionRetryLogger) {
+async function runSummaryRevision(
+  revisionId: string,
+  jobId: string,
+  customPrompt: string | null = null,
+  logger?: RevisionRetryLogger,
+  templateId: string | null = null
+) {
   const revision = getStoredRevision(revisionId);
   const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const provider = resolveLlmProvider(activeLlm.kind);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
-  const batches = makeBatches(sourceSegments, hotwords, memory, "summary", getBatchLimits(activeLlm.kind, activeLlm.creds.model, "summary"));
+  const batches = makeBatches(
+    sourceSegments,
+    hotwords,
+    memory,
+    "summary",
+    getBatchLimits(activeLlm.kind, activeLlm.creds.model, "summary"),
+    activeLlm.kind,
+    customPrompt,
+    "segments"
+  );
   const storedBatches = ensureRevisionBatchRows(revisionId, batches);
   const summaries: SummaryResult[] = [];
   let totalTokens = 0;
@@ -599,9 +658,12 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
             provider,
             hotwords,
             memory,
+            customPrompt,
             segments: batches[index] ?? [],
             batchIndex: index + 1,
             batchCount: batches.length,
+            revisionId,
+            templateId,
             logger,
             onPartialContent: partialUpdater,
           }),
@@ -639,7 +701,11 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   const finalCost =
     promptTokens > 0 || completionTokens > 0
       ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
-      : estimateCost(activeLlm.creds.model, estimateInputTokens(sourceSegments, hotwords, memory, "summary"), estimateOutputTokens(sourceSegments, "summary"));
+      : estimateCost(
+          activeLlm.creds.model,
+          estimateInputTokens(sourceSegments, hotwords, memory, "summary", activeLlm.kind, customPrompt, "segments"),
+          estimateOutputTokens(sourceSegments, "summary")
+        );
 
   db.update(transcriptRevisions)
     .set({
@@ -854,6 +920,37 @@ function delay(ms: number) {
   });
 }
 
+function logRevisionPromptSummary(
+  logger: RevisionRetryLogger | undefined,
+  input: {
+    revisionId: string;
+    mode: RevisionMode;
+    providerKind: LlmProviderKind;
+    templateId: string | null;
+    systemPrompt: string;
+    userMessage: string;
+    outputFormat: RevisionOutputFormat;
+    batchIndex: number;
+    batchCount: number;
+  }
+) {
+  logger?.info?.(
+    {
+      revisionId: input.revisionId,
+      mode: input.mode,
+      providerKind: input.providerKind,
+      templateId: input.templateId,
+      outputFormat: input.outputFormat,
+      batchIndex: input.batchIndex,
+      batchCount: input.batchCount,
+      systemPromptLength: input.systemPrompt.length,
+      systemPromptPreview: input.systemPrompt.slice(0, 100),
+      userMessageLength: input.userMessage.length,
+    },
+    "AI 整理调用 LLM 前 prompt 摘要"
+  );
+}
+
 async function runHallucinationCheck(revisionId: string) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
@@ -980,11 +1077,14 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
     memory: readPersonalMemoryText(),
     mode: mode === "doubts" ? "polished" : mode,
     customPrompt: "只重写这一段。不得加入原文没有的新事实；表达自然即可。",
+    outputFormat: "segments",
+    revisionId,
+    templateId: null,
     segments: [segment],
     batchIndex: 1,
     batchCount: 1,
   });
-  const regenerated = result.diff[0];
+  const regenerated = toRevisionDiffItems(result.diff)[0];
   const nextDiff = parseDiff(revision.diff).map((item) =>
     item.segmentId === segmentId && regenerated ? { ...item, revisedText: regenerated.revisedText, accepted: null } : item
   );
@@ -1035,6 +1135,9 @@ type ReviseBatchInput = {
   memory: string;
   mode: Exclude<RevisionMode, "summary">;
   customPrompt?: string | null;
+  outputFormat: RevisionOutputFormat;
+  revisionId: string;
+  templateId?: string | null;
   segments: RevisionSegment[];
   batchIndex: number;
   batchCount: number;
@@ -1047,9 +1150,12 @@ type SummaryBatchInput = {
   provider: LLMProvider;
   hotwords: string[];
   memory: string;
+  customPrompt?: string | null;
   segments: RevisionSegment[];
   batchIndex: number;
   batchCount: number;
+  revisionId: string;
+  templateId?: string | null;
   logger?: RevisionRetryLogger;
   onPartialContent?: (content: string) => void;
 };
@@ -1071,7 +1177,15 @@ async function generateWithStream(
 }
 
 async function reviseBatch(input: ReviseBatchInput) {
-  const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, input.mode);
+  const maxTokens = estimateAdaptiveMaxTokens(
+    input.segments,
+    input.hotwords,
+    input.memory,
+    input.mode,
+    input.llm.kind,
+    input.customPrompt ?? null,
+    input.outputFormat
+  );
   try {
     return await executeReviseBatch(input, maxTokens);
   } catch (error) {
@@ -1083,9 +1197,25 @@ async function executeReviseBatch(
   input: ReviseBatchInput,
   maxTokens: number
 ) {
+  const systemPrompt = appendPersonalMemoryToSystemPrompt(
+    buildSystemPrompt(input.mode, input.llm.kind, input.customPrompt, input.outputFormat),
+    input.memory
+  );
+  const userMessage = buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount);
+  logRevisionPromptSummary(input.logger, {
+    revisionId: input.revisionId,
+    mode: input.mode,
+    providerKind: input.llm.kind,
+    templateId: input.templateId ?? null,
+    systemPrompt,
+    userMessage,
+    outputFormat: input.outputFormat,
+    batchIndex: input.batchIndex,
+    batchCount: input.batchCount,
+  });
   const baseOptions: LlmGenerateOptions = {
-    systemPrompt: appendPersonalMemoryToSystemPrompt(input.customPrompt?.trim() || buildSystemPrompt(input.mode), input.memory),
-    userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
+    systemPrompt,
+    userMessage,
     jsonMode: true,
     temperature: 0.1,
     maxTokens,
@@ -1094,24 +1224,41 @@ async function executeReviseBatch(
   };
   let response = await generateWithStream(input.provider, input.llm.creds, {
     ...baseOptions,
-    jsonSchema: revisionJsonSchema(input.mode),
+    jsonSchema: revisionJsonSchema(input.mode, input.outputFormat),
   }, input.onPartialContent);
-  let parsedItems: Array<{ segmentId: string; revisedText: string; note?: string | null; kind?: "revision" | "question" }>;
   try {
-    parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
+    const diff = parseTextRevisionResponse(response.content, input);
+    return {
+      diff,
+      tokensUsed: response.tokensUsed,
+      promptTokens: response.promptTokens,
+      completionTokens: response.completionTokens,
+    };
   } catch (error) {
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
     input.onPartialContent?.("");
     response = await generateWithStream(input.provider, input.llm.creds, baseOptions, input.onPartialContent);
-    parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
+    const diff = parseTextRevisionResponse(response.content, input);
+    return {
+      diff,
+      tokensUsed: response.tokensUsed,
+      promptTokens: response.promptTokens,
+      completionTokens: response.completionTokens,
+    };
+  }
+}
+
+function parseTextRevisionResponse(content: string, input: ReviseBatchInput): RevisionDiffPayload {
+  if (input.outputFormat === "article" && input.mode !== "doubts") {
+    return parseArticleRevisionResponse(content, input.segments, input.logger);
   }
 
-  let diff: RevisionDiffItem[];
+  const parsedItems = parseRevisionResponse(content, input.mode, input.logger);
   if (input.mode === "doubts") {
     const segmentsById = new Map(input.segments.map((segment) => [segment.id, segment]));
-    diff = [];
+    const diff: RevisionDiffItem[] = [];
     for (const item of parsedItems) {
       const segment = segmentsById.get(item.segmentId);
       if (!segment) {
@@ -1126,24 +1273,18 @@ async function executeReviseBatch(
         note: item.note ?? "AI 标记此处需要人工确认",
       });
     }
-  } else {
-    const revisedBySegmentId = new Map(parsedItems.map((item) => [item.segmentId, item.revisedText]));
-    diff = input.segments.map((segment) => ({
-      segmentId: segment.id,
-      originalText: segment.text,
-      revisedText: revisedBySegmentId.get(segment.id) ?? segment.text,
-      accepted: null,
-      kind: "revision" as const,
-      note: null,
-    }));
+    return diff;
   }
 
-  return {
-    diff,
-    tokensUsed: response.tokensUsed,
-    promptTokens: response.promptTokens,
-    completionTokens: response.completionTokens,
-  };
+  const revisedBySegmentId = new Map(parsedItems.map((item) => [item.segmentId, item.revisedText]));
+  return input.segments.map((segment) => ({
+    segmentId: segment.id,
+    originalText: segment.text,
+    revisedText: revisedBySegmentId.get(segment.id) ?? segment.text,
+    accepted: null,
+    kind: "revision" as const,
+    note: null,
+  }));
 }
 
 async function retryReviseBatchAfterJsonError(
@@ -1192,15 +1333,26 @@ async function retryReviseBatchAfterJsonError(
 
     const left = await executeReviseBatch(
       { ...input, segments: leftSegments },
-      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, input.mode)
+      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, input.mode, input.llm.kind, input.customPrompt ?? null, input.outputFormat)
     );
     const right = await executeReviseBatch(
       { ...input, segments: rightSegments },
-      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, input.mode)
+      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, input.mode, input.llm.kind, input.customPrompt ?? null, input.outputFormat)
     );
 
+    const diff: RevisionDiffPayload =
+      input.outputFormat === "article"
+        ? mergeArticleRevisionResults(
+            [
+              toArticleRevisionResult(left.diff, leftSegments),
+              toArticleRevisionResult(right.diff, rightSegments),
+            ],
+            input.segments
+          )
+        : [...toRevisionDiffItems(left.diff), ...toRevisionDiffItems(right.diff)];
+
     return {
-      diff: [...left.diff, ...right.diff],
+      diff,
       tokensUsed: sumTokenUsage(left.tokensUsed, right.tokensUsed),
       promptTokens: sumTokenUsage(left.promptTokens, right.promptTokens),
       completionTokens: sumTokenUsage(left.completionTokens, right.completionTokens),
@@ -1209,7 +1361,15 @@ async function retryReviseBatchAfterJsonError(
 }
 
 async function summarizeBatch(input: SummaryBatchInput) {
-  const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, "summary");
+  const maxTokens = estimateAdaptiveMaxTokens(
+    input.segments,
+    input.hotwords,
+    input.memory,
+    "summary",
+    input.llm.kind,
+    input.customPrompt ?? null,
+    "segments"
+  );
   try {
     return await executeSummarizeBatch(input, maxTokens);
   } catch (error) {
@@ -1221,9 +1381,25 @@ async function executeSummarizeBatch(
   input: SummaryBatchInput,
   maxTokens: number
 ) {
+  const systemPrompt = appendPersonalMemoryToSystemPrompt(
+    buildSystemPrompt("summary", input.llm.kind, input.customPrompt, "segments"),
+    input.memory
+  );
+  const userMessage = buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount);
+  logRevisionPromptSummary(input.logger, {
+    revisionId: input.revisionId,
+    mode: "summary",
+    providerKind: input.llm.kind,
+    templateId: input.templateId ?? null,
+    systemPrompt,
+    userMessage,
+    outputFormat: "segments",
+    batchIndex: input.batchIndex,
+    batchCount: input.batchCount,
+  });
   const baseOptions: LlmGenerateOptions = {
-    systemPrompt: appendPersonalMemoryToSystemPrompt(buildSystemPrompt("summary"), input.memory),
-    userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
+    systemPrompt,
+    userMessage,
     jsonMode: true,
     temperature: 0.1,
     maxTokens,
@@ -1300,11 +1476,11 @@ async function retrySummarizeBatchAfterJsonError(
 
     const left = await executeSummarizeBatch(
       { ...input, segments: leftSegments },
-      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, "summary")
+      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, "summary", input.llm.kind, input.customPrompt ?? null, "segments")
     );
     const right = await executeSummarizeBatch(
       { ...input, segments: rightSegments },
-      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, "summary")
+      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, "summary", input.llm.kind, input.customPrompt ?? null, "segments")
     );
 
     return {
@@ -1421,7 +1597,7 @@ function markRevisionBatchRunning(batchId: string) {
 
 function markRevisionBatchSucceeded(
   batchId: string,
-  result: RevisionDiffItem[] | SummaryResult,
+  result: RevisionDiffPayload | SummaryResult,
   tokensUsed?: number,
   promptTokens?: number,
   completionTokens?: number
@@ -1545,21 +1721,34 @@ export function getBatchLimits(providerKind: LlmProviderKind, model?: string, mo
 
 type RevisionBatchLimits = ReturnType<typeof getBatchLimits>;
 
-function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode, limits: RevisionBatchLimits) {
-  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+function makeBatches(
+  segments: RevisionSegment[],
+  hotwords: string[],
+  memory: string,
+  mode: RevisionMode,
+  limits: RevisionBatchLimits,
+  providerKind: LlmProviderKind = "custom",
+  customPrompt: string | null = null,
+  outputFormat: RevisionOutputFormat = "segments"
+) {
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, providerKind, customPrompt, outputFormat);
   if (inputTokens <= limits.threshold) {
     return [segments];
   }
 
   const batches: RevisionSegment[][] = [];
   let current: RevisionSegment[] = [];
-  let currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
+  let currentTokens = estimateTokenCount(
+    `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`
+  );
   for (const segment of segments) {
     const segmentTokens = estimateTokenCount(formatSegmentForPrompt(segment));
     if (current.length > 0 && currentTokens + segmentTokens > limits.budget) {
       batches.push(current);
       current = [];
-      currentTokens = estimateTokenCount(`${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildHotwordText(hotwords)}`);
+      currentTokens = estimateTokenCount(
+        `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`
+      );
     }
     current.push(segment);
     currentTokens += segmentTokens;
@@ -1572,8 +1761,16 @@ function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: st
   return batches;
 }
 
-function estimateAdaptiveMaxTokens(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
-  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+function estimateAdaptiveMaxTokens(
+  segments: RevisionSegment[],
+  hotwords: string[],
+  memory: string,
+  mode: RevisionMode,
+  providerKind: LlmProviderKind = "custom",
+  customPrompt: string | null = null,
+  outputFormat: RevisionOutputFormat = "segments"
+) {
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, providerKind, customPrompt, outputFormat);
   return Math.min(Math.max(Math.ceil(inputTokens * 1.5), 1), maxMaxTokens);
 }
 
@@ -1591,9 +1788,17 @@ function sumTokenUsage(...values: Array<number | undefined>) {
   return total > 0 ? total : undefined;
 }
 
-function estimateInputTokens(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
+function estimateInputTokens(
+  segments: RevisionSegment[],
+  hotwords: string[],
+  memory: string,
+  mode: RevisionMode,
+  providerKind: LlmProviderKind = "custom",
+  customPrompt: string | null = null,
+  outputFormat: RevisionOutputFormat = "segments"
+) {
   return estimateTokenCount(
-    `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode), memory)}\n${buildUserMessage(hotwords, segments, 1, 1)}`
+    `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildUserMessage(hotwords, segments, 1, 1)}`
   );
 }
 
@@ -1658,39 +1863,242 @@ function roundMoney(value: number) {
   return Math.round(value * 10000) / 10000;
 }
 
+const commonOutputRules = `
+【中文排版规范】（国产模型经常忽略，必须严格遵守）
+
+1. 标点符号必须全部使用中文全角符号：
+   - 句号用「。」不是「.」
+   - 逗号用「，」不是「,」
+   - 问号用「？」不是「?」
+   - 感叹号用「！」不是「!」
+   - 冒号用「：」不是「:」
+   - 分号用「；」不是「;」
+   - 双引号用「“”」，不要用英文直引号
+   - 括号用「（）」不是「()」
+   - 顿号用「、」（中英文混合时酌情）
+
+2. 数字与英文保持半角：
+   - 写作「2024 年」「GPT-4」「100 元」
+   - 数字、英文与中文之间保留一个空格
+   - 型号、公司名、产品名不要随意改写
+
+3. 段落规范：
+   - 每段不超过 200 字，口语稿尤其不能堆成长段
+   - 一个意思一段，话题切换必须换段
+   - 段落之间用一个空行（\\n\\n）分隔
+   - 长篇章用 ## 二级标题分块，标题独立成行
+
+4. 长句必须断句：
+   - 单句超过 50 字时，按语义在合适位置加逗号
+   - 避免「然后……然后……然后……」连环句
+   - 断句只为了可读性，不要改变原意
+
+5. 列举与对比：
+   - 三项以上的列举用「、」分隔
+   - 「第一/第二/第三」「首先/其次/最后」要换行成列表
+   - 表格化数据用 markdown 表格
+
+6. 强调与重点：
+   - 关键术语、人名、产品名首次出现可用「」括住
+   - 重要数字、结论可用 **粗体**
+   - 重点段落前可用 > 引用
+`.trim();
+
+const verbatimPrompt = `
+【模式定义】逐句整理 · 保真原话
+
+【目标】
+用户希望保留老师/讲者原话顺序和语气，只去掉口语糟粕，让原话能正常阅读。
+
+【保留的内容】
+✓ 原话的句子顺序，不打乱前后逻辑
+✓ 原话的关键词、术语、人名，按专业词列表校对
+✓ 原话的语气强调，如「我跟你说！」可以保留感叹
+✓ 原话的举例细节，不省略具体例子
+✓ 原话的数字、时间、金额、型号
+✓ 原话里自然出现的转折、递进、对比
+
+【去掉的内容】
+✗ 语气词：嗯、呢、呃、啊、唉、哈、哦、嗨、咳、哼
+✗ 高频口语虚词：这个、那个、然后、那么、这么、就是说、其实就是
+✗ 完全重复的内容：「我跟你说，我跟你说」→「我跟你说」
+✗ 重复词语：「真的真的非常重要」→「真的非常重要」
+✗ ASR 明显误识，参考专业词列表纠正，如「京科 271」「久龙农资」
+
+【不做的事】
+✗ 不要改写成书面论文腔
+✗ 不要重新组织语序
+✗ 不要总结、不要概括
+✗ 不要添加原文没有的解释、过渡、链接句
+✗ 不要套用「今天我们来学习」「下面我们总结一下」这类模板话
+
+【处理边界】
+- 如果原文一句话明显没说完，但上下文能接上，只做轻微补齐。
+- 如果无法判断缺失内容，保留原话，不要猜。
+- 如果原文有口误后重说，保留后面说清楚的版本。
+- 如果同一个意思连续重复两三次，只保留最完整的一次。
+
+【示例】
+
+输入（原文 ASR）：
+「嗯那个，我们这个，呃，今天就讲一下啊，就讲一下这个 BB 肥的，嗯，使用方法，这个 BB 肥啊它，它是一个混配的肥料，嗯，那么我们使用的时候啊，要注意几点，第一个就是说啊，要看土壤，看土壤的酸碱度。」
+
+错误输出（过度整理）：
+「今天我们来学习 BB 肥的使用方法。BB 肥作为一种混配肥料，使用时需要注意几个关键点，首先要检测土壤的酸碱度。」
+错因：改成了教学套话，添加了「作为」「关键点」「检测」等原文没有的表达。
+
+正确输出（逐句整理）：
+「今天讲一下 BB 肥的使用方法。
+
+BB 肥是一个混配的肥料，使用的时候要注意几点。第一个，要看土壤，看土壤的酸碱度。」
+对的地方：保留原话顺序和「第一个」的讲法，只去掉「嗯」「呃」「那个」「这个」「就是说」和无意义重复。
+
+${commonOutputRules}
+`.trim();
+
+const polishedPrompt = `
+【模式定义】通顺流畅整理 · 可读但忠实
+
+【目标】
+用户希望读起来流畅、不像口语碎片，但意思与原文完全一致。输出应像一篇正常文章，而不是每段独立小作文拼起来。
+
+【可以做的调整】
+✓ 删除口语虚词，如这个、那个、然后、就是说、其实
+✓ 合并重复表达，如「我跟你说，我跟你说」→「我跟你说」
+✓ 调整明显语序错乱，如「今天我们要讲，BB 肥的使用方法」→「今天我们要讲 BB 肥的使用方法」
+✓ 口误后重说的，保留正确版本
+✓ 半句话如果能凭上下文补完整则补，否则删除
+✓ 按语义自然分段，一个观点一段
+✓ 列举性内容整理为列表格式
+✓ 章节标题必须根据原文真实话题切换生成
+
+【绝对不能做的事】
+✗ 不要总结，不能把三段话压成一句结论
+✗ 不要概括，不能省略具体例子和数字
+✗ 不要改变作者立场、因果关系和判断
+✗ 不要添加原文没有的解释、背景、建议
+✗ 不要给原文不存在的话题强行加标题
+✗ 不要套用「今天我们来学习」「本文主要介绍」等模板套话
+
+【结构要求】
+- 整理后的 article 必须是一篇连续文章。
+- 章节之间自然衔接，不要让每个 segment 都像单独段落。
+- 长稿必须使用 3-8 个 ## 标题。
+- 标题下面直接放正文，不要堆砌空泛导语。
+- 段落之间用 \\n\\n 分隔。
+- 重要列表可以用 markdown 列表，但不要滥用。
+
+【示例】
+
+输入（原文）：
+「嗯今天这个，我们呢，要讲一下，啊就是说 BB 肥的使用啊。这个 BB 肥呢它是混配的，混配的肥料。我们在使用的时候啊要，要注意几点。第一个嗯就是说看土壤，看土壤的酸碱度。第二个嗯，看作物，看作物种类。第三个看天气，看天气情况。」
+
+错误输出（过度精简）：
+「BB 肥是混配肥料，使用前需注意土壤酸碱度、作物种类和天气情况。」
+错因：把多段讲解压成一句话，丢掉了讲解节奏和层次。
+
+正确输出（通顺整理）：
+「## BB 肥的使用
+
+今天主要讲 BB 肥的使用。
+
+BB 肥是混配的肥料。使用的时候要注意几点：
+
+- 第一，看土壤的酸碱度。
+- 第二，看作物的种类。
+- 第三，看天气情况。」
+对的地方：保留原意和讲解顺序，去掉口语碎片，把列举整理成清楚的列表。
+
+${commonOutputRules}
+`.trim();
+
+const summaryPrompt = `
+【模式定义】总结归纳 · 结构化笔记
+
+【目标】
+用户希望快速复习，得到带标题、要点、案例和关键数据的笔记，而不是逐字稿。
+
+【输出结构】
+
+# {一句话主题概括，不超过 20 字}
+
+## 全文概要
+{2-3 段话，每段 50-80 字，覆盖讲了什么、得出什么结论}
+
+## 章节大纲
+
+### 1. {章节标题}
+- **要点**：{核心观点 1}
+- **要点**：{核心观点 2}
+- **举例**：{具体例子或数据}
+
+### 2. {章节标题}
+按同样结构继续。
+
+## 关键术语 / 数据
+- 「{术语 1}」：{简要解释}
+- 「{数据 1}」：{出现的上下文}
+
+## 行动建议（如果原文涉及）
+- {操作 1}
+- {操作 2}
+
+【规则】
+✓ 标题层级：# 主题 / ## 一级分块 / ### 章节
+✓ 要点用 - 列表，长内容用 > 引用
+✓ 关键术语和数字必须保留原文准确性
+✓ 章节按内容自然切分，3-8 章为宜
+✓ 整篇长度约为原文的 15%-30%
+✓ startMs/endMs 必须来自输入 segments 的真实时间戳
+
+【绝对禁止】
+✗ 不要编造原文没有的结论、数据、行动建议
+✗ 不要把讲者口误当成事实
+✗ 不要漏掉具体数字，例如「约 50%」不能省成「较高」
+✗ 不要输出逐字稿
+
+【示例】
+
+输入（原文 1500 字 BB 肥讲解）：
+讲者介绍了 BB 肥定义、三个使用注意点、两个实际案例、推荐用量。
+
+正确输出：
+「# BB 肥使用方法详解
+
+## 全文概要
+本节课讲解 BB 肥（混配肥料）的科学使用方法。讲者强调，使用前要考虑土壤酸碱度、作物种类和天气三个关键因素，并通过实际案例说明用量推荐。
+
+## 章节大纲
+
+### 1. BB 肥定义
+- **定义**：「BB 肥」是混配的肥料，不是单一养分。
+- **特点**：可针对不同作物定制配方。
+
+### 2. 使用前三个注意点
+- **土壤酸碱度**：先测 pH 值，不同 pH 用不同配方。
+- **作物种类**：玉米和小麦的需求差异大。
+- **天气情况**：避免雨天施用。
+
+### 3. 实际案例
+> 玉米地用「状元 398」配 BB 肥，亩用量 40 公斤。
+> 小麦地建议 30-35 公斤每亩。
+
+## 关键术语 / 数据
+- 「BB 肥」：bulk blending fertilizer 的简称。
+- 玉米地用量：40 公斤/亩。
+- 小麦地用量：30-35 公斤/亩。
+
+## 行动建议
+- 施用前先做土壤 pH 测试。
+- 按作物种类选择对应配方。」
+
+${commonOutputRules}
+`.trim();
+
 const revisionPromptTemplates = {
-  transcribe_verbatim: [
-    "模式定义：逐句整理。",
-    "核心规则：说什么打什么，但默认减略。",
-    "- 语气词（嗯、呢、呃、啊、唉、哈、哦、嗨）默认不出现或合并。",
-    "- 口语虚词（这个、那个、然后、那么、这么）默认减略。",
-    "- 一句话说两次，只保留一次。",
-    "- 重复词语说两次，只保留一次。",
-    "- 保留原话顺序，不调换语序。",
-    "- 不补充原文没有的信息，不改写成总结。",
-  ].join("\n"),
-  polish_fluent: [
-    "模式定义：通顺流畅整理。",
-    "核心规则：把原话整理成可读的连贯版本。",
-    "- 去除口语和重复词。",
-    "- 顺语序，只做轻度调整。",
-    "- 口误后重说的，保留正确版本，删除错误版本。",
-    "- 半句话要么补充完整、要么删除。",
-    "- 语序乱的，稍微顺一下。",
-    "- 绝不改变原话的意思。",
-    "- 绝不总结、不概括、不改变逻辑。",
-    "- 输出仍是原话级别的连贯版本，不是摘要。",
-  ].join("\n"),
-  summary_outline: [
-    "模式定义：总结归纳。",
-    "核心规则：输出结构化笔记，不是逐字稿。",
-    "- 讨论会场景：按讨论环节分板块整理。",
-    "- 单人讲座场景：提纲挈领，整理出大标题 / 小标题。",
-    "- 标题用 ## / ###，重点用 - 列表。",
-    "- 保留关键观点、数据、名词。",
-    "- 舍弃细节描述，不逐句复述。",
-    "- startMs/endMs 必须来自输入 segments 的真实时间戳。",
-  ].join("\n"),
+  transcribe_verbatim: verbatimPrompt,
+  polish_fluent: polishedPrompt,
+  summary_outline: summaryPrompt,
   mark_doubts: [
     "你是专业的录音转写校对助手。只标出疑点不直接修改：",
     "- 标出可能听错的专业词、人名、地名、缩写",
@@ -1699,6 +2107,15 @@ const revisionPromptTemplates = {
     "start/end 是该段内字符位置。suggestion 可空。reason 简短说明。",
   ].join("\n"),
 } as const;
+
+const fluentOutputContract = [
+  "输出格式：",
+  "- 输出整篇连贯文章，不是按 segment 切分的数组。",
+  "- 用 JSON 包装：{\"article\":\"...全文...\",\"chapters\":[{\"title\":\"## ...\",\"anchorSegmentId\":\"...\"}]}。",
+  "- article 是连贯的多段文字，段落之间用 \\n\\n 分隔。",
+  "- chapters 是 3-8 个章节，每个 title 必须以 ## 开头，anchorSegmentId 是该章节对应原文最早 segment id，用于点章节跳音频。",
+  "- 不要输出 markdown 代码块，不要输出解释文字。",
+].join("\n");
 
 const revisionOutputContract = [
   "输出格式：",
@@ -1712,47 +2129,95 @@ const absoluteForbiddenBlock = [
   "- 不要编造原文没有的内容",
   "- 不要总结（除非用户明确选了总结归纳模式）",
   "- 不要改变事实和数字",
-  "- 输出严格的 JSON 数组，每段对应原文一段",
 ].join("\n");
 
-function buildSystemPrompt(mode: RevisionMode) {
+function buildProviderHint(providerKind: LlmProviderKind): string {
+  if (providerKind === "kimi" || providerKind === "volcengine" || providerKind === "deepseek") {
+    return [
+      "【针对国产模型的额外提醒】",
+      "1. 标点必须用全角中文符号（。，？！：；“”‘’（）），输出半角符号视为格式错误。",
+      "2. 输出必须按章节自然分段，不要输出一坨没分段的长文本。",
+      "3. 整体保持口语稿的真实感，不要套用「今天我们来学习」「总结一下」等模板套话。",
+      "4. 严格遵守 JSON Schema，不要在 JSON 外加解释文字或 markdown 代码块。",
+    ].join("\n");
+  }
+  if (providerKind === "openai") {
+    return [
+      "【OpenAI 模型额外要求】",
+      "1. 中文标点用全角符号。",
+      "2. 严格输出 JSON，无前后缀解释。",
+    ].join("\n");
+  }
+  return "";
+}
+
+function buildCustomPromptBlock(customPrompt?: string | null) {
+  const content = customPrompt?.trim();
+  if (!content) {
+    return "";
+  }
+  return [
+    "【用户自定义整理模板】",
+    "下面是用户在设置页选择的模板。它用于补充整理风格、业务要求和术语偏好。",
+    "如果自定义模板与 JSON 输出格式、事实保真、中文标点、段落规范冲突，必须优先遵守本系统规则。",
+    content,
+  ].join("\n");
+}
+
+function buildSystemPrompt(
+  mode: RevisionMode,
+  providerKind: LlmProviderKind = "custom",
+  customPrompt: string | null = null,
+  outputFormat: RevisionOutputFormat = "segments"
+) {
   const base = [
     "你是专业的录音转写整理助手。",
     "用户会提供一份 ASR 转写稿和一份业务专业词列表。",
     "请优先参考专业词，尤其是人名、公司名、产品名、地名、型号、口头习惯。",
   ].join("\n");
+  const providerHint = buildProviderHint(providerKind);
+  const customPromptBlock = buildCustomPromptBlock(customPrompt);
+  const textOutputContract = outputFormat === "article" ? fluentOutputContract : revisionOutputContract;
 
   if (mode === "verbatim") {
     return [
+      providerHint,
       base,
+      customPromptBlock,
       revisionPromptTemplates.transcribe_verbatim,
-      revisionOutputContract,
+      textOutputContract,
       absoluteForbiddenBlock,
-    ].join("\n");
+    ].filter(Boolean).join("\n\n");
   }
 
   if (mode === "polished") {
     return [
+      providerHint,
       base,
+      customPromptBlock,
       revisionPromptTemplates.polish_fluent,
-      revisionOutputContract,
+      textOutputContract,
       absoluteForbiddenBlock,
-    ].join("\n");
+    ].filter(Boolean).join("\n\n");
   }
 
   if (mode === "doubts") {
     return [
+      providerHint,
       base,
+      customPromptBlock,
       "模式：疑点标注。",
       revisionPromptTemplates.mark_doubts,
       "不要直接修改原稿。没有疑点时输出空数组。",
       "输出格式：输出严格的 JSON 数组，每个元素必须是 {\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}。",
       absoluteForbiddenBlock,
-    ].join("\n");
+    ].filter(Boolean).join("\n\n");
   }
 
   return [
+    providerHint,
     base,
+    customPromptBlock,
     revisionPromptTemplates.summary_outline,
     "调用此模式时输入包含每段的 segmentId、startMs、endMs、text。",
     "只输出 JSON：{\"overview\":\"2-3句话全文概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
@@ -1761,7 +2226,7 @@ function buildSystemPrompt(mode: RevisionMode) {
     "- 不要编造原文没有的内容",
     "- 不要改变事实和数字",
     "- 不要输出逐字稿",
-  ].join("\n");
+  ].filter(Boolean).join("\n\n");
 }
 
 function buildUserMessage(hotwords: string[], segments: RevisionSegment[], batchIndex: number, batchCount: number) {
@@ -1793,7 +2258,11 @@ function formatHhMmSs(valueMs: number) {
     .padStart(2, "0")}`;
 }
 
-function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">) {
+function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">, outputFormat: RevisionOutputFormat = "segments") {
+  if (outputFormat === "article" && mode !== "doubts") {
+    return articleJsonSchema;
+  }
+
   const properties: Record<string, unknown> = {
     segmentId: { type: "string" },
     revisedText: { type: "string" },
@@ -1817,6 +2286,30 @@ function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">) {
     },
   };
 }
+
+const articleJsonSchema = {
+  name: "transcript_article",
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      article: { type: "string", minLength: 100 },
+      chapters: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            title: { type: "string" },
+            anchorSegmentId: { type: "string" },
+          },
+          required: ["title", "anchorSegmentId"],
+        },
+      },
+    },
+    required: ["article", "chapters"],
+  },
+};
 
 const summaryJsonSchema = {
   name: "transcript_summary",
@@ -1888,6 +2381,81 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       (item): item is { segmentId: string; revisedText: string; kind: "revision" | "question"; note: string | null } =>
         Boolean(item)
     );
+}
+
+function parseArticleRevisionResponse(content: string, segments: RevisionSegment[], logger?: RevisionRetryLogger): RevisionArticleResult {
+  const parsed = parseJsonObject(content, logger);
+  return normalizeArticleRevisionResult(parsed, segments, content);
+}
+
+function normalizeArticleRevisionResult(
+  parsed: Record<string, unknown>,
+  segments: RevisionSegment[],
+  rawContentForError: string
+): RevisionArticleResult {
+  const article =
+    typeof parsed.article === "string"
+      ? parsed.article.trim()
+      : typeof parsed.text === "string"
+        ? parsed.text.trim()
+        : typeof parsed.content === "string"
+          ? parsed.content.trim()
+          : "";
+  if (!article) {
+    throw new LlmJsonRecoveryError(rawContentForError, "解析结果缺少 article 字段");
+  }
+
+  const segmentIds = new Set(segments.map((segment) => segment.id));
+  const fallbackAnchor = segments[0]?.id ?? "";
+  const chapters = Array.isArray(parsed.chapters)
+    ? parsed.chapters
+        .map((item) => {
+          if (!item || typeof item !== "object") {
+            return null;
+          }
+          const record = item as Record<string, unknown>;
+          const rawTitle = typeof record.title === "string" ? record.title.trim() : "";
+          if (!rawTitle) {
+            return null;
+          }
+          const rawAnchor = typeof record.anchorSegmentId === "string" ? record.anchorSegmentId : "";
+          return {
+            title: normalizeArticleChapterTitle(rawTitle),
+            anchorSegmentId: segmentIds.has(rawAnchor) ? rawAnchor : fallbackAnchor,
+          };
+        })
+        .filter((item): item is RevisionArticleResult["chapters"][number] => Boolean(item && item.anchorSegmentId))
+    : [];
+
+  return {
+    article,
+    chapters: limitArticleChapters(chapters.length > 0 ? chapters : buildFallbackArticleChapters(segments)),
+  };
+}
+
+function normalizeArticleChapterTitle(title: string) {
+  const clean = title.replace(/^#+\s*/, "").trim();
+  return `## ${clean || "整理稿"}`;
+}
+
+function buildFallbackArticleChapters(segments: RevisionSegment[]) {
+  const first = segments[0];
+  return first ? [{ title: "## 正文", anchorSegmentId: first.id }] : [];
+}
+
+function limitArticleChapters(chapters: RevisionArticleResult["chapters"]) {
+  if (chapters.length <= 8) {
+    return chapters;
+  }
+  const selected = new Map<number, RevisionArticleResult["chapters"][number]>();
+  for (let i = 0; i < 8; i += 1) {
+    const index = Math.round((i * (chapters.length - 1)) / 7);
+    selected.set(index, chapters[index]);
+  }
+  return [...selected.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, chapter]) => chapter)
+    .filter((chapter): chapter is RevisionArticleResult["chapters"][number] => Boolean(chapter));
 }
 
 function parseSummaryResponse(content: string, logger?: RevisionRetryLogger): SummaryResult {
@@ -2042,6 +2610,88 @@ function parseDiff(value: string | null): RevisionDiffItem[] {
   }
 }
 
+function parseRevisionDiffPayload(value: string | null): RevisionDiffPayload {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (isRevisionArticleResult(parsed)) {
+      return parsed;
+    }
+    return Array.isArray(parsed) ? (parsed as RevisionDiffItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isRevisionArticleResult(value: unknown): value is RevisionArticleResult {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      typeof (value as Record<string, unknown>).article === "string" &&
+      Array.isArray((value as Record<string, unknown>).chapters)
+  );
+}
+
+function collectRevisionDiffPayload(
+  payload: RevisionDiffPayload,
+  fallbackSegments: RevisionSegment[],
+  outputFormat: RevisionOutputFormat,
+  diffItems: RevisionDiffItem[],
+  articleResults: RevisionArticleResult[]
+) {
+  if (outputFormat === "article") {
+    articleResults.push(toArticleRevisionResult(payload, fallbackSegments));
+    return;
+  }
+  diffItems.push(...toRevisionDiffItems(payload));
+}
+
+function toRevisionDiffItems(payload: RevisionDiffPayload): RevisionDiffItem[] {
+  return Array.isArray(payload) ? payload : [];
+}
+
+function toArticleRevisionResult(payload: RevisionDiffPayload, fallbackSegments: RevisionSegment[]): RevisionArticleResult {
+  if (isRevisionArticleResult(payload)) {
+    return {
+      article: payload.article.trim(),
+      chapters: limitArticleChapters(
+        payload.chapters
+          .map((chapter) => ({
+            title: normalizeArticleChapterTitle(chapter.title),
+            anchorSegmentId: chapter.anchorSegmentId,
+          }))
+          .filter((chapter) => Boolean(chapter.anchorSegmentId))
+      ),
+    };
+  }
+
+  return {
+    article: payload
+      .filter((item) => item.kind !== "question")
+      .map((item) => item.revisedText)
+      .join("\n\n"),
+    chapters: buildFallbackArticleChapters(fallbackSegments),
+  };
+}
+
+function mergeArticleRevisionResults(
+  results: RevisionArticleResult[],
+  fallbackSegments: RevisionSegment[]
+): RevisionArticleResult {
+  const article = results
+    .map((item) => item.article.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const chapters = limitArticleChapters(results.flatMap((item) => item.chapters));
+  return {
+    article,
+    chapters: chapters.length > 0 ? chapters : buildFallbackArticleChapters(fallbackSegments),
+  };
+}
+
 function parseHallucinationSegments(
   value: string | null
 ): Array<{ segmentId?: string; start: number; end: number; severity: "low" | "medium" | "high" }> {
@@ -2141,7 +2791,7 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     model: revision.model,
     llmProfileId: revision.llmProfileId ?? null,
     llmProfileLabel: revision.llmProfileLabel ?? null,
-    diff: parseDiff(revision.diff),
+    diff: parseRevisionDiffPayload(revision.diff),
     contentJson: parseResultJson(revision.contentJson ?? revision.resultJson),
     resultJson: parseResultJson(revision.resultJson),
     hallucinationSegments: parseHallucinationSegments(revision.hallucinationSegmentsJson),
@@ -2169,7 +2819,7 @@ function serializeRevisionBatch(batch: typeof transcriptRevisionBatches.$inferSe
     segmentStartId: batch.segmentStartId,
     segmentEndId: batch.segmentEndId,
     status: batch.status,
-    resultDiff: parseDiff(batch.resultDiffJson),
+    resultDiff: parseRevisionDiffPayload(batch.resultDiffJson),
     partialContent: batch.partialContent ?? null,
     tokensUsed: batch.tokensUsed ?? null,
     promptTokens: batch.promptTokens ?? null,
@@ -2181,3 +2831,10 @@ function serializeRevisionBatch(batch: typeof transcriptRevisionBatches.$inferSe
     createdAt: batch.createdAt,
   };
 }
+
+export const revisionPromptTestUtils = {
+  buildSystemPrompt,
+  revisionJsonSchema,
+  parseArticleRevisionResponse,
+  parseRevisionResponse,
+};

@@ -3,12 +3,21 @@ import { useMemo, useState, type ReactNode } from "react";
 import type {
   RevisionEstimate,
   TranscriptRevision,
+  TranscriptRevisionArticle,
   TranscriptRevisionDiffItem,
   TranscriptSummaryResult,
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
+function isRevisionArticleDiff(diff: TranscriptRevision["diff"]): diff is TranscriptRevisionArticle {
+  return !Array.isArray(diff) && typeof diff.article === "string" && Array.isArray(diff.chapters);
+}
+
+function getRevisionDiffItems(revision: TranscriptRevision): TranscriptRevisionDiffItem[] {
+  return Array.isArray(revision.diff) ? revision.diff : [];
+}
 
 export function RevisionCompareView({
   revision,
@@ -88,12 +97,16 @@ function DiffResultView({
   ) => void;
   onApply: (revision: TranscriptRevision) => void;
 }) {
-  const diff = revision.diff;
+  const diff = getRevisionDiffItems(revision);
   const changedItems = diff.filter((item) => item.originalText !== item.revisedText);
   const unchangedItems = diff.filter((item) => item.originalText === item.revisedText);
   const [showUnchanged, setShowUnchanged] = useState(false);
   const visibleItems = useMemo(() => (showUnchanged ? diff : changedItems), [changedItems, diff, showUnchanged]);
   const acceptedCount = diff.filter((item) => item.accepted === true).length;
+
+  if (isRevisionArticleDiff(revision.diff)) {
+    return <ArticleResultView revision={revision} />;
+  }
 
   return (
     <div className="flex h-[calc(100dvh-178px)] min-h-[520px] flex-col">
@@ -166,6 +179,29 @@ function DiffResultView({
   );
 }
 
+function ArticleResultView({ revision }: { revision: TranscriptRevision }) {
+  const article = isRevisionArticleDiff(revision.diff) ? revision.diff : null;
+  if (!article) {
+    return <p className="p-4 text-sm text-muted-foreground">暂无整理稿内容。</p>;
+  }
+
+  return (
+    <div className="h-[calc(100dvh-178px)] min-h-[520px] overflow-auto p-4">
+      <article className="whitespace-pre-wrap text-base leading-7">{article.article}</article>
+      {article.chapters.length > 0 && (
+        <aside className="mt-4 border-t pt-4">
+          <h3 className="text-sm font-medium">章节</h3>
+          <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+            {article.chapters.map((chapter) => (
+              <li key={`${chapter.anchorSegmentId}-${chapter.title}`}>{chapter.title}</li>
+            ))}
+          </ul>
+        </aside>
+      )}
+    </div>
+  );
+}
+
 function QuestionResultView({
   revision,
   busy,
@@ -180,7 +216,7 @@ function QuestionResultView({
   ) => void;
   onApply: (revision: TranscriptRevision) => void;
 }) {
-  const questions = revision.diff;
+  const questions = getRevisionDiffItems(revision);
   const acceptedCount = questions.filter((item) => item.accepted === true).length;
 
   return (

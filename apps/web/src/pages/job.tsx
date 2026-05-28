@@ -21,6 +21,8 @@ import type {
   PromptTemplate,
   TranscriptJob,
   TranscriptChapter,
+  TranscriptRevisionArticle,
+  TranscriptRevisionDiffItem,
   ProjectTerm,
   TranscriptRevision,
   TranscriptSegment,
@@ -172,6 +174,14 @@ type EstimateRequest = {
   templateId?: string;
   profileId?: string | null;
 };
+
+function isRevisionArticleDiff(diff: TranscriptRevision["diff"]): diff is TranscriptRevisionArticle {
+  return !Array.isArray(diff) && typeof diff.article === "string" && Array.isArray(diff.chapters);
+}
+
+function getRevisionDiffItems(revision: TranscriptRevision): TranscriptRevisionDiffItem[] {
+  return Array.isArray(revision.diff) ? revision.diff : [];
+}
 
 export function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -334,7 +344,7 @@ export function JobPage() {
       }
       source?.close();
     };
-  }, [id, queryClient, selectedRevisionId, selectedRevisionStatus]);
+  }, [id, jobQuery.data?.mediaName, queryClient, selectedRevisionId, selectedRevisionStatus]);
 
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
@@ -547,7 +557,8 @@ export function JobPage() {
 
   const applyRevisionMutation = useMutation({
     mutationFn: async (revision: TranscriptRevision) => {
-      const changedItems = revision.diff.filter((item) => item.originalText !== item.revisedText);
+      const diffItems = getRevisionDiffItems(revision);
+      const changedItems = diffItems.filter((item) => item.originalText !== item.revisedText);
       const acceptedCount = changedItems.filter((item) => item.accepted === true).length;
 
       if (acceptedCount === 0 && changedItems.length > 0) {
@@ -613,11 +624,13 @@ export function JobPage() {
   });
 
   const selectedRevisionMode = selectedRevision?.mode as string | undefined;
+  const selectedRevisionDiffItems = selectedRevision ? getRevisionDiffItems(selectedRevision) : [];
   const selectedRevisionCanApply =
-    selectedRevisionMode === "verbatim" || selectedRevisionMode === "polished" || selectedRevisionMode === "fluent";
+    (selectedRevisionMode === "verbatim" || selectedRevisionMode === "polished" || selectedRevisionMode === "fluent") &&
+    selectedRevisionDiffItems.length > 0;
   const selectedRevisionChangedCount =
-    selectedRevision?.diff.filter((item) => item.originalText !== item.revisedText).length ?? 0;
-  const selectedRevisionAcceptedCount = selectedRevision?.diff.filter((item) => item.accepted === true).length ?? 0;
+    selectedRevisionDiffItems.filter((item) => item.originalText !== item.revisedText).length;
+  const selectedRevisionAcceptedCount = selectedRevisionDiffItems.filter((item) => item.accepted === true).length;
   const selectedRevisionApplyLabel = selectedRevisionAcceptedCount > 0 ? "应用修订" : "应用全部修订";
   const selectedRevisionApplyTitle =
     selectedRevisionAcceptedCount > 0
@@ -1805,7 +1818,40 @@ function PartialRevisionPreview({
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
 }) {
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
-  const items = revision.diff.filter((item) => item.kind !== "question");
+  const articleDiff = isRevisionArticleDiff(revision.diff) ? revision.diff : null;
+  if (articleDiff) {
+    return (
+      <div className="rounded-md border bg-background">
+        <div className="border-b px-3 py-2 text-sm font-medium">已完成批次结果预览</div>
+        <div className="max-h-[520px] overflow-auto p-3">
+          <article className="whitespace-pre-wrap text-sm leading-7">{articleDiff.article}</article>
+          {articleDiff.chapters.length > 0 && (
+            <aside className="mt-4 border-t pt-3">
+              <h3 className="text-sm font-medium">章节</h3>
+              <ul className="mt-2 space-y-1">
+                {articleDiff.chapters.map((chapter) => {
+                  const segment = segmentById.get(chapter.anchorSegmentId);
+                  return (
+                    <li key={`${chapter.anchorSegmentId}-${chapter.title}`}>
+                      <button
+                        type="button"
+                        className="text-left text-sm text-primary hover:underline"
+                        onClick={() => onJumpToSegment(chapter.anchorSegmentId, segment?.startMs, "doubt", chapter.title)}
+                      >
+                        {chapter.title}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </aside>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const items = getRevisionDiffItems(revision).filter((item) => item.kind !== "question");
   if (items.length === 0) {
     return null;
   }
@@ -1879,7 +1925,7 @@ function ContinuousRevisionArticle({
             重试失败批次
           </Button>
         </div>
-        {revision.mode !== "summary" && revision.diff.length > 0 && (
+        {revision.mode !== "summary" && (isRevisionArticleDiff(revision.diff) || getRevisionDiffItems(revision).length > 0) && (
           <PartialRevisionPreview revision={revision} segments={segments} onJumpToSegment={onJumpToSegment} />
         )}
       </div>
@@ -1888,7 +1934,8 @@ function ContinuousRevisionArticle({
 
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   const hallucinationBySegmentId = new Map((revision.hallucinationSegments ?? []).map((item) => [item.segmentId, item]));
-  const items = revision.diff.filter((item) => item.kind !== "question");
+  const articleDiff = isRevisionArticleDiff(revision.diff) ? revision.diff : null;
+  const items = getRevisionDiffItems(revision).filter((item) => item.kind !== "question");
   const summaryText = revision.mode === "summary" ? revisionToPlainText(revision) : "";
   const articleStyle: CSSProperties = {
     fontSize: toolbar.fontSize,
@@ -1904,6 +1951,43 @@ function ContinuousRevisionArticle({
       <article className={cn(articleClassName, "whitespace-pre-wrap")} style={articleStyle}>
         {renderHighlightedText(text, toolbar.searchQuery)}
       </article>
+    );
+  }
+  if (articleDiff && revision.mode !== "doubts") {
+    const text = toolbar.plainText ? stripMarkdownFormatting(articleDiff.article) : articleDiff.article;
+    return (
+      <div
+        className={cn(
+          articleClassName,
+          "grid gap-4 lg:grid-cols-[minmax(0,1fr)_240px]"
+        )}
+        style={articleStyle}
+      >
+        <article className="whitespace-pre-wrap leading-7">
+          {renderHighlightedText(text, toolbar.searchQuery)}
+        </article>
+        {articleDiff.chapters.length > 0 && (
+          <aside className="border-t pt-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+            <h3 className="text-sm font-medium">章节</h3>
+            <ul className="mt-2 space-y-1">
+              {articleDiff.chapters.map((chapter) => {
+                const segment = segmentById.get(chapter.anchorSegmentId);
+                return (
+                  <li key={`${chapter.anchorSegmentId}-${chapter.title}`}>
+                    <button
+                      type="button"
+                      className="w-full rounded px-2 py-1 text-left text-sm text-primary hover:bg-accent"
+                      onClick={() => onJumpToSegment(chapter.anchorSegmentId, segment?.startMs, "doubt", chapter.title)}
+                    >
+                      {chapter.title}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+        )}
+      </div>
     );
   }
   if (items.length === 0) {
@@ -2415,7 +2499,7 @@ function FrequentTermsPanel({
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
 }) {
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
-  const doubtItems = (doubtRevision?.diff ?? []).filter((item) => item.kind === "question");
+  const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
   const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
   const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
   return (
@@ -3115,7 +3199,10 @@ function revisionToPlainText(revision: TranscriptRevision) {
   if (revision.mode === "summary") {
     return revisionToMarkdown(revision).replace(/^# .+\n\n/, "");
   }
-  return revision.diff
+  if (isRevisionArticleDiff(revision.diff)) {
+    return revision.diff.article;
+  }
+  return getRevisionDiffItems(revision)
     .filter((item) => item.kind !== "question")
     .map((item) => item.revisedText)
     .join("\n\n");
@@ -3143,7 +3230,13 @@ function revisionToMarkdown(revision: TranscriptRevision) {
       : "暂无";
     return `${title}\n\n## 全文概要\n\n${result.overview}\n\n${chapters}\n\n## 要点回顾\n\n${keyPoints}\n\n## 待办事项\n\n${actionItems}\n\n## 专业术语\n\n${terms}\n`;
   }
-  const rows = revision.diff.map((item, index) => {
+  if (isRevisionArticleDiff(revision.diff)) {
+    const chapters = revision.diff.chapters.length
+      ? `\n\n## 章节\n\n${revision.diff.chapters.map((chapter) => `- ${chapter.title}`).join("\n")}`
+      : "";
+    return `${title}\n\n${revision.diff.article}${chapters}\n`;
+  }
+  const rows = getRevisionDiffItems(revision).map((item, index) => {
     if (revision.mode === "doubts") {
       return `## 疑点 ${index + 1}\n\n原文：${item.originalText}\n\n建议：${item.revisedText}\n\n说明：${item.note ?? "无"}\n`;
     }

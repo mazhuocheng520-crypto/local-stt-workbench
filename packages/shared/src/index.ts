@@ -138,6 +138,21 @@ export const transcriptRevisionDiffItemSchema = z.object({
   note: z.string().nullable().optional(),
 });
 
+export const transcriptRevisionArticleSchema = z.object({
+  article: z.string(),
+  chapters: z.array(
+    z.object({
+      title: z.string(),
+      anchorSegmentId: z.string().uuid(),
+    })
+  ),
+});
+
+export const transcriptRevisionDiffSchema = z.union([
+  z.array(transcriptRevisionDiffItemSchema),
+  transcriptRevisionArticleSchema,
+]);
+
 export const transcriptSummaryResultSchema = z.object({
   overview: z.string(),
   chapters: z.array(transcriptChapterSchema),
@@ -160,7 +175,7 @@ export const transcriptRevisionBatchSchema = z.object({
   segmentStartId: z.string().uuid(),
   segmentEndId: z.string().uuid(),
   status: transcriptRevisionBatchStatusSchema,
-  resultDiff: z.array(transcriptRevisionDiffItemSchema).optional().default([]),
+  resultDiff: transcriptRevisionDiffSchema.optional().default([]),
   partialContent: z.string().nullable().optional().default(null),
   tokensUsed: z.number().int().nonnegative().nullable().optional().default(null),
   promptTokens: z.number().int().nonnegative().nullable().optional().default(null),
@@ -183,7 +198,7 @@ export const transcriptRevisionSchema = z.object({
   model: z.string(),
   llmProfileId: z.string().uuid().nullable().optional().default(null),
   llmProfileLabel: z.string().nullable().optional().default(null),
-  diff: z.array(transcriptRevisionDiffItemSchema),
+  diff: transcriptRevisionDiffSchema,
   contentJson: transcriptRevisionResultSchema,
   resultJson: transcriptRevisionResultSchema,
   hallucinationSegments: z.array(hallucinationSegmentSchema).optional().default([]),
@@ -575,6 +590,8 @@ export type LlmProviderKind = z.infer<typeof llmProviderKindSchema>;
 export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
 export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffItemSchema>;
+export type TranscriptRevisionArticle = z.infer<typeof transcriptRevisionArticleSchema>;
+export type TranscriptRevisionDiff = z.infer<typeof transcriptRevisionDiffSchema>;
 export type TranscriptSummaryResult = z.infer<typeof transcriptSummaryResultSchema>;
 export type HallucinationSegment = z.infer<typeof hallucinationSegmentSchema>;
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
