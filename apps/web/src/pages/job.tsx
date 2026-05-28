@@ -26,6 +26,7 @@ import type {
   TranscriptSegment,
   TranscriptRevisionMode,
   TranscriptSummaryResult,
+  LlmProfile,
 } from "@local-stt/shared";
 import WaveSurfer from "wavesurfer.js";
 import { Link, useParams } from "react-router-dom";
@@ -84,6 +85,7 @@ import {
   getObsidianConfig,
   listProjectTerms,
   listJobRevisions,
+  listLlmProfiles,
   updateSegmentMark,
   updateSegment,
   updateRevisionDiff,
@@ -167,6 +169,7 @@ type EstimateRequest = {
   mode: TranscriptRevisionMode;
   confirm: boolean;
   templateId?: string;
+  profileId?: string | null;
 };
 
 export function JobPage() {
@@ -191,6 +194,7 @@ export function JobPage() {
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
+  const [selectedLlmProfileId, setSelectedLlmProfileId] = useState(() => safeReadStorage("workbench.lastUsedProfileId") ?? "");
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
   const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
   const [frequentThreshold, setFrequentThreshold] = useState(5);
@@ -247,6 +251,11 @@ export function JobPage() {
     queryFn: listPromptTemplates,
     enabled: jobQuery.data?.status === "succeeded",
   });
+  const llmProfilesQuery = useQuery({
+    queryKey: ["llm-profiles"],
+    queryFn: listLlmProfiles,
+    enabled: jobQuery.data?.status === "succeeded",
+  });
   const obsidianConfigQuery = useQuery({
     queryKey: ["obsidian-config"],
     queryFn: getObsidianConfig,
@@ -255,6 +264,8 @@ export function JobPage() {
 
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
+  const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
+  const defaultLlmProfile = llmProfiles.find((profile) => profile.isDefault) ?? null;
   const revisionsByMode = useMemo(() => {
     const map = new Map<TranscriptRevisionMode, TranscriptRevision>();
     for (const revision of revisionsQuery.data ?? []) {
@@ -441,7 +452,7 @@ export function JobPage() {
   });
 
   const estimateMutation = useMutation({
-    mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode),
+    mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode, request.profileId),
     onMutate: () => toast({ tone: "info", message: "正在估算 AI 整理费用，通常几秒内完成。" }),
     onSuccess: (_estimate, request) => {
       if (request.confirm) {
@@ -454,8 +465,8 @@ export function JobPage() {
   });
 
   const fullRevisionMutation = useMutation({
-    mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string }) =>
-      createFullRevision(id!, input.mode, input.templateId),
+    mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string; profileId?: string | null }) =>
+      createFullRevision(id!, input.mode, input.templateId, input.profileId),
     onMutate: () => toast({ tone: "info", message: "正在创建 AI 整理任务，完成后会自动刷新。" }),
     onSuccess: async () => {
       setEstimateOpen(false);
@@ -466,8 +477,8 @@ export function JobPage() {
   });
 
   const segmentRevisionMutation = useMutation({
-    mutationFn: (input: { segmentId: string; mode: Exclude<TranscriptRevisionMode, "summary"> }) =>
-      createSegmentRevision(input.segmentId, input.mode),
+    mutationFn: (input: { segmentId: string; mode: Exclude<TranscriptRevisionMode, "summary">; profileId?: string | null }) =>
+      createSegmentRevision(input.segmentId, input.mode, input.profileId),
     onMutate: () => toast({ tone: "info", message: "正在整理这一段，通常 10 秒内完成。" }),
     onSuccess: async () => {
       setSegmentRevisionTarget(null);
@@ -554,9 +565,9 @@ export function JobPage() {
       setSelectedAiMode(mode);
       setPendingRevisionMode(mode);
       setPendingTemplateId(templateId ?? null);
-      estimateMutation.mutate({ mode, confirm, templateId });
+      estimateMutation.mutate({ mode, confirm, templateId, profileId: selectedLlmProfileId || null });
     },
-    [estimateMutation]
+    [estimateMutation, selectedLlmProfileId]
   );
   const togglePlayback = useCallback(() => {
     const audio = audioRef.current;
@@ -727,6 +738,19 @@ export function JobPage() {
   useEffect(() => {
     safeWriteStorage("workbench.showProjectTermMarks", showProjectTermMarks ? "true" : "false");
   }, [showProjectTermMarks]);
+
+  useEffect(() => {
+    safeWriteStorage("workbench.lastUsedProfileId", selectedLlmProfileId);
+  }, [selectedLlmProfileId]);
+
+  useEffect(() => {
+    if (!selectedLlmProfileId || llmProfiles.length === 0) {
+      return;
+    }
+    if (!llmProfiles.some((profile) => profile.id === selectedLlmProfileId)) {
+      setSelectedLlmProfileId("");
+    }
+  }, [llmProfiles, selectedLlmProfileId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1297,7 +1321,7 @@ export function JobPage() {
                   <h2 className="text-base font-medium">AI 整理结果</h2>
                   <p className="text-xs text-muted-foreground">
                     {selectedRevision
-                      ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}`
+                      ? `${formatRevisionModeName(selectedRevision.mode)} · ${formatJobStatusName(selectedRevision.status)}${selectedRevision.llmProfileLabel ? ` · 用 ${selectedRevision.llmProfileLabel}` : ""}`
                       : "还没有生成整理稿"}
                   </p>
                 </div>
@@ -1384,6 +1408,25 @@ export function JobPage() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  模型：
+                  <select
+                    className="h-9 max-w-[260px] rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary/40"
+                    value={selectedLlmProfileId}
+                    disabled={llmProfilesQuery.isLoading || llmProfiles.length === 0}
+                    onChange={(event) => setSelectedLlmProfileId(event.target.value)}
+                  >
+                    <option value="">
+                      默认：{defaultLlmProfile ? formatLlmProfileOption(defaultLlmProfile) : "设置页默认服务"}
+                    </option>
+                    {llmProfiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.isDefault ? "★ " : ""}
+                        {formatLlmProfileOption(profile)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <Button
                   type="button"
                   size="sm"
@@ -1465,7 +1508,13 @@ export function JobPage() {
             estimate={estimateMutation.data}
             busy={fullRevisionMutation.isPending}
             onCancel={() => setEstimateOpen(false)}
-            onConfirm={() => fullRevisionMutation.mutate({ mode: pendingRevisionMode, templateId: pendingTemplateId ?? undefined })}
+            onConfirm={() =>
+              fullRevisionMutation.mutate({
+                mode: pendingRevisionMode,
+                templateId: pendingTemplateId ?? undefined,
+                profileId: selectedLlmProfileId || null,
+              })
+            }
           />
         </Suspense>
       )}
@@ -1473,7 +1522,7 @@ export function JobPage() {
         <SegmentRevisionModeDialog
           busy={segmentRevisionMutation.isPending}
           onClose={() => setSegmentRevisionTarget(null)}
-          onSelect={(mode) => segmentRevisionMutation.mutate({ segmentId: segmentRevisionTarget, mode })}
+          onSelect={(mode) => segmentRevisionMutation.mutate({ segmentId: segmentRevisionTarget, mode, profileId: selectedLlmProfileId || null })}
         />
       )}
     </div>
@@ -2751,6 +2800,10 @@ function formatProviderName(provider: string) {
     return "本地 Whisper";
   }
   return provider;
+}
+
+function formatLlmProfileOption(profile: LlmProfile) {
+  return `${profile.name} (${profile.providerKind}/${profile.model || "未填模型"})`;
 }
 
 function formatRevisionModeName(mode: string) {
