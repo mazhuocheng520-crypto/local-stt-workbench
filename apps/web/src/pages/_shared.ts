@@ -75,6 +75,9 @@ export function formatJobStatusName(status: string) {
   if (status === "running") {
     return "转写中";
   }
+  if (status === "cancelled") {
+    return "已取消";
+  }
   if (status === "pending") {
     return "等待中";
   }

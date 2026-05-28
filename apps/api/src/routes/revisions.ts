@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   applyRevision,
   acceptHallucinationSegment,
+  cancelRevision,
   createFullRevision,
   createSegmentRevision,
   estimateJobRevision,
@@ -92,6 +93,18 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
   app.get("/api/revisions/:id", async (request) => {
     const params = idParamsSchema.parse(request.params);
     return getRevision(params.id);
+  });
+
+  app.post("/api/revisions/:id/cancel", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const revision = cancelRevision(params.id);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: revision.id,
+      changes: { status: revision.status },
+    });
+    return revision;
   });
 
   app.patch("/api/revisions/:id/diff", async (request) => {

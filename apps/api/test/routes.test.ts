@@ -319,7 +319,45 @@ describe("api routes", () => {
 
     const revision = await app.inject({ method: "GET", url: `/api/revisions/${ids.revisionId}` });
     expect(revision.statusCode).toBe(200);
-    expect(revision.json()).toMatchObject({ id: ids.revisionId, status: "succeeded" });
+    expect(revision.json()).toMatchObject({ id: ids.revisionId, status: "succeeded", progressPercent: 0 });
+
+    const pendingRevisionId = randomUUID();
+    db.insert(schema.transcriptRevisions)
+      .values({
+        id: pendingRevisionId,
+        jobId: ids.jobId,
+        scope: "full",
+        mode: "polished",
+        targetSegmentId: null,
+        status: "pending",
+        provider: "test",
+        model: "test-model",
+        diff: JSON.stringify([]),
+        contentJson: null,
+        resultJson: null,
+        hallucinationSegmentsJson: null,
+        progressPercent: 25,
+        progressStep: "调用 LLM 第 1/2 批",
+        progressDetail: JSON.stringify({ totalBatches: 2, completedBatches: 0, currentBatch: 1 }),
+        estimatedRemainingSeconds: 120,
+        cancelledAt: null,
+        tokensUsed: null,
+        estimatedCost: 0.01,
+        finalCost: null,
+        errorMessage: null,
+        createdAt: new Date().toISOString(),
+        finishedAt: null,
+      })
+      .run();
+    const cancelRevision = await app.inject({ method: "POST", url: `/api/revisions/${pendingRevisionId}/cancel` });
+    expect(cancelRevision.statusCode).toBe(200);
+    expect(cancelRevision.json()).toMatchObject({
+      id: pendingRevisionId,
+      status: "cancelled",
+      progressStep: "已取消",
+      estimatedRemainingSeconds: 0,
+    });
+    expect(cancelRevision.json<{ cancelledAt: string | null }>().cancelledAt).toEqual(expect.any(String));
 
     const updateDiff = await app.inject({
       method: "PATCH",

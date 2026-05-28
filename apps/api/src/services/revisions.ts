@@ -127,6 +127,11 @@ export function createFullRevision(
       estimatedCost: estimate.estimatedCost,
       finalCost: null,
       errorMessage: null,
+      progressPercent: 0,
+      progressStep: null,
+      progressDetail: null,
+      estimatedRemainingSeconds: null,
+      cancelledAt: null,
       createdAt: timestamp,
       finishedAt: null,
     })
@@ -206,6 +211,11 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
       estimatedCost: estimateCost(activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens),
       finalCost: null,
       errorMessage: null,
+      progressPercent: 0,
+      progressStep: null,
+      progressDetail: null,
+      estimatedRemainingSeconds: null,
+      cancelledAt: null,
       createdAt: timestamp,
       finishedAt: null,
     })
@@ -235,6 +245,27 @@ export function getRevision(revisionId: string) {
     throw notFound("AI 整理任务不存在");
   }
   return serializeRevision(revision);
+}
+
+export function cancelRevision(revisionId: string) {
+  const revision = getStoredRevision(revisionId);
+  if (revision.status === "succeeded" || revision.status === "failed" || revision.status === "cancelled") {
+    return serializeRevision(revision);
+  }
+  const timestamp = nowIso();
+  db.update(transcriptRevisions)
+    .set({
+      status: "cancelled",
+      cancelledAt: timestamp,
+      progressStep: "已取消",
+      progressDetail: JSON.stringify({ currentStep: "已取消", completedSteps: [], pendingSteps: [] }),
+      estimatedRemainingSeconds: 0,
+      errorMessage: null,
+      finishedAt: timestamp,
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+  return getRevision(revisionId);
 }
 
 export function updateRevisionDiff(
@@ -286,18 +317,33 @@ async function runRevision(revisionId: string, customPrompt: string | null = nul
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
 
+  try {
+    ensureRevisionNotCancelled(revisionId);
+  } catch (error) {
+    if (error instanceof RevisionCancelledError) {
+      markRevisionCancelled(revisionId);
+      return;
+    }
+    throw error;
+  }
+
   db.update(transcriptRevisions)
-    .set({ status: "running", errorMessage: null })
+    .set({ status: "running", errorMessage: null, progressPercent: 5, progressStep: "准备数据", estimatedRemainingSeconds: null })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
 
   try {
+    updateRevisionProgress(revisionId, 5, "准备数据", { currentStep: "准备数据", completedSteps: [], pendingSteps: ["分批", "调用 LLM", "解析 JSON", "AI 自检", "保存"] });
     if (mode === "summary") {
       await runSummaryRevision(revisionId, revision.jobId, logger);
     } else {
       await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger);
     }
   } catch (error) {
+    if (error instanceof RevisionCancelledError) {
+      markRevisionCancelled(revisionId);
+      return;
+    }
     db.update(transcriptRevisions)
       .set({
         status: "failed",
@@ -329,8 +375,22 @@ async function runTextRevision(
   let totalTokens = 0;
   let promptTokens = 0;
   let completionTokens = 0;
+  const batchDurationsSec: number[] = [];
+  const defaultBatchSeconds = readRecentBatchSeconds(mode) ?? 120;
+
+  ensureRevisionNotCancelled(revisionId);
+  updateRevisionProgress(revisionId, 10, "分批", buildProgressDetail(batches.length, 0, null, batchDurationsSec), estimateRemainingSeconds(batches.length, 0, batchDurationsSec, defaultBatchSeconds));
 
   for (let index = 0; index < batches.length; index += 1) {
+    ensureRevisionNotCancelled(revisionId);
+    const startedAt = Date.now();
+    updateRevisionProgress(
+      revisionId,
+      Math.floor(10 + (index / Math.max(1, batches.length)) * 70),
+      `调用 LLM 第 ${index + 1}/${batches.length} 批`,
+      buildProgressDetail(batches.length, index, index + 1, batchDurationsSec),
+      estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds)
+    );
     try {
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
@@ -353,10 +413,16 @@ async function runTextRevision(
       totalTokens += result.tokensUsed ?? 0;
       promptTokens += result.promptTokens ?? 0;
       completionTokens += result.completionTokens ?? 0;
+      batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
     } catch (error) {
       throw new Error(`第 ${index + 1} 批 AI 整理失败：${normalizeLlmError(error)}`);
     }
   }
+
+  ensureRevisionNotCancelled(revisionId);
+  updateRevisionProgress(revisionId, 85, "解析 JSON", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 20);
+  updateRevisionProgress(revisionId, 90, "AI 自检", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 10);
+  updateRevisionProgress(revisionId, 95, "保存结果", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 5);
 
   const finalCost =
     promptTokens > 0 || completionTokens > 0
@@ -371,6 +437,10 @@ async function runTextRevision(
       resultJson: null,
       tokensUsed: totalTokens || null,
       finalCost,
+      progressPercent: 100,
+      progressStep: "完成",
+      progressDetail: JSON.stringify(buildProgressDetail(batches.length, batches.length, null, batchDurationsSec)),
+      estimatedRemainingSeconds: 0,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisions.id, revisionId))
@@ -393,8 +463,22 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   let totalTokens = 0;
   let promptTokens = 0;
   let completionTokens = 0;
+  const batchDurationsSec: number[] = [];
+  const defaultBatchSeconds = readRecentBatchSeconds("summary") ?? 120;
+
+  ensureRevisionNotCancelled(revisionId);
+  updateRevisionProgress(revisionId, 10, "分批", buildProgressDetail(batches.length, 0, null, batchDurationsSec), estimateRemainingSeconds(batches.length, 0, batchDurationsSec, defaultBatchSeconds));
 
   for (let index = 0; index < batches.length; index += 1) {
+    ensureRevisionNotCancelled(revisionId);
+    const startedAt = Date.now();
+    updateRevisionProgress(
+      revisionId,
+      Math.floor(10 + (index / Math.max(1, batches.length)) * 70),
+      `调用 LLM 第 ${index + 1}/${batches.length} 批`,
+      buildProgressDetail(batches.length, index, index + 1, batchDurationsSec),
+      estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds)
+    );
     try {
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
@@ -415,13 +499,17 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
       totalTokens += result.tokensUsed ?? 0;
       promptTokens += result.promptTokens ?? 0;
       completionTokens += result.completionTokens ?? 0;
+      batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
     } catch (error) {
       throw new Error(`第 ${index + 1} 批总结归纳失败：${normalizeLlmError(error)}`);
     }
   }
 
+  ensureRevisionNotCancelled(revisionId);
+  updateRevisionProgress(revisionId, 85, "解析 JSON", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 20);
   const summary = mergeSummaries(summaries);
   const job = requireJob(jobId);
+  updateRevisionProgress(revisionId, 95, "保存结果", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 5);
   db.update(mediaFiles)
     .set({
       summaryJson: JSON.stringify(summary),
@@ -443,10 +531,119 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
       resultJson: JSON.stringify(summary),
       tokensUsed: totalTokens || null,
       finalCost,
+      progressPercent: 100,
+      progressStep: "完成",
+      progressDetail: JSON.stringify(buildProgressDetail(batches.length, batches.length, null, batchDurationsSec)),
+      estimatedRemainingSeconds: 0,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+}
+
+class RevisionCancelledError extends Error {
+  constructor() {
+    super("AI 整理已取消");
+  }
+}
+
+function ensureRevisionNotCancelled(revisionId: string) {
+  const revision = getStoredRevision(revisionId);
+  if (revision.cancelledAt || revision.status === "cancelled") {
+    throw new RevisionCancelledError();
+  }
+}
+
+function markRevisionCancelled(revisionId: string) {
+  const timestamp = nowIso();
+  db.update(transcriptRevisions)
+    .set({
+      status: "cancelled",
+      cancelledAt: timestamp,
+      progressStep: "已取消",
+      progressDetail: JSON.stringify({ currentStep: "已取消", completedSteps: [], pendingSteps: [] }),
+      estimatedRemainingSeconds: 0,
+      errorMessage: null,
+      finishedAt: timestamp,
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+}
+
+function updateRevisionProgress(
+  revisionId: string,
+  percent: number,
+  step: string,
+  detail: Record<string, unknown>,
+  estimatedRemainingSeconds: number | null = null
+) {
+  db.update(transcriptRevisions)
+    .set({
+      progressPercent: Math.max(0, Math.min(100, Math.round(percent))),
+      progressStep: step,
+      progressDetail: JSON.stringify({ ...detail, currentStep: step }),
+      estimatedRemainingSeconds,
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+}
+
+function buildProgressDetail(totalBatches: number, completedBatches: number, currentBatch: number | null, batchDurationsSec: number[]) {
+  const completedSteps = ["准备数据"];
+  if (totalBatches > 0) {
+    completedSteps.push(`分批 (${totalBatches} 批)`);
+  }
+  for (let index = 0; index < completedBatches; index += 1) {
+    completedSteps.push(`第 ${index + 1} 批`);
+  }
+  const pendingSteps: string[] = [];
+  for (let index = Math.max(completedBatches + (currentBatch ? 1 : 0), 0); index < totalBatches; index += 1) {
+    pendingSteps.push(`第 ${index + 1} 批`);
+  }
+  pendingSteps.push("JSON 解析", "AI 自检", "保存");
+  return {
+    totalBatches,
+    completedBatches,
+    currentBatch,
+    batchDurationsSec,
+    completedSteps,
+    pendingSteps,
+  };
+}
+
+function estimateRemainingSeconds(totalBatches: number, completedBatches: number, batchDurationsSec: number[], fallbackBatchSeconds: number) {
+  const averageBatchSeconds =
+    batchDurationsSec.length > 0
+      ? Math.max(1, Math.round(batchDurationsSec.reduce((sum, value) => sum + value, 0) / batchDurationsSec.length))
+      : fallbackBatchSeconds;
+  return Math.max(0, (totalBatches - completedBatches) * averageBatchSeconds);
+}
+
+function readRecentBatchSeconds(mode: RevisionMode) {
+  const rows = db
+    .select({ progressDetail: transcriptRevisions.progressDetail })
+    .from(transcriptRevisions)
+    .where(and(eq(transcriptRevisions.mode, mode), eq(transcriptRevisions.status, "succeeded")))
+    .orderBy(desc(transcriptRevisions.finishedAt))
+    .limit(10)
+    .all();
+  const durations = rows.flatMap((row) => {
+    if (!row.progressDetail) {
+      return [] as number[];
+    }
+    try {
+      const parsed = JSON.parse(row.progressDetail) as { batchDurationsSec?: unknown };
+      return Array.isArray(parsed.batchDurationsSec)
+        ? parsed.batchDurationsSec.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0)
+        : [];
+    } catch {
+      return [] as number[];
+    }
+  });
+  if (durations.length === 0) {
+    return null;
+  }
+  return Math.max(1, Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length));
 }
 
 export async function runRevisionBatchWithRetry<T>(input: {
@@ -1572,6 +1769,18 @@ function parseResultJson(value: string | null): SummaryResult | Record<string, u
   }
 }
 
+function parseProgressDetail(value: string | null): Record<string, unknown> | null {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeMode(mode: string | null): RevisionMode {
   if (mode === "verbatim" || mode === "polished" || mode === "summary" || mode === "doubts") {
     return mode;
@@ -1619,6 +1828,11 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     contentJson: parseResultJson(revision.contentJson ?? revision.resultJson),
     resultJson: parseResultJson(revision.resultJson),
     hallucinationSegments: parseHallucinationSegments(revision.hallucinationSegmentsJson),
+    progressPercent: revision.progressPercent ?? 0,
+    progressStep: revision.progressStep ?? null,
+    progressDetail: parseProgressDetail(revision.progressDetail),
+    estimatedRemainingSeconds: revision.estimatedRemainingSeconds ?? null,
+    cancelledAt: revision.cancelledAt ?? null,
     tokensUsed: revision.tokensUsed,
     estimatedCost: revision.estimatedCost,
     finalCost: revision.finalCost,

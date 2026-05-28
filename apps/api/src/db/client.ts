@@ -173,6 +173,11 @@ function applyCompatMigrations() {
       tokens_used integer,
       estimated_cost real,
       final_cost real,
+      progress_percent integer NOT NULL DEFAULT 0,
+      progress_step text,
+      progress_detail text,
+      estimated_remaining_seconds integer,
+      cancelled_at text,
       error_message text,
       created_at text NOT NULL,
       finished_at text
@@ -248,6 +253,11 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "result_json", "text");
   addColumnIfMissing("transcript_revisions", "hallucination_segments_json", "text");
   addColumnIfMissing("transcript_revisions", "final_cost", "real");
+  addColumnIfMissing("transcript_revisions", "progress_percent", "integer NOT NULL DEFAULT 0");
+  addColumnIfMissing("transcript_revisions", "progress_step", "text");
+  addColumnIfMissing("transcript_revisions", "progress_detail", "text");
+  addColumnIfMissing("transcript_revisions", "estimated_remaining_seconds", "integer");
+  addColumnIfMissing("transcript_revisions", "cancelled_at", "text");
 
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS batch_jobs (

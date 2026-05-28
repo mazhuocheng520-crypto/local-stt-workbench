@@ -841,6 +841,13 @@ export async function createSegmentRevision(id: string, mode: TranscriptRevision
   return transcriptRevisionSchema.parse(data);
 }
 
+export async function cancelRevision(id: string): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/cancel`, {
+    method: "POST",
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
 export async function listJobRevisions(id: string): Promise<TranscriptRevision[]> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions`);
   return transcriptRevisionSchema.array().parse(data);

@@ -73,6 +73,7 @@ import { useDisplayMode } from "@/lib/display-mode-core";
 import {
   applyRevision,
   batchReplaceJobTerm,
+  cancelRevision,
   createFullRevision,
   createSegmentRevision,
   exportJobFile,
@@ -224,7 +225,7 @@ export function JobPage() {
     queryFn: () => listJobRevisions(id!),
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      query.state.data?.some((revision) => revision.status === "pending" || revision.status === "running") ? 3000 : false,
+      query.state.data?.some((revision) => revision.status === "pending" || revision.status === "running") ? 2000 : false,
   });
   const frequentTermsQuery = useQuery({
     queryKey: ["job", id, "frequent-terms", frequentThreshold],
@@ -525,6 +526,15 @@ export function JobPage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "AI 自检处理失败")),
+  });
+
+  const cancelRevisionMutation = useMutation({
+    mutationFn: cancelRevision,
+    onSuccess: async () => {
+      toast({ tone: "info", message: "已取消 AI 整理" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "取消整理失败")),
   });
 
   const selectedRevisionMode = selectedRevision?.mode as string | undefined;
@@ -1353,6 +1363,8 @@ export function JobPage() {
                 revision={selectedRevision}
                 segments={deferredSegments}
                 loading={revisionsQuery.isLoading}
+                cancelBusy={cancelRevisionMutation.isPending}
+                onCancel={() => cancelRevisionMutation.mutate(selectedRevision.id)}
                 onJumpToSegment={jumpToSegment}
                 onHallucinationAction={(segmentId, action) =>
                   hallucinationActionMutation.mutate({ revisionId: selectedRevision.id, segmentId, action })
@@ -1549,16 +1561,82 @@ function ChapterStrip({
   );
 }
 
+function RevisionProgressCard({
+  revision,
+  cancelBusy,
+  onCancel,
+}: {
+  revision: TranscriptRevision;
+  cancelBusy: boolean;
+  onCancel: () => void;
+}) {
+  const detail = (revision.progressDetail ?? {}) as {
+    totalBatches?: unknown;
+    completedBatches?: unknown;
+    currentBatch?: unknown;
+    completedSteps?: unknown;
+    pendingSteps?: unknown;
+  };
+  const completedSteps = Array.isArray(detail.completedSteps)
+    ? detail.completedSteps.filter((item): item is string => typeof item === "string")
+    : [];
+  const pendingSteps = Array.isArray(detail.pendingSteps)
+    ? detail.pendingSteps.filter((item): item is string => typeof item === "string")
+    : [];
+  const percent = Math.max(0, Math.min(100, revision.progressPercent ?? 0));
+  const currentStep = revision.progressStep ?? "准备数据";
+  const currentBatch = typeof detail.currentBatch === "number" ? detail.currentBatch : null;
+  const totalBatches = typeof detail.totalBatches === "number" ? detail.totalBatches : null;
+
+  return (
+    <div className="p-4">
+      <div className="rounded-lg border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <h3 className="font-semibold">AI 整理进行中</h3>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-muted-foreground">
+              {revision.estimatedRemainingSeconds != null ? `预估剩余 ${formatRemainingSeconds(revision.estimatedRemainingSeconds)}` : "正在估时"}
+            </span>
+            <Button type="button" variant="outline" size="sm" disabled={cancelBusy} onClick={onCancel}>
+              取消
+            </Button>
+          </div>
+        </div>
+        <div className="mt-4 h-3 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
+        </div>
+        <div className="mt-1 text-right text-sm text-muted-foreground">{percent}%</div>
+        <div className="mt-3 space-y-2 text-sm">
+          <p>
+            当前步骤：{currentStep}
+            {currentBatch && totalBatches ? `（第 ${currentBatch}/${totalBatches} 批）` : ""}
+          </p>
+          {completedSteps.length > 0 && <p className="text-muted-foreground">已完成：{completedSteps.map((step) => `✓ ${step}`).join("  ")}</p>}
+          {currentStep && <p className="text-muted-foreground">进行中：⏳ {currentStep}</p>}
+          {pendingSteps.length > 0 && <p className="text-muted-foreground">待处理：{pendingSteps.join(" / ")}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ContinuousRevisionArticle({
   revision,
   segments,
   loading,
+  cancelBusy,
+  onCancel,
   onJumpToSegment,
   onHallucinationAction,
 }: {
   revision: TranscriptRevision;
   segments: TranscriptSegment[];
   loading: boolean;
+  cancelBusy: boolean;
+  onCancel: () => void;
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
   onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
@@ -1566,7 +1644,10 @@ function ContinuousRevisionArticle({
   const toolbar = useTextToolbar();
 
   if (loading || revision.status === "pending" || revision.status === "running") {
-    return <p className="p-4 text-sm text-muted-foreground">AI 整理中...</p>;
+    return <RevisionProgressCard revision={revision} cancelBusy={cancelBusy} onCancel={onCancel} />;
+  }
+  if (revision.status === "cancelled") {
+    return <p className="p-4 text-sm text-muted-foreground">AI 整理已取消。</p>;
   }
   if (revision.status === "failed") {
     return <p className="p-4 text-sm text-destructive">{revision.errorMessage ?? "AI 整理失败"}</p>;
@@ -1679,6 +1760,13 @@ function renderHighlightedText(text: string, query: string): ReactNode {
       part
     )
   );
+}
+
+function formatRemainingSeconds(value: number) {
+  const safe = Math.max(0, Math.round(value));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
 function SegmentRow({
