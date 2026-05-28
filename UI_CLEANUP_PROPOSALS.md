@@ -88,6 +88,8 @@
 | 基线测试 | `pnpm test` | 通过 |
 | 单次前端类型 | `pnpm --filter @local-stt/web typecheck` | 修复后通过 |
 | pre-commit | 提交时自动跑 `pnpm typecheck && pnpm lint` | 两个修复 commit 均通过 |
+| 启动检查 | `with_server.py` 启动 API 5174 / Web 5173 后请求 `/api/health` 和首页 | 200 |
+| 浏览器轻量巡检 | Playwright 使用本机 Chrome 打开 `/app` 和 `/app/settings` | 页面可渲染，无 console error |
 | 死按钮扫描 | `href="#"`、空 `onClick`、占位文案扫描 | 未发现剩余同类高风险项 |
 | 清单文件 | `UI_CLEANUP_PROPOSALS.md` | 已生成 |
 
