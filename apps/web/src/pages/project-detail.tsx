@@ -57,7 +57,7 @@ export function ProjectDetailPage() {
   const { toast } = useToast();
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [expandedMediaId, setExpandedMediaId] = useState<string | null>(null);
-  const [projectTab, setProjectTab] = useState<"media" | "assets" | "settings">("media");
+  const [projectTab, setProjectTab] = useState<"media" | "assets">("media");
   const [batchMode, setBatchMode] = useState(false);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
@@ -213,7 +213,6 @@ export function ProjectDetailPage() {
             {[
               { key: "media", label: "媒体文件" },
               { key: "assets", label: "关联参考资料" },
-              { key: "settings", label: "设置" },
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -225,12 +224,6 @@ export function ProjectDetailPage() {
             ))}
           </div>
           {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={professionalDictionaries} />}
-          {projectTab === "settings" && (
-            <section className="rounded-lg border bg-card p-5">
-              <h2 className="text-lg font-medium">项目设置</h2>
-              <p className="mt-2 text-sm text-muted-foreground">项目名称、描述和主讲人沿用创建时配置；后续可在这里补编辑入口。</p>
-            </section>
-          )}
           {projectTab === "media" && (
             <>
               <MediaUploadArea
@@ -1108,25 +1101,14 @@ function MediaUploadArea({
       <h2 className="mt-4 text-lg font-medium">上传音视频文件</h2>
       <p className="mt-2 text-sm text-muted-foreground">支持 MP4、MOV、MKV、MP3、WAV、M4A，单文件上限 2GB。</p>
       <p className="mt-1 text-xs text-muted-foreground">大文件上传时请保持本页打开，进度条完成前不要刷新页面。</p>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" className="mt-5" disabled={disabled || importBusy}>
-            {disabled ? "正在上传..." : importBusy ? "正在下载..." : "新增媒体"}
-            <ChevronDown className="ml-2 h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="center">
-          <DropdownMenuItem onSelect={() => inputRef.current?.click()}>本地上传</DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault();
-              setShowUrlImport(true);
-            }}
-          >
-            从链接导入
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <Button type="button" disabled={disabled || importBusy} onClick={() => inputRef.current?.click()}>
+          {disabled ? "正在上传..." : "本地上传"}
+        </Button>
+        <Button type="button" variant="outline" disabled={disabled || importBusy} onClick={() => setShowUrlImport((current) => !current)}>
+          {importBusy ? "正在下载..." : showUrlImport ? "收起链接导入" : "从链接导入"}
+        </Button>
+      </div>
       {showUrlImport && (
         <div className="mx-auto mt-5 max-w-2xl rounded-lg border bg-background p-4 text-left">
           {ytDlpAvailable === false && (

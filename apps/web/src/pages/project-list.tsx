@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   Lightbulb,
   List,
-  Plus,
   Search,
   Trash2,
   X,
@@ -202,12 +201,6 @@ export function ProjectListPage() {
                 </button>
               </div>
             )}
-            <Button asChild>
-              <Link to="/app/projects/new">
-                <Plus className="h-4 w-4" />
-                新建项目
-              </Link>
-            </Button>
           </>
         }
       />

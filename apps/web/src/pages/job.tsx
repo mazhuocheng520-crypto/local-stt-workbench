@@ -190,7 +190,6 @@ export function JobPage() {
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
-  const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
   const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
   const [frequentThreshold, setFrequentThreshold] = useState(5);
@@ -1314,31 +1313,33 @@ export function JobPage() {
                     </button>
                   ))}
                 </div>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="sm" disabled={customRevisionTemplates.length === 0}>
-                      我的模板
-                      <ChevronDown className="ml-2 h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-72">
-                    {customRevisionTemplates.map((template) => (
-                      <DropdownMenuItem
-                        key={template.id}
-                        onSelect={() => {
-                          const mode = modeFromTemplate(template);
-                          setSelectedAiMode(mode.mode);
-                          beginFullRevision(mode.mode, true, template.id);
-                        }}
-                      >
-                        <div>
-                          <p className="font-medium">{template.name}</p>
-                          <p className="text-xs text-muted-foreground">{template.description ?? "自定义整理模板"}</p>
-                        </div>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                {customRevisionTemplates.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="outline" size="sm">
+                        我的模板
+                        <ChevronDown className="ml-2 h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-72">
+                      {customRevisionTemplates.map((template) => (
+                        <DropdownMenuItem
+                          key={template.id}
+                          onSelect={() => {
+                            const mode = modeFromTemplate(template);
+                            setSelectedAiMode(mode.mode);
+                            beginFullRevision(mode.mode, true, template.id);
+                          }}
+                        >
+                          <div>
+                            <p className="font-medium">{template.name}</p>
+                            <p className="text-xs text-muted-foreground">{template.description ?? "自定义整理模板"}</p>
+                          </div>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -1348,11 +1349,6 @@ export function JobPage() {
                   {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
                   开始整理
                 </Button>
-                {!selectedRevision && !aiPromptDismissed && (
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setAiPromptDismissed(true)}>
-                    跳过
-                  </Button>
-                )}
               </div>
             </div>
             <TextToolbar text={selectedRevisionText} onMessage={(message, tone = "info") => toast({ tone, message })} />
