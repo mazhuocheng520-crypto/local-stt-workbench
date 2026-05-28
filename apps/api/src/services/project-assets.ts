@@ -10,8 +10,9 @@ import { dictEntries, dictionaries, projectAssets, projectTerms, projects } from
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { extractNgramTermStats } from "./term-extraction.js";
-import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
-import { normalizeLlmError, volcengineLlmProvider } from "./llm-provider.js";
+import { resolveLlmProvider } from "./llm-providers/registry.js";
+import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredentialsForActive } from "./settings.js";
+import { normalizeLlmError } from "./llm-provider.js";
 
 export const projectAssetMaxBytes = 50 * 1024 * 1024;
 export const imageOcrPendingSummary = "图片 OCR 识字暂未接入；已保存图片，暂不提取关键词。";
@@ -455,13 +456,13 @@ async function summarizeAssetText(extractedText: string) {
     return fallback;
   }
 
-  const creds = buildLlmCredentials(readEffectiveSettings());
-  if (validateLlmCredentials(creds).length > 0) {
+  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  if (validateLlmCredentialsForActive(activeLlm).length > 0) {
     return fallback;
   }
 
   try {
-    const response = await volcengineLlmProvider.generate(creds, {
+    const response = await resolveLlmProvider(activeLlm.kind).generate(activeLlm.creds, {
       systemPrompt: [
         "你是参考资料整理助手。",
         "请从资料中提取给转写纠错有帮助的信息。",
@@ -472,7 +473,7 @@ async function summarizeAssetText(extractedText: string) {
       jsonMode: true,
       temperature: 0.1,
       maxTokens: 2000,
-      thinkingEnabled: creds.thinkingEnabled,
+      thinkingEnabled: activeLlm.kind === "volcengine" ? activeLlm.creds.thinkingEnabled : false,
     });
     const parsed = parseAssetSummaryJson(response.content);
     return {

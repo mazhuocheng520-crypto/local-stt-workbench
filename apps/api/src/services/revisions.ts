@@ -7,10 +7,12 @@ import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import {
   appendPersonalMemoryToSystemPrompt,
-  volcengineLlmProvider,
   normalizeLlmError,
   classifyLlmError,
+  type LLMProvider,
 } from "./llm-provider.js";
+import { resolveLlmProvider } from "./llm-providers/registry.js";
+import type { ActiveLlmCredentials } from "./settings.js";
 import {
   isLlmJsonRecoveryError,
   recoverJsonFromLlmResponseWithMeta,
@@ -18,7 +20,7 @@ import {
 } from "./llm-json-recovery.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
-import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
+import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredentialsForActive } from "./settings.js";
 import { collectGlobalHotwords } from "./transcription.js";
 
 export const revisionModes = ["verbatim", "fluent", "summary", "doubts"] as const;
@@ -70,20 +72,20 @@ export function estimateJobRevision(jobId: string, modeInput: string | undefined
   const job = requireSucceededJob(jobId);
   const segments = loadSegmentsForJob(job.id);
   const settings = readEffectiveSettings();
-  const creds = buildLlmCredentials(settings);
+  const activeLlm = buildLlmCredentialsForActive(settings);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
   const outputTokens = estimateOutputTokens(segments, mode);
 
   return {
-    model: creds.model,
-    provider: creds.active,
+    model: activeLlm.creds.model,
+    provider: activeLlm.kind,
     mode,
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
-    estimatedCost: estimateCost(creds.model, inputTokens, outputTokens),
+    estimatedCost: estimateCost(activeLlm.creds.model, inputTokens, outputTokens),
     segmentCount: segments.length,
   };
 }
@@ -103,8 +105,8 @@ export function createFullRevision(
   const estimate = estimateJobRevision(job.id, mode);
   const revisionId = randomUUID();
   const timestamp = nowIso();
-  const creds = buildLlmCredentials(readEffectiveSettings());
-  const missing = validateLlmCredentials(creds);
+  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
     throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
   }
@@ -117,8 +119,8 @@ export function createFullRevision(
       mode,
       targetSegmentId: null,
       status: "pending",
-      provider: creds.active,
-      model: creds.model,
+      provider: activeLlm.kind,
+      model: activeLlm.creds.model,
       diff: JSON.stringify([]),
       contentJson: null,
       resultJson: null,
@@ -150,8 +152,8 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
   }
 
   const job = requireSucceededJob(segment.transcriptJobId);
-  const creds = buildLlmCredentials(readEffectiveSettings());
-  const missing = validateLlmCredentials(creds);
+  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
     throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
   }
@@ -174,13 +176,13 @@ export function createSegmentRevision(segmentId: string, modeInput: string | und
       mode,
       targetSegmentId: segment.id,
       status: "pending",
-      provider: creds.active,
-      model: creds.model,
+      provider: activeLlm.kind,
+      model: activeLlm.creds.model,
       diff: JSON.stringify([]),
       contentJson: null,
       resultJson: null,
       tokensUsed: null,
-      estimatedCost: estimateCost(creds.model, estimate.inputTokens, estimate.outputTokens),
+      estimatedCost: estimateCost(activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens),
       finalCost: null,
       errorMessage: null,
       createdAt: timestamp,
@@ -296,7 +298,8 @@ async function runTextRevision(
   logger?: RevisionRetryLogger
 ) {
   const settings = readEffectiveSettings();
-  const creds = buildLlmCredentials(settings);
+  const activeLlm = buildLlmCredentialsForActive(settings);
+  const provider = resolveLlmProvider(activeLlm.kind);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
@@ -313,7 +316,8 @@ async function runTextRevision(
         logger,
         run: () =>
           reviseBatch({
-            creds,
+            llm: activeLlm,
+            provider,
             hotwords,
             memory,
             mode,
@@ -335,8 +339,8 @@ async function runTextRevision(
 
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(creds.model, promptTokens, completionTokens)
-      : estimateCost(creds.model, estimateInputTokens(sourceSegments, hotwords, memory, mode), estimateOutputTokens(sourceSegments, mode));
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      : estimateCost(activeLlm.creds.model, estimateInputTokens(sourceSegments, hotwords, memory, mode), estimateOutputTokens(sourceSegments, mode));
 
   db.update(transcriptRevisions)
     .set({
@@ -358,7 +362,8 @@ async function runTextRevision(
 
 async function runSummaryRevision(revisionId: string, jobId: string, logger?: RevisionRetryLogger) {
   const settings = readEffectiveSettings();
-  const creds = buildLlmCredentials(settings);
+  const activeLlm = buildLlmCredentialsForActive(settings);
+  const provider = resolveLlmProvider(activeLlm.kind);
   const hotwords = collectGlobalHotwords();
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
@@ -375,7 +380,8 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
         logger,
         run: () =>
           summarizeBatch({
-            creds,
+            llm: activeLlm,
+            provider,
             hotwords,
             memory,
             segments: batches[index] ?? [],
@@ -404,8 +410,8 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
     .run();
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(creds.model, promptTokens, completionTokens)
-      : estimateCost(creds.model, estimateInputTokens(sourceSegments, hotwords, memory, "summary"), estimateOutputTokens(sourceSegments, "summary"));
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      : estimateCost(activeLlm.creds.model, estimateInputTokens(sourceSegments, hotwords, memory, "summary"), estimateOutputTokens(sourceSegments, "summary"));
 
   db.update(transcriptRevisions)
     .set({
@@ -478,13 +484,13 @@ async function runHallucinationCheck(revisionId: string) {
   }
 
   try {
-    const creds = buildLlmCredentials(readEffectiveSettings());
-    const missing = validateLlmCredentials(creds);
+    const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+    const missing = validateLlmCredentialsForActive(activeLlm);
     if (missing.length > 0) {
       saveHallucinationSegments(revisionId, []);
       return;
     }
-    const response = await volcengineLlmProvider.generate(creds, {
+    const response = await resolveLlmProvider(activeLlm.kind).generate(activeLlm.creds, {
       systemPrompt: [
         "你是转写整理稿事实自检助手。",
         "只对比原文和整理稿，找出整理稿里原文没有的信息。",
@@ -501,7 +507,7 @@ async function runHallucinationCheck(revisionId: string) {
       jsonMode: true,
       temperature: 0,
       maxTokens: 4000,
-      thinkingEnabled: creds.thinkingEnabled,
+      thinkingEnabled: getThinkingEnabled(activeLlm),
       jsonSchema: {
         name: "hallucination_check",
         schema: {
@@ -578,13 +584,14 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
   if (!segment) {
     throw notFound("转写分段不存在");
   }
-  const creds = buildLlmCredentials(readEffectiveSettings());
-  const missing = validateLlmCredentials(creds);
+  const activeLlm = buildLlmCredentialsForActive(readEffectiveSettings());
+  const missing = validateLlmCredentialsForActive(activeLlm);
   if (missing.length > 0) {
     throw badRequest(`AI 大模型凭证未配置完整：${missing.join(", ")}`);
   }
   const result = await reviseBatch({
-    creds,
+    llm: activeLlm,
+    provider: resolveLlmProvider(activeLlm.kind),
     hotwords: collectGlobalHotwords(),
     memory: readPersonalMemoryText(),
     mode: mode === "doubts" ? "fluent" : mode,
@@ -633,8 +640,13 @@ function normalizeHallucinationItem(value: unknown) {
   return { segmentId: record.segmentId, start, end, severity };
 }
 
+function getThinkingEnabled(input: ActiveLlmCredentials) {
+  return input.kind === "volcengine" ? input.creds.thinkingEnabled : false;
+}
+
 async function reviseBatch(input: {
-  creds: ReturnType<typeof buildLlmCredentials>;
+  llm: ActiveLlmCredentials;
+  provider: LLMProvider;
   hotwords: string[];
   memory: string;
   mode: Exclude<RevisionMode, "summary">;
@@ -654,7 +666,8 @@ async function reviseBatch(input: {
 
 async function executeReviseBatch(
   input: {
-    creds: ReturnType<typeof buildLlmCredentials>;
+    llm: ActiveLlmCredentials;
+    provider: LLMProvider;
     hotwords: string[];
     memory: string;
     mode: Exclude<RevisionMode, "summary">;
@@ -672,10 +685,10 @@ async function executeReviseBatch(
     jsonMode: true,
     temperature: 0.1,
     maxTokens,
-    thinkingEnabled: input.creds.thinkingEnabled,
+    thinkingEnabled: getThinkingEnabled(input.llm),
     log: input.logger,
   };
-  let response = await volcengineLlmProvider.generate(input.creds, {
+  let response = await input.provider.generate(input.llm.creds, {
     ...baseOptions,
     jsonSchema: revisionJsonSchema(input.mode),
   });
@@ -686,7 +699,7 @@ async function executeReviseBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
-    response = await volcengineLlmProvider.generate(input.creds, baseOptions);
+    response = await input.provider.generate(input.llm.creds, baseOptions);
     parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
   }
 
@@ -730,7 +743,8 @@ async function executeReviseBatch(
 
 async function retryReviseBatchAfterJsonError(
   input: {
-    creds: ReturnType<typeof buildLlmCredentials>;
+    llm: ActiveLlmCredentials;
+    provider: LLMProvider;
     hotwords: string[];
     memory: string;
     mode: Exclude<RevisionMode, "summary">;
@@ -801,7 +815,8 @@ async function retryReviseBatchAfterJsonError(
 }
 
 async function summarizeBatch(input: {
-  creds: ReturnType<typeof buildLlmCredentials>;
+  llm: ActiveLlmCredentials;
+  provider: LLMProvider;
   hotwords: string[];
   memory: string;
   segments: RevisionSegment[];
@@ -819,7 +834,8 @@ async function summarizeBatch(input: {
 
 async function executeSummarizeBatch(
   input: {
-    creds: ReturnType<typeof buildLlmCredentials>;
+    llm: ActiveLlmCredentials;
+    provider: LLMProvider;
     hotwords: string[];
     memory: string;
     segments: RevisionSegment[];
@@ -835,10 +851,10 @@ async function executeSummarizeBatch(
     jsonMode: true,
     temperature: 0.1,
     maxTokens,
-    thinkingEnabled: input.creds.thinkingEnabled,
+    thinkingEnabled: getThinkingEnabled(input.llm),
     log: input.logger,
   };
-  let response = await volcengineLlmProvider.generate(input.creds, {
+  let response = await input.provider.generate(input.llm.creds, {
     ...baseOptions,
     jsonSchema: summaryJsonSchema,
   });
@@ -849,7 +865,7 @@ async function executeSummarizeBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
-    response = await volcengineLlmProvider.generate(input.creds, baseOptions);
+    response = await input.provider.generate(input.llm.creds, baseOptions);
     summary = parseSummaryResponse(response.content, input.logger);
   }
 
@@ -863,7 +879,8 @@ async function executeSummarizeBatch(
 
 async function retrySummarizeBatchAfterJsonError(
   input: {
-    creds: ReturnType<typeof buildLlmCredentials>;
+    llm: ActiveLlmCredentials;
+    provider: LLMProvider;
     hotwords: string[];
     memory: string;
     segments: RevisionSegment[];

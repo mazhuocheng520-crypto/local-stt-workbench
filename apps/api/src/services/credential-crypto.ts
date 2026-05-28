@@ -14,6 +14,10 @@ export const encryptedSettingKeys = new Set([
   "volcengine.tos.accessKey",
   "volcengine.tos.secretKey",
   "volcengine.llm.apiKey",
+  "deepseek.apiKey",
+  "kimi.apiKey",
+  "openai.apiKey",
+  "custom.apiKey",
 ]);
 
 let cachedKey: Buffer | null = null;

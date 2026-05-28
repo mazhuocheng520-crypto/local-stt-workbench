@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createAuditLog } from "../services/audit.js";
-import { volcengineLlmProvider } from "../services/llm-provider.js";
+import { resolveLlmProvider } from "../services/llm-providers/registry.js";
 import { volcengineProvider } from "../services/providers.js";
 import {
-  buildLlmCredentials,
+  buildLlmCredentialsForActive,
   buildTranscriptCredentials,
   readEffectiveSettings,
   readPublicSettings,
@@ -46,7 +46,8 @@ export async function registerSettingsRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/settings/test-llm", async () => {
-    const result = await volcengineLlmProvider.testConnection(buildLlmCredentials(readEffectiveSettings()));
+    const active = buildLlmCredentialsForActive(readEffectiveSettings());
+    const result = await resolveLlmProvider(active.kind).testConnection(active.creds);
     return result;
   });
 }

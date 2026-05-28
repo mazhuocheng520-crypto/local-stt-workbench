@@ -7,10 +7,15 @@ import {
   encryptedSettingKeys,
   encryptCredentialValue,
 } from "./credential-crypto.js";
+import type { OpenAICompatibleCredentials } from "./llm-providers/openai-compatible.js";
+import { PROVIDER_PRESETS, normalizeLlmProviderKind, type LlmProviderKind } from "./llm-providers/presets.js";
 
 export type SettingsMap = Record<string, string>;
 export type VolcengineCredentials = ReturnType<typeof buildTranscriptCredentials>;
-export type VolcengineLlmCredentials = ReturnType<typeof buildLlmCredentials>;
+export type VolcengineLlmCredentials = ReturnType<typeof buildVolcengineLlmCredentials>;
+export type ActiveLlmCredentials =
+  | { kind: "volcengine"; creds: VolcengineLlmCredentials }
+  | { kind: Exclude<LlmProviderKind, "volcengine">; creds: OpenAICompatibleCredentials };
 
 type SettingDefinition = {
   key: string;
@@ -41,6 +46,18 @@ export const settingDefinitions: SettingDefinition[] = [
     defaultValue: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
   },
   { key: "volcengine.llm.thinkingEnabled", env: "VOLCENGINE_LLM_THINKING_ENABLED", defaultValue: "false" },
+  { key: "deepseek.apiKey", env: "DEEPSEEK_API_KEY", sensitive: true },
+  { key: "deepseek.endpoint", env: "DEEPSEEK_ENDPOINT", defaultValue: PROVIDER_PRESETS.deepseek.defaultEndpoint },
+  { key: "deepseek.model", env: "DEEPSEEK_MODEL", defaultValue: PROVIDER_PRESETS.deepseek.defaultModel },
+  { key: "kimi.apiKey", env: "KIMI_API_KEY", sensitive: true },
+  { key: "kimi.endpoint", env: "KIMI_ENDPOINT", defaultValue: PROVIDER_PRESETS.kimi.defaultEndpoint },
+  { key: "kimi.model", env: "KIMI_MODEL", defaultValue: PROVIDER_PRESETS.kimi.defaultModel },
+  { key: "openai.apiKey", env: "OPENAI_API_KEY", sensitive: true },
+  { key: "openai.endpoint", env: "OPENAI_ENDPOINT", defaultValue: PROVIDER_PRESETS.openai.defaultEndpoint },
+  { key: "openai.model", env: "OPENAI_MODEL", defaultValue: PROVIDER_PRESETS.openai.defaultModel },
+  { key: "custom.apiKey", env: "CUSTOM_LLM_API_KEY", sensitive: true },
+  { key: "custom.endpoint", env: "CUSTOM_LLM_ENDPOINT", defaultValue: PROVIDER_PRESETS.custom.defaultEndpoint },
+  { key: "custom.model", env: "CUSTOM_LLM_MODEL", defaultValue: PROVIDER_PRESETS.custom.defaultModel },
 ];
 
 const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));
@@ -118,6 +135,10 @@ export function buildTranscriptCredentials(settings = readEffectiveSettings()) {
 }
 
 export function buildLlmCredentials(settings = readEffectiveSettings()) {
+  return buildVolcengineLlmCredentials(settings);
+}
+
+export function buildVolcengineLlmCredentials(settings = readEffectiveSettings()) {
   return {
     active: settings["llm.active"] || "volcengine",
     apiKey: settings["volcengine.llm.apiKey"] ?? "",
@@ -127,11 +148,42 @@ export function buildLlmCredentials(settings = readEffectiveSettings()) {
   };
 }
 
+export function buildLlmCredentialsForActive(settings = readEffectiveSettings()): ActiveLlmCredentials {
+  const kind = normalizeLlmProviderKind(settings["llm.active"]);
+  if (kind === "volcengine") {
+    return { kind, creds: buildVolcengineLlmCredentials(settings) };
+  }
+
+  const preset = PROVIDER_PRESETS[kind];
+  return {
+    kind,
+    creds: {
+      apiKey: settings[`${kind}.apiKey`] ?? "",
+      endpoint: settings[`${kind}.endpoint`] || preset.defaultEndpoint,
+      model: settings[`${kind}.model`] || preset.defaultModel,
+    },
+  };
+}
+
 export function validateLlmCredentials(creds: VolcengineLlmCredentials) {
   const missing = [
     ["volcengine.llm.apiKey", creds.apiKey],
     ["volcengine.llm.model", creds.model],
     ["volcengine.llm.endpoint", creds.endpoint],
+  ].filter(([, value]) => !value);
+
+  return missing.map(([key]) => key);
+}
+
+export function validateLlmCredentialsForActive(input: ActiveLlmCredentials) {
+  if (input.kind === "volcengine") {
+    return validateLlmCredentials(input.creds);
+  }
+
+  const missing = [
+    [`${input.kind}.apiKey`, input.creds.apiKey],
+    [`${input.kind}.model`, input.creds.model],
+    [`${input.kind}.endpoint`, input.creds.endpoint],
   ].filter(([, value]) => !value);
 
   return missing.map(([key]) => key);

@@ -172,6 +172,60 @@ const simpleHiddenSettingKeys = new Set([
   "volcengine.tos.endpoint",
 ]);
 
+type LlmProviderKind = "volcengine" | "deepseek" | "kimi" | "openai" | "custom";
+
+const llmProviderOptions: Array<{
+  value: LlmProviderKind;
+  label: string;
+  description: string;
+  defaultEndpoint?: string;
+  defaultModel?: string;
+  docsUrl?: string;
+}> = [
+  {
+    value: "volcengine",
+    label: "豆包（火山引擎）",
+    description: "沿用当前火山方舟配置，兼容原来的 AI 整理流程。",
+    defaultEndpoint: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    defaultModel: "doubao-seed-1-6-251015",
+  },
+  {
+    value: "deepseek",
+    label: "DeepSeek",
+    description: "OpenAI 兼容接口，适合低成本文本整理。",
+    defaultEndpoint: "https://api.deepseek.com/v1/chat/completions",
+    defaultModel: "deepseek-chat",
+    docsUrl: "https://platform.deepseek.com/api-docs",
+  },
+  {
+    value: "kimi",
+    label: "Kimi（月之暗面，长上下文）",
+    description: "OpenAI 兼容接口，长稿优先推荐使用 128K 或 256K 模型。",
+    defaultEndpoint: "https://api.moonshot.cn/v1/chat/completions",
+    defaultModel: "moonshot-v1-128k",
+    docsUrl: "https://platform.moonshot.cn/docs",
+  },
+  {
+    value: "openai",
+    label: "OpenAI（GPT-4o 等）",
+    description: "OpenAI 官方 Chat Completions 接口。",
+    defaultEndpoint: "https://api.openai.com/v1/chat/completions",
+    defaultModel: "gpt-4o-mini",
+    docsUrl: "https://platform.openai.com/docs/api-reference",
+  },
+  {
+    value: "custom",
+    label: "自定义 OpenAI 兼容接口",
+    description: "用于本地模型网关、代理服务或其他兼容 Chat Completions 的厂商。",
+    defaultEndpoint: "",
+    defaultModel: "",
+  },
+];
+
+function normalizeLlmProviderKind(value: string | undefined): LlmProviderKind {
+  return value === "deepseek" || value === "kimi" || value === "openai" || value === "custom" ? value : "volcengine";
+}
+
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const { t } = useTranslation();
@@ -192,14 +246,16 @@ export function SettingsPage() {
   const visibleSettingGroups = useMemo(
     () =>
       settingGroups
+        .filter((group) => group.navKey !== "llm")
         .filter((group) => displayMode.mode !== "simple" || group.stage !== "advanced")
         .map((group) => ({
           ...group,
           fields: displayMode.mode === "simple" ? group.fields.filter((field) => !simpleHiddenSettingKeys.has(field.key)) : group.fields,
         }))
-        .filter((group) => group.fields.length > 0),
+      .filter((group) => group.fields.length > 0),
     [displayMode.mode]
   );
+  const activeLlmProvider = normalizeLlmProviderKind(form["llm.active"]);
   const settingsDirty = useMemo(
     () => Boolean(settingsQuery.data?.settings) && !areRecordValuesEqual(form, settingsQuery.data?.settings ?? {}),
     [form, settingsQuery.data?.settings]
@@ -338,6 +394,17 @@ export function SettingsPage() {
                 <HighContrastToggle />
                 <FontScaleSelector />
               </SettingsSection>
+
+              <LlmSettingsSection
+                active={activeLlmProvider}
+                form={form}
+                onFieldChange={(key, value) => setForm((current) => ({ ...current, [key]: value }))}
+                testButton={renderTestButton("llm", asrTestMutation.isPending, tosTestMutation.isPending, llmTestMutation.isPending, {
+                  asr: () => asrTestMutation.mutate(),
+                  tos: () => tosTestMutation.mutate(),
+                  llm: () => llmTestMutation.mutate(),
+                }, t)}
+              />
 
               {visibleSettingGroups.map((group) => (
                 <SettingsGroup
@@ -712,6 +779,147 @@ function PromptTemplatesPanel({
       )}
     </>
   );
+}
+
+function LlmSettingsSection({
+  active,
+  form,
+  onFieldChange,
+  testButton,
+}: {
+  active: LlmProviderKind;
+  form: Record<string, string>;
+  onFieldChange: (key: string, value: string) => void;
+  testButton: ReactNode;
+}) {
+  const selected = llmProviderOptions.find((item) => item.value === active) ?? llmProviderOptions[0];
+  const fields = active === "volcengine" ? buildVolcengineLlmFields(selected) : buildOpenAICompatibleFields(active, selected);
+  const missingFields = fields.filter((field) => isRequiredLlmFieldMissing(active, field, form[field.key] ?? ""));
+
+  return (
+    <SettingsSection
+      id="llm"
+      title="AI 大模型"
+      description="用于校对、整理、关键词提取等。切换服务商不会清空其他服务商已经填写的配置。"
+      icon={<Sparkles className="h-5 w-5" />}
+      action={testButton}
+    >
+      <div className="space-y-5">
+        <label className="block max-w-xl">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="text-base font-medium">AI 服务商</span>
+            <span className="text-sm text-muted-foreground">(LLM Provider)</span>
+            <HelpHint>选择当前要用于 AI 整理的模型厂商。已保存的其他厂商字段会保留。</HelpHint>
+          </span>
+          <select
+            className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+            value={active}
+            onChange={(event) => onFieldChange("llm.active", normalizeLlmProviderKind(event.target.value))}
+          >
+            {llmProviderOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-2 text-sm leading-5 text-muted-foreground">{selected.description}</p>
+        </label>
+
+        {missingFields.length > 0 && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-base text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+            待补全：{missingFields.map((field) => field.label).join("、")}
+          </div>
+        )}
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {fields.map((field) => (
+            <SettingFieldControl
+              key={field.key}
+              field={field}
+              value={form[field.key] ?? ""}
+              onChange={(value) => onFieldChange(field.key, value)}
+            />
+          ))}
+        </div>
+
+        {selected.docsUrl && (
+          <a className="inline-flex text-sm font-medium text-primary hover:underline" href={selected.docsUrl} target="_blank" rel="noreferrer">
+            打开 {selected.label} 接入文档
+          </a>
+        )}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function buildVolcengineLlmFields(selected: (typeof llmProviderOptions)[number]): SettingField[] {
+  return [
+    {
+      key: "volcengine.llm.apiKey",
+      label: "接入密码",
+      technicalTerm: "API Key",
+      secret: true,
+      help: "在火山方舟控制台创建；只保存在本机 SQLite，不会写入 .env。",
+    },
+    {
+      key: "volcengine.llm.endpoint",
+      label: "接口网址",
+      technicalTerm: "Endpoint",
+      placeholder: selected.defaultEndpoint,
+      help: "不填写时使用默认火山方舟 Chat Completions 地址。",
+    },
+    {
+      key: "volcengine.llm.model",
+      label: "模型代码",
+      technicalTerm: "Model",
+      placeholder: selected.defaultModel,
+      help: "默认使用当前豆包模型；短稿可改成 flash 模型来降低成本。",
+    },
+    {
+      key: "volcengine.llm.thinkingEnabled",
+      label: "慢想模式",
+      technicalTerm: "thinking",
+      checkbox: true,
+      help: "校对通常不用打开；关闭会更快，也更省费用。",
+    },
+  ];
+}
+
+function buildOpenAICompatibleFields(active: Exclude<LlmProviderKind, "volcengine">, selected: (typeof llmProviderOptions)[number]): SettingField[] {
+  const docsText = selected.docsUrl ? `接入文档：${selected.docsUrl}` : "自定义接口需兼容 OpenAI Chat Completions。";
+  return [
+    {
+      key: `${active}.apiKey`,
+      label: "接入密码",
+      technicalTerm: "API Key",
+      secret: true,
+      help: docsText,
+    },
+    {
+      key: `${active}.endpoint`,
+      label: "接口网址",
+      technicalTerm: "Endpoint",
+      placeholder: selected.defaultEndpoint,
+      help: selected.defaultEndpoint ? `不填写时使用默认地址：${selected.defaultEndpoint}` : "填写完整的 /chat/completions 接口地址。",
+    },
+    {
+      key: `${active}.model`,
+      label: "模型代码",
+      technicalTerm: "Model",
+      placeholder: selected.defaultModel,
+      help: selected.defaultModel ? `不填写时使用默认模型：${selected.defaultModel}` : "填写服务商提供的模型代码。",
+    },
+  ];
+}
+
+function isRequiredLlmFieldMissing(active: LlmProviderKind, field: SettingField, value: string) {
+  if (field.checkbox || value.trim()) {
+    return false;
+  }
+  if (field.key.endsWith(".apiKey")) {
+    return true;
+  }
+  return active === "custom" && (field.key.endsWith(".endpoint") || field.key.endsWith(".model"));
 }
 
 function SettingsGroup({
