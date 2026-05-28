@@ -94,7 +94,7 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
             <p className="px-3 py-2 text-xs text-muted-foreground">{t("nav.noProjects")}</p>
           ) : (
             <div className="space-y-1">
-              {projects.slice(0, 12).map((project) => {
+              {projects.map((project) => {
                 const active = location.pathname === `/app/projects/${project.id}`;
                 return (
                   <Link
