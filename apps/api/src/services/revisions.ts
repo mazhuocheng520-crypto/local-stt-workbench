@@ -11,6 +11,11 @@ import {
   normalizeLlmError,
   classifyLlmError,
 } from "./llm-provider.js";
+import {
+  isLlmJsonRecoveryError,
+  recoverJsonFromLlmResponseWithMeta,
+  LlmJsonRecoveryError,
+} from "./llm-json-recovery.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
 import { buildLlmCredentials, readEffectiveSettings, validateLlmCredentials } from "./settings.js";
@@ -52,11 +57,12 @@ type SummaryResult = {
 // 单批小，单次请求快，容错好。
 const fullRevisionBatchThresholdTokens = 40_000;
 const fullRevisionBatchBudgetTokens = 30_000;
-const defaultMaxTokens = 4000;
 const maxMaxTokens = 32_000;
 
 type RevisionRetryLogger = {
+  info?: (details: Record<string, unknown>, message: string) => void;
   warn: (details: Record<string, unknown>, message: string) => void;
+  error?: (details: Record<string, unknown>, message: string) => void;
 };
 
 export function estimateJobRevision(jobId: string, modeInput: string | undefined = "fluent") {
@@ -315,6 +321,7 @@ async function runTextRevision(
             segments: batches[index] ?? [],
             batchIndex: index + 1,
             batchCount: batches.length,
+            logger,
           }),
       });
       diff.push(...result.diff);
@@ -374,6 +381,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
             segments: batches[index] ?? [],
             batchIndex: index + 1,
             batchCount: batches.length,
+            logger,
           }),
       });
       summaries.push(result.summary);
@@ -634,14 +642,38 @@ async function reviseBatch(input: {
   segments: RevisionSegment[];
   batchIndex: number;
   batchCount: number;
+  logger?: RevisionRetryLogger;
 }) {
+  const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, input.mode);
+  try {
+    return await executeReviseBatch(input, maxTokens);
+  } catch (error) {
+    return retryReviseBatchAfterJsonError(input, maxTokens, error);
+  }
+}
+
+async function executeReviseBatch(
+  input: {
+    creds: ReturnType<typeof buildLlmCredentials>;
+    hotwords: string[];
+    memory: string;
+    mode: Exclude<RevisionMode, "summary">;
+    customPrompt?: string | null;
+    segments: RevisionSegment[];
+    batchIndex: number;
+    batchCount: number;
+    logger?: RevisionRetryLogger;
+  },
+  maxTokens: number
+) {
   const baseOptions = {
     systemPrompt: appendPersonalMemoryToSystemPrompt(input.customPrompt?.trim() || buildSystemPrompt(input.mode), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
     temperature: 0.1,
-    maxTokens: input.mode === "fluent" ? 8000 : defaultMaxTokens,
+    maxTokens,
     thinkingEnabled: input.creds.thinkingEnabled,
+    log: input.logger,
   };
   let response = await volcengineLlmProvider.generate(input.creds, {
     ...baseOptions,
@@ -649,10 +681,13 @@ async function reviseBatch(input: {
   });
   let parsedItems: Array<{ segmentId: string; revisedText: string; note?: string | null; kind?: "revision" | "question" }>;
   try {
-    parsedItems = parseRevisionResponse(response.content, input.mode);
-  } catch {
+    parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
+  } catch (error) {
+    if (!isLlmJsonRecoveryError(error)) {
+      throw error;
+    }
     response = await volcengineLlmProvider.generate(input.creds, baseOptions);
-    parsedItems = parseRevisionResponse(response.content, input.mode);
+    parsedItems = parseRevisionResponse(response.content, input.mode, input.logger);
   }
 
   let diff: RevisionDiffItem[];
@@ -693,6 +728,78 @@ async function reviseBatch(input: {
   };
 }
 
+async function retryReviseBatchAfterJsonError(
+  input: {
+    creds: ReturnType<typeof buildLlmCredentials>;
+    hotwords: string[];
+    memory: string;
+    mode: Exclude<RevisionMode, "summary">;
+    customPrompt?: string | null;
+    segments: RevisionSegment[];
+    batchIndex: number;
+    batchCount: number;
+    logger?: RevisionRetryLogger;
+  },
+  maxTokens: number,
+  error: unknown
+) {
+  if (!isLlmJsonRecoveryError(error)) {
+    throw error;
+  }
+
+  const increasedMaxTokens = increaseMaxTokens(maxTokens);
+  input.logger?.warn(
+    {
+      batchIndex: input.batchIndex,
+      segmentCount: input.segments.length,
+      maxTokens,
+      retryMaxTokens: increasedMaxTokens,
+      message: normalizeLlmError(error),
+    },
+    "LLM JSON 格式异常，增大 max_tokens 后重试"
+  );
+
+  try {
+    return await executeReviseBatch(input, increasedMaxTokens);
+  } catch (retryError) {
+    if (!isLlmJsonRecoveryError(retryError) || input.segments.length <= 1) {
+      throw retryError;
+    }
+
+    const [leftSegments, rightSegments] = splitSegmentsInHalf(input.segments);
+    if (rightSegments.length === 0) {
+      throw retryError;
+    }
+
+    input.logger?.warn(
+      {
+        batchIndex: input.batchIndex,
+        segmentCount: input.segments.length,
+        leftSegmentCount: leftSegments.length,
+        rightSegmentCount: rightSegments.length,
+        message: normalizeLlmError(retryError),
+      },
+      "LLM JSON 格式异常，切分小批后重试"
+    );
+
+    const left = await executeReviseBatch(
+      { ...input, segments: leftSegments },
+      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, input.mode)
+    );
+    const right = await executeReviseBatch(
+      { ...input, segments: rightSegments },
+      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, input.mode)
+    );
+
+    return {
+      diff: [...left.diff, ...right.diff],
+      tokensUsed: sumTokenUsage(left.tokensUsed, right.tokensUsed),
+      promptTokens: sumTokenUsage(left.promptTokens, right.promptTokens),
+      completionTokens: sumTokenUsage(left.completionTokens, right.completionTokens),
+    };
+  }
+}
+
 async function summarizeBatch(input: {
   creds: ReturnType<typeof buildLlmCredentials>;
   hotwords: string[];
@@ -700,14 +807,36 @@ async function summarizeBatch(input: {
   segments: RevisionSegment[];
   batchIndex: number;
   batchCount: number;
+  logger?: RevisionRetryLogger;
 }) {
+  const maxTokens = estimateAdaptiveMaxTokens(input.segments, input.hotwords, input.memory, "summary");
+  try {
+    return await executeSummarizeBatch(input, maxTokens);
+  } catch (error) {
+    return retrySummarizeBatchAfterJsonError(input, maxTokens, error);
+  }
+}
+
+async function executeSummarizeBatch(
+  input: {
+    creds: ReturnType<typeof buildLlmCredentials>;
+    hotwords: string[];
+    memory: string;
+    segments: RevisionSegment[];
+    batchIndex: number;
+    batchCount: number;
+    logger?: RevisionRetryLogger;
+  },
+  maxTokens: number
+) {
   const baseOptions = {
     systemPrompt: appendPersonalMemoryToSystemPrompt(buildSystemPrompt("summary"), input.memory),
     userMessage: buildUserMessage(input.hotwords, input.segments, input.batchIndex, input.batchCount),
     jsonMode: true,
     temperature: 0.1,
-    maxTokens: Math.min(maxMaxTokens, 12_000),
+    maxTokens,
     thinkingEnabled: input.creds.thinkingEnabled,
+    log: input.logger,
   };
   let response = await volcengineLlmProvider.generate(input.creds, {
     ...baseOptions,
@@ -715,10 +844,13 @@ async function summarizeBatch(input: {
   });
   let summary: SummaryResult;
   try {
-    summary = parseSummaryResponse(response.content);
-  } catch {
+    summary = parseSummaryResponse(response.content, input.logger);
+  } catch (error) {
+    if (!isLlmJsonRecoveryError(error)) {
+      throw error;
+    }
     response = await volcengineLlmProvider.generate(input.creds, baseOptions);
-    summary = parseSummaryResponse(response.content);
+    summary = parseSummaryResponse(response.content, input.logger);
   }
 
   return {
@@ -727,6 +859,76 @@ async function summarizeBatch(input: {
     promptTokens: response.promptTokens,
     completionTokens: response.completionTokens,
   };
+}
+
+async function retrySummarizeBatchAfterJsonError(
+  input: {
+    creds: ReturnType<typeof buildLlmCredentials>;
+    hotwords: string[];
+    memory: string;
+    segments: RevisionSegment[];
+    batchIndex: number;
+    batchCount: number;
+    logger?: RevisionRetryLogger;
+  },
+  maxTokens: number,
+  error: unknown
+) {
+  if (!isLlmJsonRecoveryError(error)) {
+    throw error;
+  }
+
+  const increasedMaxTokens = increaseMaxTokens(maxTokens);
+  input.logger?.warn(
+    {
+      batchIndex: input.batchIndex,
+      segmentCount: input.segments.length,
+      maxTokens,
+      retryMaxTokens: increasedMaxTokens,
+      message: normalizeLlmError(error),
+    },
+    "LLM JSON 格式异常，增大 max_tokens 后重试"
+  );
+
+  try {
+    return await executeSummarizeBatch(input, increasedMaxTokens);
+  } catch (retryError) {
+    if (!isLlmJsonRecoveryError(retryError) || input.segments.length <= 1) {
+      throw retryError;
+    }
+
+    const [leftSegments, rightSegments] = splitSegmentsInHalf(input.segments);
+    if (rightSegments.length === 0) {
+      throw retryError;
+    }
+
+    input.logger?.warn(
+      {
+        batchIndex: input.batchIndex,
+        segmentCount: input.segments.length,
+        leftSegmentCount: leftSegments.length,
+        rightSegmentCount: rightSegments.length,
+        message: normalizeLlmError(retryError),
+      },
+      "LLM JSON 格式异常，切分小批后重试"
+    );
+
+    const left = await executeSummarizeBatch(
+      { ...input, segments: leftSegments },
+      estimateAdaptiveMaxTokens(leftSegments, input.hotwords, input.memory, "summary")
+    );
+    const right = await executeSummarizeBatch(
+      { ...input, segments: rightSegments },
+      estimateAdaptiveMaxTokens(rightSegments, input.hotwords, input.memory, "summary")
+    );
+
+    return {
+      summary: mergeSummaries([left.summary, right.summary]),
+      tokensUsed: sumTokenUsage(left.tokensUsed, right.tokensUsed),
+      promptTokens: sumTokenUsage(left.promptTokens, right.promptTokens),
+      completionTokens: sumTokenUsage(left.completionTokens, right.completionTokens),
+    };
+  }
 }
 
 function requireJob(jobId: string) {
@@ -807,6 +1009,25 @@ function makeBatches(segments: RevisionSegment[], hotwords: string[], memory: st
   }
 
   return batches;
+}
+
+function estimateAdaptiveMaxTokens(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
+  const inputTokens = estimateInputTokens(segments, hotwords, memory, mode);
+  return Math.min(Math.max(Math.ceil(inputTokens * 1.5), 1), maxMaxTokens);
+}
+
+function increaseMaxTokens(maxTokens: number) {
+  return Math.min(Math.max(Math.ceil(maxTokens * 1.5), 1), maxMaxTokens);
+}
+
+function splitSegmentsInHalf(segments: RevisionSegment[]) {
+  const midpoint = Math.max(1, Math.ceil(segments.length / 2));
+  return [segments.slice(0, midpoint), segments.slice(midpoint)] as const;
+}
+
+function sumTokenUsage(...values: Array<number | undefined>) {
+  const total = values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  return total > 0 ? total : undefined;
 }
 
 function estimateInputTokens(segments: RevisionSegment[], hotwords: string[], memory: string, mode: RevisionMode) {
@@ -1057,8 +1278,8 @@ const summaryJsonSchema = {
   },
 };
 
-function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "summary">) {
-  const parsed = parseJsonObject(content);
+function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "summary">, logger?: RevisionRetryLogger) {
+  const parsed = parseJsonObject(content, logger);
   const items = Array.isArray(parsed.items) ? parsed.items : [];
   return items
     .map((item) => {
@@ -1085,8 +1306,8 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
     );
 }
 
-function parseSummaryResponse(content: string): SummaryResult {
-  const parsed = parseJsonObject(content);
+function parseSummaryResponse(content: string, logger?: RevisionRetryLogger): SummaryResult {
+  const parsed = parseJsonObject(content, logger);
   return normalizeSummaryResult(parsed);
 }
 
@@ -1180,15 +1401,43 @@ function mergeSummaries(summaries: SummaryResult[]): SummaryResult {
   };
 }
 
-function parseJsonObject(content: string) {
+function parseJsonObject(content: string, logger?: RevisionRetryLogger) {
   try {
-    return JSON.parse(content) as Record<string, unknown>;
-  } catch {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) {
-      throw new Error("AI 返回内容不是可解析的 JSON");
+    const recovered = recoverJsonFromLlmResponseWithMeta(content);
+    if (recovered.strategy === "direct") {
+      logger?.info?.(
+        {
+          strategy: recovered.strategy,
+          responseLength: content.length,
+        },
+        "LLM JSON 响应直接解析成功"
+      );
+    } else {
+      logger?.warn(
+        {
+          strategy: recovered.strategy,
+          responseLength: content.length,
+          truncatedResponse: content.slice(0, 500),
+        },
+        "LLM JSON 响应已自动修复"
+      );
     }
-    return JSON.parse(match[0]) as Record<string, unknown>;
+    if (!recovered.value || typeof recovered.value !== "object" || Array.isArray(recovered.value)) {
+      throw new LlmJsonRecoveryError(content, "解析结果不是 JSON object");
+    }
+    return recovered.value as Record<string, unknown>;
+  } catch (error) {
+    if (isLlmJsonRecoveryError(error)) {
+      logger?.error?.(
+        {
+          responseLength: content.length,
+          truncatedResponse: content.slice(0, 500),
+          message: normalizeLlmError(error),
+        },
+        "LLM JSON 响应无法自动修复"
+      );
+    }
+    throw error;
   }
 }
 

@@ -17,9 +17,14 @@ export interface LLMProvider {
       temperature?: number;
       maxTokens?: number;
       thinkingEnabled?: boolean;
+      log?: LlmProviderLog;
     }
   ): Promise<{ content: string; tokensUsed?: number; promptTokens?: number; completionTokens?: number }>;
 }
+
+type LlmProviderLog = {
+  error?: (details: Record<string, unknown>, message: string) => void;
+};
 
 type ArkChatResponse = {
   choices?: Array<{
@@ -72,7 +77,7 @@ export class VolcengineLLMProvider implements LLMProvider {
     };
 
     if (!options.jsonMode) {
-      return this.postChat(creds, baseBody);
+      return this.postChat(creds, baseBody, options.log);
     }
 
     const jsonObjectBody = {
@@ -81,7 +86,7 @@ export class VolcengineLLMProvider implements LLMProvider {
     };
 
     if (!options.jsonSchema) {
-      return this.postChat(creds, jsonObjectBody);
+      return this.postChat(creds, jsonObjectBody, options.log);
     }
 
     const schemaBody = {
@@ -97,12 +102,12 @@ export class VolcengineLLMProvider implements LLMProvider {
     };
 
     try {
-      return await this.postChat(creds, schemaBody);
+      return await this.postChat(creds, schemaBody, options.log);
     } catch (error) {
       if (!isSchemaFallbackError(error)) {
         throw error;
       }
-      return this.postChat(creds, jsonObjectBody);
+      return this.postChat(creds, jsonObjectBody, options.log);
     }
   }
 
@@ -121,7 +126,7 @@ export class VolcengineLLMProvider implements LLMProvider {
     }
   }
 
-  private async postChat(creds: VolcengineLlmCredentials, body: Record<string, unknown>) {
+  private async postChat(creds: VolcengineLlmCredentials, body: Record<string, unknown>, log?: LlmProviderLog) {
     const abortController = new AbortController();
     const timeout = setTimeout(() => abortController.abort(), llmRequestTimeoutMs);
     try {
@@ -144,6 +149,13 @@ export class VolcengineLLMProvider implements LLMProvider {
       try {
         parsed = JSON.parse(text) as ArkChatResponse;
       } catch {
+        log?.error?.(
+          {
+            truncatedResponse: text.slice(0, 2000),
+            responseLength: text.length,
+          },
+          "LLM provider returned invalid JSON envelope"
+        );
         throw new Error("AI 返回内容不是合法 JSON");
       }
 
