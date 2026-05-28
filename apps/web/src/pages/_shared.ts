@@ -72,6 +72,9 @@ export function formatJobStatusName(status: string) {
   if (status === "failed") {
     return "失败";
   }
+  if (status === "partial_failure") {
+    return "部分完成";
+  }
   if (status === "running") {
     return "转写中";
   }

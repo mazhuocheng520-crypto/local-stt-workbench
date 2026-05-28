@@ -96,6 +96,7 @@ import {
   acceptHallucinationSegment,
   rejectHallucinationSegment,
   regenerateHallucinationSegment,
+  retryFailedRevisionBatches,
   syncJobToObsidian,
   type TranscriptExportOptions,
   type TranscriptExportFormat,
@@ -600,6 +601,15 @@ export function JobPage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "取消整理失败")),
+  });
+
+  const retryFailedRevisionBatchesMutation = useMutation({
+    mutationFn: retryFailedRevisionBatches,
+    onSuccess: async () => {
+      toast({ tone: "info", message: "已开始重试失败批次" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "重试失败批次失败")),
   });
 
   const selectedRevisionMode = selectedRevision?.mode as string | undefined;
@@ -1504,6 +1514,8 @@ export function JobPage() {
                 loading={revisionsQuery.isLoading}
                 cancelBusy={cancelRevisionMutation.isPending}
                 onCancel={() => cancelRevisionMutation.mutate(selectedRevision.id)}
+                retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
+                onRetryFailed={() => retryFailedRevisionBatchesMutation.mutate(selectedRevision.id)}
                 onJumpToSegment={jumpToSegment}
                 onHallucinationAction={(segmentId, action) =>
                   hallucinationActionMutation.mutate({ revisionId: selectedRevision.id, segmentId, action })
@@ -1783,12 +1795,54 @@ function RevisionProgressCard({
   );
 }
 
+function PartialRevisionPreview({
+  revision,
+  segments,
+  onJumpToSegment,
+}: {
+  revision: TranscriptRevision;
+  segments: TranscriptSegment[];
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+}) {
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  const items = revision.diff.filter((item) => item.kind !== "question");
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <div className="rounded-md border bg-background">
+      <div className="border-b px-3 py-2 text-sm font-medium">已完成批次结果预览</div>
+      <div className="max-h-[520px] overflow-auto divide-y">
+        {items.slice(0, 80).map((item) => {
+          const segment = segmentById.get(item.segmentId);
+          const changed = item.originalText !== item.revisedText;
+          return (
+            <button
+              key={item.segmentId}
+              type="button"
+              className="block w-full px-3 py-3 text-left text-sm hover:bg-accent"
+              onClick={() => onJumpToSegment(item.segmentId, segment?.startMs)}
+            >
+              <span className="mb-1 block text-xs text-muted-foreground">
+                第 {segment?.idx ?? "-"} 段{changed ? " · 已改写" : " · 无变化"}
+              </span>
+              <span className="block whitespace-pre-wrap leading-relaxed">{item.revisedText}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function ContinuousRevisionArticle({
   revision,
   segments,
   loading,
   cancelBusy,
   onCancel,
+  retryFailedBusy,
+  onRetryFailed,
   onJumpToSegment,
   onHallucinationAction,
 }: {
@@ -1797,6 +1851,8 @@ function ContinuousRevisionArticle({
   loading: boolean;
   cancelBusy: boolean;
   onCancel: () => void;
+  retryFailedBusy: boolean;
+  onRetryFailed: () => void;
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
   onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
@@ -1811,6 +1867,23 @@ function ContinuousRevisionArticle({
   }
   if (revision.status === "failed") {
     return <p className="p-4 text-sm text-destructive">{revision.errorMessage ?? "AI 整理失败"}</p>;
+  }
+  if (revision.status === "partial_failure") {
+    return (
+      <div className="space-y-3 p-4">
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-medium">AI 整理部分完成</p>
+          <p className="mt-1">{revision.errorMessage ?? `${revision.partialFailureCount} 批失败，可重试失败批次。`}</p>
+          <Button type="button" className="mt-3" size="sm" disabled={retryFailedBusy} onClick={onRetryFailed}>
+            {retryFailedBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
+            重试失败批次
+          </Button>
+        </div>
+        {revision.mode !== "summary" && revision.diff.length > 0 && (
+          <PartialRevisionPreview revision={revision} segments={segments} onJumpToSegment={onJumpToSegment} />
+        )}
+      </div>
+    );
   }
 
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));

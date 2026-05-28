@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { timeouts } from "../config/timeouts.js";
 import { db } from "../db/client.js";
-import { mediaFiles, transcriptJobs, transcriptRevisions, transcriptSegments } from "../db/schema.js";
+import { mediaFiles, transcriptJobs, transcriptRevisionBatches, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import {
@@ -265,6 +265,7 @@ export function cancelRevision(revisionId: string) {
     return serializeRevision(revision);
   }
   const timestamp = nowIso();
+  markRevisionBatchesCancelled(revisionId);
   db.update(transcriptRevisions)
     .set({
       status: "cancelled",
@@ -277,6 +278,46 @@ export function cancelRevision(revisionId: string) {
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+  return getRevision(revisionId);
+}
+
+export function retryFailedRevisionBatches(revisionId: string, logger?: RevisionRetryLogger) {
+  const revision = getStoredRevision(revisionId);
+  const failedBatches = listStoredRevisionBatches(revisionId).filter((batch) => batch.status === "failed");
+  if (failedBatches.length === 0) {
+    throw badRequest("没有可重试的失败批次");
+  }
+  for (const batch of failedBatches) {
+    db.update(transcriptRevisionBatches)
+      .set({
+        status: "pending",
+        partialContent: null,
+        errorMessage: null,
+        startedAt: null,
+        finishedAt: null,
+        retryCount: batch.retryCount + 1,
+      })
+      .where(eq(transcriptRevisionBatches.id, batch.id))
+      .run();
+  }
+  db.update(transcriptRevisions)
+    .set({
+      status: "pending",
+      errorMessage: null,
+      progressStep: "等待重试失败批次",
+      progressPercent: Math.max(0, Math.min(99, revision.progressPercent ?? 0)),
+      progressDetail: JSON.stringify({ currentStep: "等待重试失败批次", retryingFailedBatches: failedBatches.length }),
+      estimatedRemainingSeconds: null,
+      partialFailureCount: 0,
+      finishedAt: null,
+    })
+    .where(eq(transcriptRevisions.id, revisionId))
+    .run();
+
+  setImmediate(() => {
+    void runRevision(revisionId, null, logger);
+  });
+
   return getRevision(revisionId);
 }
 
@@ -386,6 +427,7 @@ async function runTextRevision(
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
   const batches = makeBatches(sourceSegments, hotwords, memory, mode, getBatchLimits(activeLlm.kind, activeLlm.creds.model, mode));
+  const storedBatches = ensureRevisionBatchRows(revisionId, batches);
   const diff: RevisionDiffItem[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -398,13 +440,33 @@ async function runTextRevision(
 
   for (let index = 0; index < batches.length; index += 1) {
     ensureRevisionNotCancelled(revisionId);
+    const storedBatch = storedBatches[index];
+    if (!storedBatch) {
+      continue;
+    }
+    if (storedBatch.status === "succeeded") {
+      diff.push(...parseDiff(storedBatch.resultDiffJson));
+      totalTokens += storedBatch.tokensUsed ?? 0;
+      promptTokens += storedBatch.promptTokens ?? 0;
+      completionTokens += storedBatch.completionTokens ?? 0;
+      continue;
+    }
     const startedAt = Date.now();
     const batchPercent = Math.floor(10 + (index / Math.max(1, batches.length)) * 70);
     const batchStep = `调用 LLM 第 ${index + 1}/${batches.length} 批`;
     const batchDetail = buildProgressDetail(batches.length, index, index + 1, batchDurationsSec);
     const batchRemainingSeconds = estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds);
     updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
+    markRevisionBatchRunning(storedBatch.id);
     try {
+      const partialUpdater = createRevisionPartialUpdater(
+        revisionId,
+        batchPercent,
+        batchStep,
+        batchDetail,
+        batchRemainingSeconds,
+        storedBatch.id
+      );
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
         logger,
@@ -420,13 +482,7 @@ async function runTextRevision(
             batchIndex: index + 1,
             batchCount: batches.length,
             logger,
-            onPartialContent: createRevisionPartialUpdater(
-              revisionId,
-              batchPercent,
-              batchStep,
-              batchDetail,
-              batchRemainingSeconds
-            ),
+            onPartialContent: partialUpdater,
           }),
       });
       diff.push(...result.diff);
@@ -434,12 +490,17 @@ async function runTextRevision(
       promptTokens += result.promptTokens ?? 0;
       completionTokens += result.completionTokens ?? 0;
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
+      markRevisionBatchSucceeded(storedBatch.id, result.diff, result.tokensUsed, result.promptTokens, result.completionTokens);
     } catch (error) {
-      throw new Error(`第 ${index + 1} 批 AI 整理失败：${normalizeLlmError(error)}`);
+      markRevisionBatchFailed(storedBatch.id, normalizeLlmError(error));
+      batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
+      logger?.warn({ revisionId, batchIndex: index + 1, message: normalizeLlmError(error) }, "AI 整理批次失败，保留其他批次结果");
     }
   }
 
   ensureRevisionNotCancelled(revisionId);
+  const finalBatchRows = listStoredRevisionBatches(revisionId);
+  const failedBatchCount = finalBatchRows.filter((batch) => batch.status === "failed").length;
   updateRevisionProgress(revisionId, 85, "解析 JSON", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 20);
   updateRevisionProgress(revisionId, 90, "AI 自检", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 10);
   updateRevisionProgress(revisionId, 95, "保存结果", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 5);
@@ -451,24 +512,31 @@ async function runTextRevision(
 
   db.update(transcriptRevisions)
     .set({
-      status: "succeeded",
+      status: failedBatchCount > 0 ? "partial_failure" : "succeeded",
       diff: JSON.stringify(diff),
       contentJson: null,
       resultJson: null,
       tokensUsed: totalTokens || null,
       finalCost,
       progressPercent: 100,
-      progressStep: "完成",
-      progressDetail: JSON.stringify(buildProgressDetail(batches.length, batches.length, null, batchDurationsSec)),
+      progressStep: failedBatchCount > 0 ? "部分完成" : "完成",
+      progressDetail: JSON.stringify({
+        ...buildProgressDetail(batches.length, batches.length, null, batchDurationsSec),
+        failedBatchCount,
+      }),
       estimatedRemainingSeconds: 0,
+      partialFailureCount: failedBatchCount,
+      errorMessage: failedBatchCount > 0 ? `${failedBatchCount} 批 AI 整理失败，可点击“重试失败批次”继续` : null,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
 
-  setImmediate(() => {
-    void runHallucinationCheck(revisionId);
-  });
+  if (failedBatchCount === 0) {
+    setImmediate(() => {
+      void runHallucinationCheck(revisionId);
+    });
+  }
 }
 
 async function runSummaryRevision(revisionId: string, jobId: string, logger?: RevisionRetryLogger) {
@@ -479,6 +547,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
   const batches = makeBatches(sourceSegments, hotwords, memory, "summary", getBatchLimits(activeLlm.kind, activeLlm.creds.model, "summary"));
+  const storedBatches = ensureRevisionBatchRows(revisionId, batches);
   const summaries: SummaryResult[] = [];
   let totalTokens = 0;
   let promptTokens = 0;
@@ -491,13 +560,36 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
 
   for (let index = 0; index < batches.length; index += 1) {
     ensureRevisionNotCancelled(revisionId);
+    const storedBatch = storedBatches[index];
+    if (!storedBatch) {
+      continue;
+    }
+    if (storedBatch.status === "succeeded") {
+      const summary = parseStoredBatchSummary(storedBatch.resultDiffJson);
+      if (summary) {
+        summaries.push(summary);
+      }
+      totalTokens += storedBatch.tokensUsed ?? 0;
+      promptTokens += storedBatch.promptTokens ?? 0;
+      completionTokens += storedBatch.completionTokens ?? 0;
+      continue;
+    }
     const startedAt = Date.now();
     const batchPercent = Math.floor(10 + (index / Math.max(1, batches.length)) * 70);
     const batchStep = `调用 LLM 第 ${index + 1}/${batches.length} 批`;
     const batchDetail = buildProgressDetail(batches.length, index, index + 1, batchDurationsSec);
     const batchRemainingSeconds = estimateRemainingSeconds(batches.length, index, batchDurationsSec, defaultBatchSeconds);
     updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
+    markRevisionBatchRunning(storedBatch.id);
     try {
+      const partialUpdater = createRevisionPartialUpdater(
+        revisionId,
+        batchPercent,
+        batchStep,
+        batchDetail,
+        batchRemainingSeconds,
+        storedBatch.id
+      );
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
         logger,
@@ -511,13 +603,7 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
             batchIndex: index + 1,
             batchCount: batches.length,
             logger,
-            onPartialContent: createRevisionPartialUpdater(
-              revisionId,
-              batchPercent,
-              batchStep,
-              batchDetail,
-              batchRemainingSeconds
-            ),
+            onPartialContent: partialUpdater,
           }),
       });
       summaries.push(result.summary);
@@ -525,24 +611,31 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
       promptTokens += result.promptTokens ?? 0;
       completionTokens += result.completionTokens ?? 0;
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
+      markRevisionBatchSucceeded(storedBatch.id, result.summary, result.tokensUsed, result.promptTokens, result.completionTokens);
     } catch (error) {
-      throw new Error(`第 ${index + 1} 批总结归纳失败：${normalizeLlmError(error)}`);
+      markRevisionBatchFailed(storedBatch.id, normalizeLlmError(error));
+      batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
+      logger?.warn({ revisionId, batchIndex: index + 1, message: normalizeLlmError(error) }, "总结归纳批次失败，保留其他批次结果");
     }
   }
 
   ensureRevisionNotCancelled(revisionId);
+  const finalBatchRows = listStoredRevisionBatches(revisionId);
+  const failedBatchCount = finalBatchRows.filter((batch) => batch.status === "failed").length;
   updateRevisionProgress(revisionId, 85, "解析 JSON", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 20);
   const summary = mergeSummaries(summaries);
   const job = requireJob(jobId);
   updateRevisionProgress(revisionId, 95, "保存结果", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 5);
-  db.update(mediaFiles)
-    .set({
-      summaryJson: JSON.stringify(summary),
-      chaptersJson: JSON.stringify(summary.chapters),
-      updatedAt: nowIso(),
-    })
-    .where(eq(mediaFiles.id, job.mediaFileId))
-    .run();
+  if (failedBatchCount === 0) {
+    db.update(mediaFiles)
+      .set({
+        summaryJson: JSON.stringify(summary),
+        chaptersJson: JSON.stringify(summary.chapters),
+        updatedAt: nowIso(),
+      })
+      .where(eq(mediaFiles.id, job.mediaFileId))
+      .run();
+  }
   const finalCost =
     promptTokens > 0 || completionTokens > 0
       ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
@@ -550,16 +643,21 @@ async function runSummaryRevision(revisionId: string, jobId: string, logger?: Re
 
   db.update(transcriptRevisions)
     .set({
-      status: "succeeded",
+      status: failedBatchCount > 0 ? "partial_failure" : "succeeded",
       diff: JSON.stringify([]),
       contentJson: JSON.stringify(summary),
       resultJson: JSON.stringify(summary),
       tokensUsed: totalTokens || null,
       finalCost,
       progressPercent: 100,
-      progressStep: "完成",
-      progressDetail: JSON.stringify(buildProgressDetail(batches.length, batches.length, null, batchDurationsSec)),
+      progressStep: failedBatchCount > 0 ? "部分完成" : "完成",
+      progressDetail: JSON.stringify({
+        ...buildProgressDetail(batches.length, batches.length, null, batchDurationsSec),
+        failedBatchCount,
+      }),
       estimatedRemainingSeconds: 0,
+      partialFailureCount: failedBatchCount,
+      errorMessage: failedBatchCount > 0 ? `${failedBatchCount} 批总结归纳失败，可点击“重试失败批次”继续` : null,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisions.id, revisionId))
@@ -581,6 +679,7 @@ function ensureRevisionNotCancelled(revisionId: string) {
 
 function markRevisionCancelled(revisionId: string) {
   const timestamp = nowIso();
+  markRevisionBatchesCancelled(revisionId);
   db.update(transcriptRevisions)
     .set({
       status: "cancelled",
@@ -618,7 +717,8 @@ function createRevisionPartialUpdater(
   percent: number,
   step: string,
   detail: Record<string, unknown>,
-  estimatedRemainingSeconds: number | null
+  estimatedRemainingSeconds: number | null,
+  batchId?: string
 ) {
   let lastUpdateAt = 0;
   return (content: string) => {
@@ -627,6 +727,9 @@ function createRevisionPartialUpdater(
       return;
     }
     lastUpdateAt = timestamp;
+    if (batchId) {
+      updateRevisionBatchPartial(batchId, content);
+    }
     updateRevisionProgress(
       revisionId,
       percent,
@@ -1254,6 +1357,138 @@ function loadSingleSegment(segmentId: string) {
     throw notFound("转写分段不存在");
   }
   return [toRevisionSegment(segment)];
+}
+
+function ensureRevisionBatchRows(revisionId: string, batches: RevisionSegment[][]) {
+  const existing = listStoredRevisionBatches(revisionId);
+  if (existing.length > 0) {
+    return existing;
+  }
+
+  const timestamp = nowIso();
+  for (let index = 0; index < batches.length; index += 1) {
+    const batchSegments = batches[index] ?? [];
+    const first = batchSegments[0];
+    const last = batchSegments[batchSegments.length - 1] ?? first;
+    if (!first || !last) {
+      continue;
+    }
+    db.insert(transcriptRevisionBatches)
+      .values({
+        id: randomUUID(),
+        revisionId,
+        batchIndex: index + 1,
+        segmentStartId: first.id,
+        segmentEndId: last.id,
+        status: "pending",
+        resultDiffJson: null,
+        partialContent: null,
+        tokensUsed: null,
+        promptTokens: null,
+        completionTokens: null,
+        startedAt: null,
+        finishedAt: null,
+        errorMessage: null,
+        retryCount: 0,
+        createdAt: timestamp,
+      })
+      .run();
+  }
+  return listStoredRevisionBatches(revisionId);
+}
+
+function listStoredRevisionBatches(revisionId: string) {
+  return db
+    .select()
+    .from(transcriptRevisionBatches)
+    .where(eq(transcriptRevisionBatches.revisionId, revisionId))
+    .orderBy(asc(transcriptRevisionBatches.batchIndex))
+    .all();
+}
+
+function markRevisionBatchRunning(batchId: string) {
+  db.update(transcriptRevisionBatches)
+    .set({
+      status: "running",
+      partialContent: null,
+      errorMessage: null,
+      startedAt: nowIso(),
+      finishedAt: null,
+    })
+    .where(eq(transcriptRevisionBatches.id, batchId))
+    .run();
+}
+
+function markRevisionBatchSucceeded(
+  batchId: string,
+  result: RevisionDiffItem[] | SummaryResult,
+  tokensUsed?: number,
+  promptTokens?: number,
+  completionTokens?: number
+) {
+  db.update(transcriptRevisionBatches)
+    .set({
+      status: "succeeded",
+      resultDiffJson: JSON.stringify(result),
+      partialContent: null,
+      tokensUsed: tokensUsed ?? null,
+      promptTokens: promptTokens ?? null,
+      completionTokens: completionTokens ?? null,
+      errorMessage: null,
+      finishedAt: nowIso(),
+    })
+    .where(eq(transcriptRevisionBatches.id, batchId))
+    .run();
+}
+
+function markRevisionBatchFailed(batchId: string, errorMessage: string) {
+  db.update(transcriptRevisionBatches)
+    .set({
+      status: "failed",
+      errorMessage,
+      finishedAt: nowIso(),
+    })
+    .where(eq(transcriptRevisionBatches.id, batchId))
+    .run();
+}
+
+function markRevisionBatchesCancelled(revisionId: string) {
+  for (const batch of listStoredRevisionBatches(revisionId)) {
+    if (batch.status === "pending" || batch.status === "running") {
+      db.update(transcriptRevisionBatches)
+        .set({ status: "cancelled", finishedAt: nowIso() })
+        .where(eq(transcriptRevisionBatches.id, batch.id))
+        .run();
+    }
+  }
+}
+
+function updateRevisionBatchPartial(batchId: string, content: string) {
+  db.update(transcriptRevisionBatches)
+    .set({ partialContent: truncateStreamContent(content) })
+    .where(eq(transcriptRevisionBatches.id, batchId))
+    .run();
+}
+
+function parseStoredBatchSummary(value: string | null) {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as SummaryResult;
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+    return {
+      overview: typeof parsed.overview === "string" ? parsed.overview : "",
+      chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
+      keyPoints: Array.isArray(parsed.keyPoints) ? parsed.keyPoints : [],
+      actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems : [],
+      terms: Array.isArray(parsed.terms) ? parsed.terms : [],
+    } satisfies SummaryResult;
+  } catch {
+    return null;
+  }
 }
 
 function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): RevisionSegment {
@@ -1897,6 +2132,8 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     progressStep: revision.progressStep ?? null,
     progressDetail: parseProgressDetail(revision.progressDetail),
     estimatedRemainingSeconds: revision.estimatedRemainingSeconds ?? null,
+    partialFailureCount: revision.partialFailureCount ?? 0,
+    batches: listStoredRevisionBatches(revision.id).map(serializeRevisionBatch),
     cancelledAt: revision.cancelledAt ?? null,
     tokensUsed: revision.tokensUsed,
     estimatedCost: revision.estimatedCost,
@@ -1904,5 +2141,26 @@ function serializeRevision(revision: typeof transcriptRevisions.$inferSelect) {
     errorMessage: revision.errorMessage,
     createdAt: revision.createdAt,
     finishedAt: revision.finishedAt,
+  };
+}
+
+function serializeRevisionBatch(batch: typeof transcriptRevisionBatches.$inferSelect) {
+  return {
+    id: batch.id,
+    revisionId: batch.revisionId,
+    batchIndex: batch.batchIndex,
+    segmentStartId: batch.segmentStartId,
+    segmentEndId: batch.segmentEndId,
+    status: batch.status,
+    resultDiff: parseDiff(batch.resultDiffJson),
+    partialContent: batch.partialContent ?? null,
+    tokensUsed: batch.tokensUsed ?? null,
+    promptTokens: batch.promptTokens ?? null,
+    completionTokens: batch.completionTokens ?? null,
+    startedAt: batch.startedAt ?? null,
+    finishedAt: batch.finishedAt ?? null,
+    errorMessage: batch.errorMessage ?? null,
+    retryCount: batch.retryCount,
+    createdAt: batch.createdAt,
   };
 }

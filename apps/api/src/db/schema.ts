@@ -235,7 +235,7 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
   scope: text("scope", { enum: ["full", "segment"] }).notNull(),
   mode: text("mode", { enum: ["verbatim", "polished", "summary", "doubts"] }).notNull().default("polished"),
   targetSegmentId: text("target_segment_id").references(() => transcriptSegments.id, { onDelete: "set null" }),
-  status: text("status", { enum: ["pending", "running", "succeeded", "failed", "cancelled"] }).notNull(),
+  status: text("status", { enum: ["pending", "running", "succeeded", "partial_failure", "failed", "cancelled"] }).notNull(),
   provider: text("provider").notNull(),
   model: text("model").notNull(),
   llmProfileId: text("llm_profile_id"),
@@ -248,6 +248,7 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
   progressStep: text("progress_step"),
   progressDetail: text("progress_detail"),
   estimatedRemainingSeconds: integer("estimated_remaining_seconds"),
+  partialFailureCount: integer("partial_failure_count").notNull().default(0),
   cancelledAt: text("cancelled_at"),
   tokensUsed: integer("tokens_used"),
   estimatedCost: real("estimated_cost"),
@@ -256,6 +257,37 @@ export const transcriptRevisions = sqliteTable("transcript_revisions", {
   createdAt: text("created_at").notNull(),
   finishedAt: text("finished_at"),
 });
+
+export const transcriptRevisionBatches = sqliteTable(
+  "transcript_revision_batches",
+  {
+    id: text("id").primaryKey(),
+    revisionId: text("revision_id")
+      .notNull()
+      .references(() => transcriptRevisions.id, { onDelete: "cascade" }),
+    batchIndex: integer("batch_index").notNull(),
+    segmentStartId: text("segment_start_id").notNull(),
+    segmentEndId: text("segment_end_id").notNull(),
+    status: text("status", { enum: ["pending", "running", "succeeded", "failed", "cancelled"] })
+      .notNull()
+      .default("pending"),
+    resultDiffJson: text("result_diff_json"),
+    partialContent: text("partial_content"),
+    tokensUsed: integer("tokens_used"),
+    promptTokens: integer("prompt_tokens"),
+    completionTokens: integer("completion_tokens"),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+    errorMessage: text("error_message"),
+    retryCount: integer("retry_count").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    revisionBatchUnique: uniqueIndex("idx_revision_batches_unique").on(table.revisionId, table.batchIndex),
+    statusIdx: index("idx_revision_batches_status").on(table.status),
+    revisionIdx: index("idx_revision_batches_revision").on(table.revisionId),
+  })
+);
 
 export const batchJobs = sqliteTable("batch_jobs", {
   id: text("id").primaryKey(),
@@ -471,7 +503,7 @@ export const transcriptSegmentsRelations = relations(transcriptSegments, ({ one 
   }),
 }));
 
-export const transcriptRevisionsRelations = relations(transcriptRevisions, ({ one }) => ({
+export const transcriptRevisionsRelations = relations(transcriptRevisions, ({ one, many }) => ({
   transcriptJob: one(transcriptJobs, {
     fields: [transcriptRevisions.jobId],
     references: [transcriptJobs.id],
@@ -479,6 +511,14 @@ export const transcriptRevisionsRelations = relations(transcriptRevisions, ({ on
   targetSegment: one(transcriptSegments, {
     fields: [transcriptRevisions.targetSegmentId],
     references: [transcriptSegments.id],
+  }),
+  batches: many(transcriptRevisionBatches),
+}));
+
+export const transcriptRevisionBatchesRelations = relations(transcriptRevisionBatches, ({ one }) => ({
+  revision: one(transcriptRevisions, {
+    fields: [transcriptRevisionBatches.revisionId],
+    references: [transcriptRevisions.id],
   }),
 }));
 
@@ -564,6 +604,7 @@ export type ProjectReferenceAssociationRow = typeof projectReferenceAssociations
 export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
 export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
+export type TranscriptRevisionBatchRow = typeof transcriptRevisionBatches.$inferSelect;
 export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
 export type DictionaryRow = typeof dictionaries.$inferSelect;
 export type ProjectDictionaryAssociationRow = typeof projectDictionaryAssociations.$inferSelect;

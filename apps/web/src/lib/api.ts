@@ -918,6 +918,13 @@ export async function cancelRevision(id: string): Promise<TranscriptRevision> {
   return transcriptRevisionSchema.parse(data);
 }
 
+export async function retryFailedRevisionBatches(id: string): Promise<TranscriptRevision> {
+  const data = await requestJson<unknown>(`/api/revisions/${id}/retry-failed-batches`, {
+    method: "POST",
+  });
+  return transcriptRevisionSchema.parse(data);
+}
+
 export async function listJobRevisions(id: string): Promise<TranscriptRevision[]> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions`);
   return transcriptRevisionSchema.array().parse(data);

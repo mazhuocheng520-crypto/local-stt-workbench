@@ -11,6 +11,7 @@ import {
   listRevisions,
   regenerateHallucinationSegment,
   rejectHallucinationSegment,
+  retryFailedRevisionBatches,
   updateRevisionDiff,
 } from "../services/revisions.js";
 import { createAuditLog } from "../services/audit.js";
@@ -128,7 +129,12 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
       try {
         const revision = getRevision(params.id);
         send("revision", revision);
-        if (revision.status === "succeeded" || revision.status === "failed" || revision.status === "cancelled") {
+        if (
+          revision.status === "succeeded" ||
+          revision.status === "partial_failure" ||
+          revision.status === "failed" ||
+          revision.status === "cancelled"
+        ) {
           send("done", revision);
           close();
         }
@@ -158,6 +164,18 @@ export async function registerRevisionRoutes(app: FastifyInstance) {
       entityType: "revision",
       entityId: revision.id,
       changes: { status: revision.status },
+    });
+    return revision;
+  });
+
+  app.post("/api/revisions/:id/retry-failed-batches", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const revision = retryFailedRevisionBatches(params.id, app.log);
+    createAuditLog({
+      action: "update",
+      entityType: "revision",
+      entityId: revision.id,
+      changes: { status: revision.status, retryFailedBatches: true },
     });
     return revision;
   });

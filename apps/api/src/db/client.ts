@@ -213,6 +213,7 @@ function applyCompatMigrations() {
       progress_step text,
       progress_detail text,
       estimated_remaining_seconds integer,
+      partial_failure_count integer NOT NULL DEFAULT 0,
       cancelled_at text,
       error_message text,
       created_at text NOT NULL,
@@ -310,11 +311,40 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "progress_step", "text");
   addColumnIfMissing("transcript_revisions", "progress_detail", "text");
   addColumnIfMissing("transcript_revisions", "estimated_remaining_seconds", "integer");
+  addColumnIfMissing("transcript_revisions", "partial_failure_count", "integer NOT NULL DEFAULT 0");
   addColumnIfMissing("transcript_revisions", "cancelled_at", "text");
   addColumnIfMissing("transcript_revisions", "llm_profile_id", "text");
   addColumnIfMissing("transcript_revisions", "llm_profile_label", "text");
 
   sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS transcript_revision_batches (
+      id text PRIMARY KEY NOT NULL,
+      revision_id text NOT NULL REFERENCES transcript_revisions(id) ON DELETE CASCADE,
+      batch_index integer NOT NULL,
+      segment_start_id text NOT NULL,
+      segment_end_id text NOT NULL,
+      status text NOT NULL DEFAULT 'pending',
+      result_diff_json text,
+      partial_content text,
+      tokens_used integer,
+      prompt_tokens integer,
+      completion_tokens integer,
+      started_at text,
+      finished_at text,
+      error_message text,
+      retry_count integer NOT NULL DEFAULT 0,
+      created_at text NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_revision_batches_unique
+      ON transcript_revision_batches(revision_id, batch_index);
+
+    CREATE INDEX IF NOT EXISTS idx_revision_batches_status
+      ON transcript_revision_batches(status);
+
+    CREATE INDEX IF NOT EXISTS idx_revision_batches_revision
+      ON transcript_revision_batches(revision_id);
+
     CREATE TABLE IF NOT EXISTS batch_jobs (
       id text PRIMARY KEY NOT NULL,
       type text NOT NULL,

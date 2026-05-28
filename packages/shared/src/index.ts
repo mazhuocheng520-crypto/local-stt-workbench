@@ -26,6 +26,8 @@ export const dictionaryKindSchema = z.enum(["common", "professional"]);
 export const dictMatchTypeSchema = z.enum(["exact", "contains"]);
 export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "polished", "summary", "doubts"]);
+export const transcriptRevisionStatusSchema = z.enum(["pending", "running", "succeeded", "partial_failure", "failed", "cancelled"]);
+export const transcriptRevisionBatchStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
 export const llmProviderKindSchema = z.enum(["volcengine", "deepseek", "kimi", "openai", "custom"]);
 export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
@@ -151,13 +153,32 @@ export const transcriptSummaryResultSchema = z.object({
 
 export const transcriptRevisionResultSchema = z.union([transcriptSummaryResultSchema, z.record(z.unknown())]).nullable();
 
+export const transcriptRevisionBatchSchema = z.object({
+  id: z.string().uuid(),
+  revisionId: z.string().uuid(),
+  batchIndex: z.number().int().positive(),
+  segmentStartId: z.string().uuid(),
+  segmentEndId: z.string().uuid(),
+  status: transcriptRevisionBatchStatusSchema,
+  resultDiff: z.array(transcriptRevisionDiffItemSchema).optional().default([]),
+  partialContent: z.string().nullable().optional().default(null),
+  tokensUsed: z.number().int().nonnegative().nullable().optional().default(null),
+  promptTokens: z.number().int().nonnegative().nullable().optional().default(null),
+  completionTokens: z.number().int().nonnegative().nullable().optional().default(null),
+  startedAt: z.string().nullable().optional().default(null),
+  finishedAt: z.string().nullable().optional().default(null),
+  errorMessage: z.string().nullable().optional().default(null),
+  retryCount: z.number().int().nonnegative().optional().default(0),
+  createdAt: z.string(),
+});
+
 export const transcriptRevisionSchema = z.object({
   id: z.string().uuid(),
   jobId: z.string().uuid(),
   scope: transcriptRevisionScopeSchema,
   mode: transcriptRevisionModeSchema,
   targetSegmentId: z.string().uuid().nullable(),
-  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  status: transcriptRevisionStatusSchema,
   provider: z.string(),
   model: z.string(),
   llmProfileId: z.string().uuid().nullable().optional().default(null),
@@ -170,6 +191,8 @@ export const transcriptRevisionSchema = z.object({
   progressStep: z.string().nullable().optional().default(null),
   progressDetail: z.record(z.unknown()).nullable().optional().default(null),
   estimatedRemainingSeconds: z.number().int().nonnegative().nullable().optional().default(null),
+  partialFailureCount: z.number().int().nonnegative().optional().default(0),
+  batches: z.array(transcriptRevisionBatchSchema).optional().default([]),
   cancelledAt: z.string().nullable().optional().default(null),
   tokensUsed: z.number().int().nonnegative().nullable(),
   estimatedCost: z.number().nullable(),
@@ -546,6 +569,8 @@ export type TranscriptJob = z.infer<typeof transcriptJobSchema>;
 export type TranscriptSegment = z.infer<typeof transcriptSegmentSchema>;
 export type TranscriptRevisionScope = z.infer<typeof transcriptRevisionScopeSchema>;
 export type TranscriptRevisionMode = z.infer<typeof transcriptRevisionModeSchema>;
+export type TranscriptRevisionStatus = z.infer<typeof transcriptRevisionStatusSchema>;
+export type TranscriptRevisionBatchStatus = z.infer<typeof transcriptRevisionBatchStatusSchema>;
 export type LlmProviderKind = z.infer<typeof llmProviderKindSchema>;
 export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
@@ -553,6 +578,7 @@ export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffIt
 export type TranscriptSummaryResult = z.infer<typeof transcriptSummaryResultSchema>;
 export type HallucinationSegment = z.infer<typeof hallucinationSegmentSchema>;
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
+export type TranscriptRevisionBatch = z.infer<typeof transcriptRevisionBatchSchema>;
 export type BatchJob = z.infer<typeof batchJobSchema>;
 export type ObsidianSyncOptions = z.infer<typeof obsidianSyncOptionsSchema>;
 export type ObsidianConfig = z.infer<typeof obsidianConfigSchema>;
