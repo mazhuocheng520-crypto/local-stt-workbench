@@ -18,6 +18,7 @@ const HighlightsPage = lazy(() => import("./pages/highlights").then((module) => 
 const BatchJobsPage = lazy(() => import("./pages/batch-jobs").then((module) => ({ default: module.BatchJobsPage })));
 const ObsidianPage = lazy(() => import("./pages/obsidian").then((module) => ({ default: module.ObsidianPage })));
 const TrashPage = lazy(() => import("./pages/trash").then((module) => ({ default: module.TrashPage })));
+const NotFoundPage = lazy(() => import("./pages/not-found").then((module) => ({ default: module.NotFoundPage })));
 
 function PageFallback() {
   return (
@@ -101,7 +102,7 @@ export default function AppShell() {
           <Route path="/dictionaries/:id" element={<LegacyDictionaryRedirect />} />
           <Route path="/settings" element={<Navigate to="/app/settings" replace />} />
           <Route path="/jobs/:id" element={<LegacyJobRedirect />} />
-          <Route path="*" element={<Navigate to="/app" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
     </ErrorBoundary>
