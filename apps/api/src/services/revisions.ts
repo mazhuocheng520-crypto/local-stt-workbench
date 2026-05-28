@@ -2395,11 +2395,11 @@ function normalizeArticleRevisionResult(
 ): RevisionArticleResult {
   const article =
     typeof parsed.article === "string"
-      ? parsed.article.trim()
+      ? normalizeArticleText(parsed.article)
       : typeof parsed.text === "string"
-        ? parsed.text.trim()
+        ? normalizeArticleText(parsed.text)
         : typeof parsed.content === "string"
-          ? parsed.content.trim()
+          ? normalizeArticleText(parsed.content)
           : "";
   if (!article) {
     throw new LlmJsonRecoveryError(rawContentForError, "解析结果缺少 article 字段");
@@ -2431,6 +2431,16 @@ function normalizeArticleRevisionResult(
     article,
     chapters: limitArticleChapters(chapters.length > 0 ? chapters : buildFallbackArticleChapters(segments)),
   };
+}
+
+function normalizeArticleText(value: string) {
+  return value
+    .trim()
+    .replace(/^```(?:json|markdown|md)?\s*/i, "")
+    .replace(/```$/i, "")
+    .replace(/^`+/, "")
+    .replace(/`+$/, "")
+    .trim();
 }
 
 function normalizeArticleChapterTitle(title: string) {

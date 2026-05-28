@@ -53,13 +53,14 @@ describe("revision prompt construction", () => {
     const firstSegmentId = randomUUID();
     const parsed = revisionPromptTestUtils.parseArticleRevisionResponse(
       JSON.stringify({
-        article: "## 第一章\n\n这是一段整理后的正文，使用中文标点，并且段落清楚。",
+        article: "`## 第一章\n\n这是一段整理后的正文，使用中文标点，并且段落清楚。`",
         chapters: [{ title: "第一章", anchorSegmentId: randomUUID() }],
       }),
       [{ id: firstSegmentId, idx: 0, startMs: 0, endMs: 1000, text: "原文" }]
     );
 
     expect(parsed.article).toContain("整理后的正文");
+    expect(parsed.article.startsWith("`")).toBe(false);
     expect(parsed.chapters).toEqual([{ title: "## 第一章", anchorSegmentId: firstSegmentId }]);
   });
 });
