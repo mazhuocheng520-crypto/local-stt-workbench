@@ -21,6 +21,22 @@ function okChatResponse(content: string) {
   );
 }
 
+function okStreamResponse(chunks: string[]) {
+  const events = chunks.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+  events.push(
+    `data: ${JSON.stringify({
+      choices: [{ delta: {} }],
+      usage: {
+        prompt_tokens: 11,
+        completion_tokens: 7,
+        total_tokens: 18,
+      },
+    })}\n\n`,
+    "data: [DONE]\n\n"
+  );
+  return new Response(events.join(""), { status: 200 });
+}
+
 function bodyAt(fetchMock: ReturnType<typeof vi.fn>, index: number) {
   return JSON.parse(String(fetchMock.mock.calls[index]?.[1]?.body)) as Record<string, unknown>;
 }
@@ -144,5 +160,42 @@ describe("OpenAICompatibleProvider", () => {
 
     expect(result.content).toBe(longContent);
     expect(result.tokensUsed).toBe(18);
+  });
+  it("支持 OpenAI 兼容 SSE 流式响应", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okStreamResponse(["你", "好"]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new OpenAICompatibleProvider("test");
+    const deltas: string[] = [];
+    const result = await provider.generateStream(
+      creds,
+      {
+        systemPrompt: "system",
+        userMessage: "user",
+        jsonMode: true,
+        jsonSchema: {
+          name: "items",
+          schema: { type: "array", items: { type: "object" } },
+        },
+      },
+      (chunk) => {
+        if (!chunk.done) {
+          deltas.push(chunk.delta);
+        }
+      }
+    );
+
+    expect(result).toMatchObject({
+      content: "你好",
+      tokensUsed: 18,
+      promptTokens: 11,
+      completionTokens: 7,
+    });
+    expect(deltas).toEqual(["你", "好"]);
+    expect(bodyAt(fetchMock, 0)).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+      response_format: { type: "json_schema" },
+    });
   });
 });

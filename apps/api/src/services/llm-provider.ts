@@ -27,15 +27,40 @@ export interface LlmGenerateResult {
   completionTokens?: number;
 }
 
+export interface LlmStreamChunk {
+  delta: string;
+  done: boolean;
+  tokensUsed?: number;
+  rawJson?: unknown;
+}
+
 export interface LLMProvider<TCreds = unknown> {
   readonly kind: string;
   generate(creds: TCreds, options: LlmGenerateOptions): Promise<LlmGenerateResult>;
+  generateStream(
+    creds: TCreds,
+    options: LlmGenerateOptions,
+    onChunk: (chunk: LlmStreamChunk) => void
+  ): Promise<LlmGenerateResult>;
   testConnection(creds: TCreds): Promise<{ ok: boolean; message: string }>;
 }
 
 type ArkChatResponse = {
   choices?: Array<{
     message?: {
+      content?: string | unknown;
+    };
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+};
+
+type ChatStreamResponse = {
+  choices?: Array<{
+    delta?: {
       content?: string | unknown;
     };
   }>;
@@ -58,6 +83,7 @@ export type ClassifiedLlmError = {
 
 // 长稿一批可能跑 2-3 分钟，设 5 分钟避免误杀。
 const llmRequestTimeoutMs = timeouts.llmRequestMs;
+const llmStreamIdleTimeoutMs = 60_000;
 
 export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentials> {
   readonly kind = "volcengine";
@@ -112,6 +138,65 @@ export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentia
         throw error;
       }
       return this.postChat(creds, jsonObjectBody, options.log);
+    }
+  }
+
+  async generateStream(
+    creds: VolcengineLlmCredentials,
+    options: LlmGenerateOptions,
+    onChunk: (chunk: LlmStreamChunk) => void
+  ): Promise<LlmGenerateResult> {
+    if (!creds.apiKey) {
+      throw new Error("缺少豆包大模型 API Key，请先到设置页填写");
+    }
+
+    const maxTokens = Math.min(Math.max(options.maxTokens ?? 4000, 1), 32000);
+    const thinkingEnabled = options.thinkingEnabled ?? creds.thinkingEnabled;
+    const baseBody = {
+      model: creds.model,
+      messages: [
+        { role: "system", content: appendPersonalMemoryToSystemPrompt(options.systemPrompt) },
+        { role: "user", content: options.userMessage },
+      ],
+      temperature: options.temperature ?? 0.1,
+      max_tokens: maxTokens,
+      thinking: { type: thinkingEnabled ? "enabled" : "disabled" },
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+
+    if (!options.jsonMode) {
+      return this.postChatStream(creds, baseBody, onChunk);
+    }
+
+    const jsonObjectBody = {
+      ...baseBody,
+      response_format: { type: "json_object" },
+    };
+
+    if (!options.jsonSchema) {
+      return this.postChatStream(creds, jsonObjectBody, onChunk);
+    }
+
+    const schemaBody = {
+      ...baseBody,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: options.jsonSchema.name,
+          strict: true,
+          schema: options.jsonSchema.schema,
+        },
+      },
+    };
+
+    try {
+      return await this.postChatStream(creds, schemaBody, onChunk);
+    } catch (error) {
+      if (!isSchemaFallbackError(error)) {
+        throw error;
+      }
+      return this.postChatStream(creds, jsonObjectBody, onChunk);
     }
   }
 
@@ -181,6 +266,30 @@ export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentia
       clearTimeout(timeout);
     }
   }
+
+  private async postChatStream(
+    creds: VolcengineLlmCredentials,
+    body: Record<string, unknown>,
+    onChunk: (chunk: LlmStreamChunk) => void
+  ) {
+    try {
+      return await postOpenAICompatibleStream({
+        endpoint: creds.endpoint,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${creds.apiKey}`,
+        },
+        body,
+        onChunk,
+      });
+    } catch (error) {
+      const classified = classifyLlmError(error);
+      if (classified.kind !== "unknown") {
+        throw new LlmProviderError(classified);
+      }
+      throw error;
+    }
+  }
 }
 
 export function appendPersonalMemoryToSystemPrompt(systemPrompt: string, content = readPersonalMemoryText()) {
@@ -237,6 +346,87 @@ function readArkError(text: string) {
 
 function isAbortError(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
+}
+
+export async function postOpenAICompatibleStream(input: {
+  endpoint: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+  onChunk: (chunk: LlmStreamChunk) => void;
+}): Promise<LlmGenerateResult> {
+  const abortController = new AbortController();
+  let lastChunkAt = Date.now();
+  const idleChecker = setInterval(() => {
+    if (Date.now() - lastChunkAt > llmStreamIdleTimeoutMs) {
+      abortController.abort();
+      clearInterval(idleChecker);
+    }
+  }, 5_000);
+  idleChecker.unref?.();
+
+  try {
+    const response = await fetch(input.endpoint, {
+      method: "POST",
+      headers: input.headers,
+      body: JSON.stringify(input.body),
+      signal: abortController.signal,
+    });
+
+    if (!response.ok) {
+      throw new LlmHttpError(response.status, `${response.status} ${await response.text()}`);
+    }
+    if (!response.body) {
+      throw new Error("AI 服务没有返回流式响应体");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let accumulated = "";
+    let usage: ChatStreamResponse["usage"] | undefined;
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      lastChunkAt = Date.now();
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() ?? "";
+      for (const event of events) {
+        const dataLines = event
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart());
+        for (const data of dataLines) {
+          if (!data || data === "[DONE]") {
+            continue;
+          }
+          const parsed = JSON.parse(data) as ChatStreamResponse;
+          const rawDelta = parsed.choices?.[0]?.delta?.content;
+          const delta = typeof rawDelta === "string" ? rawDelta : rawDelta == null ? "" : JSON.stringify(rawDelta);
+          if (delta) {
+            accumulated += delta;
+            input.onChunk({ delta, done: false, rawJson: parsed });
+          }
+          if (parsed.usage) {
+            usage = parsed.usage;
+          }
+        }
+      }
+    }
+
+    input.onChunk({ delta: "", done: true, tokensUsed: usage?.total_tokens });
+    return {
+      content: accumulated,
+      tokensUsed: usage?.total_tokens,
+      promptTokens: usage?.prompt_tokens,
+      completionTokens: usage?.completion_tokens,
+    };
+  } finally {
+    clearInterval(idleChecker);
+  }
 }
 
 export function normalizeLlmError(error: unknown) {

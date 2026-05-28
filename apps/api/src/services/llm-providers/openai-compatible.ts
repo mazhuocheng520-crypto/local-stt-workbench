@@ -5,10 +5,12 @@ import {
   LlmHttpError,
   LlmProviderError,
   normalizeLlmError,
+  postOpenAICompatibleStream,
   type LLMProvider,
   type LlmGenerateOptions,
   type LlmGenerateResult,
   type LlmProviderLog,
+  type LlmStreamChunk,
 } from "../llm-provider.js";
 
 export interface OpenAICompatibleCredentials {
@@ -99,6 +101,61 @@ export class OpenAICompatibleProvider implements LLMProvider<OpenAICompatibleCre
     }
   }
 
+  async generateStream(
+    creds: OpenAICompatibleCredentials,
+    options: LlmGenerateOptions,
+    onChunk: (chunk: LlmStreamChunk) => void
+  ): Promise<LlmGenerateResult> {
+    validateOpenAICompatibleCredentials(creds);
+
+    const maxTokens = Math.min(Math.max(options.maxTokens ?? 4000, 1), 32000);
+    const baseBody = {
+      model: creds.model,
+      messages: [
+        { role: "system", content: appendPersonalMemoryToSystemPrompt(options.systemPrompt) },
+        { role: "user", content: options.userMessage },
+      ],
+      temperature: options.temperature ?? 0.1,
+      max_tokens: maxTokens,
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+
+    if (!options.jsonMode) {
+      return this.postChatStream(creds, baseBody, onChunk);
+    }
+
+    const jsonObjectBody = {
+      ...baseBody,
+      response_format: { type: "json_object" },
+    };
+
+    if (!options.jsonSchema) {
+      return this.postChatStream(creds, jsonObjectBody, onChunk);
+    }
+
+    const schemaBody = {
+      ...baseBody,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: options.jsonSchema.name,
+          strict: true,
+          schema: options.jsonSchema.schema,
+        },
+      },
+    };
+
+    try {
+      return await this.postChatStream(creds, schemaBody, onChunk);
+    } catch (error) {
+      if (!isSchemaFallbackError(error)) {
+        throw error;
+      }
+      return this.postChatStream(creds, jsonObjectBody, onChunk);
+    }
+  }
+
   async testConnection(creds: OpenAICompatibleCredentials) {
     try {
       await this.generate(creds, {
@@ -165,6 +222,43 @@ export class OpenAICompatibleProvider implements LLMProvider<OpenAICompatibleCre
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  private async postChatStream(
+    creds: OpenAICompatibleCredentials,
+    body: Record<string, unknown>,
+    onChunk: (chunk: LlmStreamChunk) => void
+  ) {
+    try {
+      return await postOpenAICompatibleStream({
+        endpoint: creds.endpoint,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${creds.apiKey}`,
+          ...readOptionalHeaders(creds),
+        },
+        body,
+        onChunk,
+      });
+    } catch (error) {
+      const classified = classifyLlmError(error);
+      if (classified.kind !== "unknown") {
+        throw new LlmProviderError(classified);
+      }
+      throw error;
+    }
+  }
+}
+
+function validateOpenAICompatibleCredentials(creds: OpenAICompatibleCredentials) {
+  if (!creds.apiKey) {
+    throw new Error("缺少 AI 大模型 API Key，请先到设置页填写");
+  }
+  if (!creds.endpoint) {
+    throw new Error("缺少 AI 大模型接口网址，请先到设置页填写");
+  }
+  if (!creds.model) {
+    throw new Error("缺少 AI 大模型代码，请先到设置页填写");
   }
 }
 
