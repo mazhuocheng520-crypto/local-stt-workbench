@@ -2,29 +2,36 @@ import type { VolcengineLlmCredentials } from "./settings.js";
 import { timeouts } from "../config/timeouts.js";
 import { readPersonalMemoryText } from "./personal-memory.js";
 
-export interface LLMProvider {
-  readonly name: string;
-  generate(
-    creds: VolcengineLlmCredentials,
-    options: {
-      systemPrompt: string;
-      userMessage: string;
-      jsonMode?: boolean;
-      jsonSchema?: {
-        name: string;
-        schema: Record<string, unknown>;
-      };
-      temperature?: number;
-      maxTokens?: number;
-      thinkingEnabled?: boolean;
-      log?: LlmProviderLog;
-    }
-  ): Promise<{ content: string; tokensUsed?: number; promptTokens?: number; completionTokens?: number }>;
-}
-
-type LlmProviderLog = {
+export type LlmProviderLog = {
   error?: (details: Record<string, unknown>, message: string) => void;
 };
+
+export interface LlmGenerateOptions {
+  systemPrompt: string;
+  userMessage: string;
+  jsonMode?: boolean;
+  jsonSchema?: {
+    name: string;
+    schema: Record<string, unknown>;
+  };
+  temperature?: number;
+  maxTokens?: number;
+  thinkingEnabled?: boolean;
+  log?: LlmProviderLog;
+}
+
+export interface LlmGenerateResult {
+  content: string;
+  tokensUsed?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+}
+
+export interface LLMProvider<TCreds = unknown> {
+  readonly kind: string;
+  generate(creds: TCreds, options: LlmGenerateOptions): Promise<LlmGenerateResult>;
+  testConnection(creds: TCreds): Promise<{ ok: boolean; message: string }>;
+}
 
 type ArkChatResponse = {
   choices?: Array<{
@@ -52,13 +59,10 @@ export type ClassifiedLlmError = {
 // 长稿一批可能跑 2-3 分钟，设 5 分钟避免误杀。
 const llmRequestTimeoutMs = timeouts.llmRequestMs;
 
-export class VolcengineLLMProvider implements LLMProvider {
-  readonly name = "volcengine";
+export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentials> {
+  readonly kind = "volcengine";
 
-  async generate(
-    creds: VolcengineLlmCredentials,
-    options: Parameters<LLMProvider["generate"]>[1]
-  ): Promise<{ content: string; tokensUsed?: number; promptTokens?: number; completionTokens?: number }> {
+  async generate(creds: VolcengineLlmCredentials, options: LlmGenerateOptions): Promise<LlmGenerateResult> {
     if (!creds.apiKey) {
       throw new Error("缺少豆包大模型 API Key，请先到设置页填写");
     }
@@ -185,20 +189,6 @@ export function appendPersonalMemoryToSystemPrompt(systemPrompt: string, content
     return systemPrompt;
   }
   return `${systemPrompt}\n\n## 用户个人背景\n${memory}`;
-}
-
-export class OpenAIProvider implements LLMProvider {
-  readonly name = "openai";
-  async generate(): Promise<{ content: string }> {
-    throw new Error("OpenAIProvider 暂未实现");
-  }
-}
-
-export class ClaudeProvider implements LLMProvider {
-  readonly name = "claude";
-  async generate(): Promise<{ content: string }> {
-    throw new Error("ClaudeProvider 暂未实现");
-  }
 }
 
 export const volcengineLlmProvider = new VolcengineLLMProvider();
