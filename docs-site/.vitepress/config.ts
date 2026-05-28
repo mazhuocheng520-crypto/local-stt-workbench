@@ -20,6 +20,7 @@ export default defineConfig({
           { text: "安装", link: "/guide/install" },
           { text: "5 分钟跑通", link: "/guide/quick-start" },
           { text: "配置 ASR / 云盘 / AI", link: "/guide/configure" },
+          { text: "多套 AI 服务", link: "/guide/llm-profiles" },
           { text: "完整工作流", link: "/guide/workflow" },
           { text: "备份恢复", link: "/guide/backup" },
           { text: "快捷键", link: "/guide/keyboard" },
