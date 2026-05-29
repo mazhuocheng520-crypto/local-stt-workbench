@@ -1677,18 +1677,21 @@ function toRevisionSegment(segment: typeof transcriptSegments.$inferSelect): Rev
   };
 }
 
+// 注意：重写后的 system prompt（含示例和规则）已占用 5-10k token，
+// budget 必须留够余量给实际 segments，不然每段一批切爆。
+// mode 维度只设保守上限，真实 budget 主要看 provider context。
 const modeBatchInputBudgets: Record<RevisionMode, number> = {
-  verbatim: 12_000,
-  polished: 12_000,
-  summary: 12_000,
-  doubts: 12_000,
+  verbatim: 30_000,
+  polished: 30_000,
+  summary: 30_000,
+  doubts: 30_000,
 };
 
 const modeBatchInputThresholds: Record<RevisionMode, number> = {
-  verbatim: 15_000,
-  polished: 15_000,
-  summary: 15_000,
-  doubts: 15_000,
+  verbatim: 40_000,
+  polished: 40_000,
+  summary: 40_000,
+  doubts: 40_000,
 };
 
 // 按 provider 实测响应能力 + context 真实大小放宽。
@@ -1740,19 +1743,25 @@ function makeBatches(
     return [segments];
   }
 
+  const basePromptText = `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`;
+  const basePromptTokens = estimateTokenCount(basePromptText);
+
+  // 保护：base prompt（system + memory + hotwords）已经接近或超过 budget 时，
+  // 防止退化成「每段一批」。至少保留 budget 一半给 segments，否则强制扩大 budget。
+  const minSegmentSpace = Math.max(Math.floor(limits.budget * 0.5), 2_000);
+  const effectiveBudget = basePromptTokens + minSegmentSpace > limits.budget
+    ? basePromptTokens + minSegmentSpace
+    : limits.budget;
+
   const batches: RevisionSegment[][] = [];
   let current: RevisionSegment[] = [];
-  let currentTokens = estimateTokenCount(
-    `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`
-  );
+  let currentTokens = basePromptTokens;
   for (const segment of segments) {
     const segmentTokens = estimateTokenCount(formatSegmentForPrompt(segment));
-    if (current.length > 0 && currentTokens + segmentTokens > limits.budget) {
+    if (current.length > 0 && currentTokens + segmentTokens > effectiveBudget) {
       batches.push(current);
       current = [];
-      currentTokens = estimateTokenCount(
-        `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`
-      );
+      currentTokens = basePromptTokens;
     }
     current.push(segment);
     currentTokens += segmentTokens;
