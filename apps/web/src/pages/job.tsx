@@ -75,6 +75,8 @@ import {
   cleanChapterTitle,
   deriveWorkbenchProgress,
   formatOverviewParagraphs,
+  getWorkbenchSummarySections,
+  type WorkbenchSummarySectionId,
   type WorkbenchProgressStep,
 } from "./job-helpers";
 import { JobStatusBadge } from "@/components/job-status-badge";
@@ -119,6 +121,7 @@ import {
   type TranscriptExportFormat,
 } from "@/lib/api";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
+import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 
 const RevisionEstimateDialog = lazy(() =>
   import("@/components/revision-ui").then((module) => ({ default: module.RevisionEstimateDialog }))
@@ -182,6 +185,39 @@ type FrequentTermEditPrompt = {
   occurrence: FrequentTermOccurrence;
   replacement: string;
 } | null;
+
+type PendingTermInput = {
+  term: string;
+  dictionaryId: string;
+  segmentId?: string;
+  source: "frequent_term" | "doubt";
+};
+
+type PendingIgnoreInput = {
+  key: string;
+  input: {
+    term?: string;
+    segmentId?: string;
+    source: "frequent_term" | "doubt";
+  };
+};
+
+type PendingBulkAction =
+  | {
+      kind: "ignore";
+      label: string;
+      items: PendingIgnoreInput[];
+    }
+  | {
+      kind: "add";
+      label: string;
+      items: PendingTermInput[];
+    }
+  | {
+      kind: "postcheck-ignore";
+      label: string;
+      items: Array<{ revisionId: string; segmentId: string }>;
+    };
 
 type EstimateRequest = {
   mode: TranscriptRevisionMode;
@@ -321,6 +357,10 @@ export function JobPage() {
   const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
   const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
   const defaultLlmProfile = llmProfiles.find((profile) => profile.isDefault) ?? null;
+  const selectedLlmProfile = llmProfiles.find((profile) => profile.id === selectedLlmProfileId) ?? null;
+  const selectedLlmProfileLabel = selectedLlmProfile
+    ? formatLlmProfileOption(selectedLlmProfile)
+    : `默认：${defaultLlmProfile ? formatLlmProfileOption(defaultLlmProfile) : "设置页默认服务"}`;
   const revisionsByMode = useMemo(() => {
     const map = new Map<TranscriptRevisionMode, TranscriptRevision>();
     for (const revision of revisions) {
@@ -513,7 +553,7 @@ export function JobPage() {
   });
 
   const addPendingTermMutation = useMutation({
-    mutationFn: async (input: { term: string; dictionaryId: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
+    mutationFn: async (input: PendingTermInput) => {
       await createDictionaryEntry(input.dictionaryId, {
         pattern: input.term,
         replacement: input.term,
@@ -537,6 +577,40 @@ export function JobPage() {
     },
     onError: (error) => toast(toErrorToast(error, "加入词典失败")),
   });
+
+  const addPendingTermsInBatch = useCallback(
+    async (items: PendingTermInput[]) => {
+      if (!id || items.length === 0) {
+        return;
+      }
+      for (const item of items) {
+        await createDictionaryEntry(item.dictionaryId, {
+          pattern: item.term,
+          replacement: item.term,
+          matchType: "exact",
+          enabled: true,
+          note: "来自工作台待确认",
+        });
+        await recordPendingAction(id, {
+          action: "add_to_dictionary",
+          term: item.term,
+          segmentId: item.segmentId,
+          dictionaryId: item.dictionaryId,
+          source: item.source,
+        });
+      }
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of items) {
+          next.add(`${item.source}:${item.term}:${item.segmentId ?? ""}`);
+        }
+        return Array.from(next);
+      });
+      toast({ tone: "success", message: `已加入 ${items.length} 个待确认词` });
+      await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+    },
+    [id, queryClient, toast]
+  );
 
   const handleSegmentSaved = useCallback(
     (updated: TranscriptSegment, beforeText?: string, afterText?: string) => {
@@ -916,6 +990,26 @@ export function JobPage() {
       }
     },
     [id]
+  );
+
+  const ignorePendingItemsInBatch = useCallback(
+    async (items: PendingIgnoreInput[]) => {
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of items) {
+          next.add(item.key);
+        }
+        return Array.from(next);
+      });
+      if (!id) {
+        return;
+      }
+      for (const item of items) {
+        await recordPendingAction(id, { action: "ignore", ...item.input });
+      }
+      toast({ tone: "success", message: `已忽略 ${items.length} 个待确认项` });
+    },
+    [id, toast]
   );
 
   useEffect(() => {
@@ -1387,50 +1481,22 @@ export function JobPage() {
         </div>
       </div>
 
-      <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-medium">全文总结归纳</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {summaryRevision ? `${formatJobStatusName(summaryRevision.status)} · ${formatRevisionModeName(summaryRevision.mode)}` : "还没有生成总结"}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={
-              job.status !== "succeeded" ||
-              segments.length === 0 ||
-              estimateMutation.isPending ||
-              revisionBusy
-            }
-            title={
-              !precheckSucceeded
-                ? "请先到下方「待确认」区点「开始名词核对」"
-                : pendingPrecheckCount > 0
-                  ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
-                  : undefined
-            }
-            onClick={() => beginFullRevision("summary", true, undefined, { bypassPrecheck: true })}
-          >
-            {summaryRevision ? "重新生成总结" : "生成总结"}
-          </Button>
-        </div>
-        {summaryRevision?.status === "pending" || summaryRevision?.status === "running" ? (
-          <p className="mt-3 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary">
-            正在生成总结，完成后会自动显示全文概要和章节。
-          </p>
-        ) : summaryResult?.overview ? (
-          <div className="mt-3 max-w-5xl space-y-2 text-sm leading-6">
-            {formatOverviewParagraphs(summaryResult.overview).map((paragraph, index) => (
-              <p key={`${paragraph}-${index}`}>{paragraph}</p>
-            ))}
-          </div>
-        ) : (
-          <p className="mt-3 text-sm text-muted-foreground">转写完成后会自动生成全文概要、重点和章节依据。</p>
-        )}
-      </section>
+      <WorkbenchSummaryCard
+        className={cn(mobilePane !== "text" && "hidden md:block")}
+        revision={summaryRevision}
+        result={summaryResult}
+        segments={deferredSegments}
+        regenerateDisabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
+        regenerateTitle={
+          !precheckSucceeded
+            ? "请先到下方「待确认」区点「开始名词核对」"
+            : pendingPrecheckCount > 0
+              ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+              : undefined
+        }
+        onJumpToSegment={jumpToSegment}
+        onRegenerate={() => beginFullRevision("summary", true, undefined, { bypassPrecheck: true })}
+      />
 
       <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
         <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
@@ -1459,16 +1525,20 @@ export function JobPage() {
             postCheckRevision={postCheckRevision}
             postCheckActionBusy={hallucinationActionMutation.isPending}
             onPostCheckAction={(revisionId, segmentId, action) =>
-              hallucinationActionMutation.mutate({ revisionId, segmentId, action })
+              hallucinationActionMutation.mutateAsync({ revisionId, segmentId, action }).then(() => undefined)
             }
             dictionaries={professionalDictionariesQuery.data ?? []}
             targetDictionaryId={targetDictionaryId}
             onTargetDictionaryChange={setTargetDictionaryId}
             ignoredKeys={ignoredPendingKeys}
             adding={addPendingTermMutation.isPending}
-            onAddToDictionary={(input) => addPendingTermMutation.mutate(input)}
+            hasSucceededRevision={hasSucceededContentRevision}
+            onAddToDictionary={(input) => addPendingTermMutation.mutateAsync(input).then(() => undefined)}
+            onAddManyToDictionary={addPendingTermsInBatch}
             onIgnore={ignorePendingItem}
+            onIgnoreMany={ignorePendingItemsInBatch}
             onJumpToSegment={jumpToSegment}
+            onGoToRevision={() => document.getElementById("ai-revision-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" })}
           />
         </div>
       )}
@@ -1586,7 +1656,7 @@ export function JobPage() {
 
         <TextToolbarProvider>
           <TextToolbarFrame>
-            <div className="border-b px-4 py-3">
+            <div id="ai-revision-workspace" className="border-b px-4 py-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-base font-medium">AI 整理结果</h2>
@@ -1677,24 +1747,28 @@ export function JobPage() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  模型：
-                  <select
-                    className="h-9 max-w-[260px] rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary/40"
-                    value={selectedLlmProfileId}
-                    disabled={llmProfilesQuery.isLoading || llmProfiles.length === 0}
-                    onChange={(event) => setSelectedLlmProfileId(event.target.value)}
-                  >
-                    <option value="">
-                      默认：{defaultLlmProfile ? formatLlmProfileOption(defaultLlmProfile) : "设置页默认服务"}
-                    </option>
-                    {llmProfiles.map((profile) => (
-                      <option key={profile.id} value={profile.id}>
-                        {profile.isDefault ? "★ " : ""}
-                        {formatLlmProfileOption(profile)}
+                <label className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>模型：</span>
+                  <span className="min-w-0 max-w-[320px]" title={selectedLlmProfileLabel}>
+                    <select
+                      className="h-9 w-full max-w-[320px] truncate rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none transition focus:ring-2 focus:ring-primary/40"
+                      value={selectedLlmProfileId}
+                      disabled={llmProfilesQuery.isLoading || llmProfiles.length === 0}
+                      onChange={(event) => setSelectedLlmProfileId(event.target.value)}
+                    >
+                      <option value="">
+                        默认：{truncateText(defaultLlmProfile ? formatLlmProfileOption(defaultLlmProfile) : "设置页默认服务", 64)}
                       </option>
-                    ))}
-                  </select>
+                      {llmProfiles.map((profile) => {
+                        const label = `${profile.isDefault ? "★ " : ""}${formatLlmProfileOption(profile)}`;
+                        return (
+                          <option key={profile.id} value={profile.id}>
+                            {truncateText(label, 64)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </span>
                 </label>
                 <RevisionContextSelector
                   dictionaries={availableReferenceDictionaries}
@@ -1716,6 +1790,13 @@ export function JobPage() {
                       : [...selectedReferenceMaterialIds, referenceId];
                     setSelectedReferenceMaterialIds(next);
                     projectReferenceSelectionMutation.mutate(next);
+                  }}
+                  onRefresh={() => {
+                    void professionalDictionariesQuery.refetch();
+                    void commonDictionariesQuery.refetch();
+                    void referenceMaterialsQuery.refetch();
+                    void projectDictionariesQuery.refetch();
+                    void projectReferencesQuery.refetch();
                   }}
                 />
                 <Button
@@ -1978,6 +2059,211 @@ function WorkbenchProgressBar({
   );
 }
 
+function WorkbenchSummaryCard({
+  className,
+  revision,
+  result,
+  segments,
+  regenerateDisabled,
+  regenerateTitle,
+  onJumpToSegment,
+  onRegenerate,
+}: {
+  className?: string;
+  revision: TranscriptRevision | null;
+  result: TranscriptSummaryResult | null;
+  segments: TranscriptSegment[];
+  regenerateDisabled: boolean;
+  regenerateTitle?: string;
+  onJumpToSegment: (segmentId: string, startMs?: number) => void;
+  onRegenerate: () => void;
+}) {
+  const sections = useMemo(() => getWorkbenchSummarySections(result), [result]);
+  const [openSections, setOpenSections] = useState<Record<WorkbenchSummarySectionId, boolean>>(() => ({
+    overview: true,
+    chapters: true,
+    terms: false,
+    actionItems: false,
+    keyPoints: false,
+  }));
+
+  useEffect(() => {
+    setOpenSections((current) => {
+      const next = { ...current };
+      for (const section of sections) {
+        if (!(section.id in current)) {
+          next[section.id] = section.defaultOpen;
+        }
+      }
+      return next;
+    });
+  }, [sections]);
+
+  const toggleSection = (sectionId: WorkbenchSummarySectionId) => {
+    setOpenSections((current) => ({ ...current, [sectionId]: !current[sectionId] }));
+  };
+
+  const overviewParagraphs = result?.overview ? formatOverviewParagraphs(result.overview) : [];
+  const hasContent = sections.some((section) => section.visible);
+  const isRunning = revision?.status === "pending" || revision?.status === "running";
+
+  return (
+    <section className={cn("rounded-lg border bg-card p-4", className)}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-medium">全文总结归纳</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {revision ? `${formatJobStatusName(revision.status)} · ${formatRevisionModeName(revision.mode)}` : "还没有生成总结"}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={regenerateDisabled}
+          title={regenerateTitle}
+          onClick={onRegenerate}
+        >
+          {revision ? "重新生成总结" : "生成总结"}
+        </Button>
+      </div>
+
+      {isRunning ? (
+        <p className="mt-3 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary">
+          正在生成总结，完成后会自动显示全文概要和章节。
+        </p>
+      ) : hasContent && result ? (
+        <div className="mt-4 space-y-3">
+          {sections.map((section) => {
+            if (!section.visible) {
+              return null;
+            }
+            const open = openSections[section.id];
+            return (
+              <SummaryFoldSection
+                key={section.id}
+                label={section.label}
+                count={section.count}
+                open={open}
+                onToggle={() => toggleSection(section.id)}
+              >
+                {section.id === "overview" && (
+                  <div className="space-y-2 text-sm leading-6">
+                    {overviewParagraphs.map((paragraph, index) => (
+                      <p key={`${paragraph}-${index}`}>{paragraph}</p>
+                    ))}
+                  </div>
+                )}
+
+                {section.id === "chapters" && (
+                  <div className="space-y-3">
+                    {result.chapters.map((chapter, index) => {
+                      const segment = findClosestSegmentByMs(segments, chapter.startMs);
+                      return (
+                        <article key={`${chapter.title}-${chapter.startMs}-${index}`} className="rounded-md border bg-background/70 p-3">
+                          <button
+                            type="button"
+                            className="text-left text-sm font-semibold hover:text-primary hover:underline"
+                            disabled={!segment}
+                            title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "找不到对应原文段"}
+                            onClick={() => {
+                              if (segment) {
+                                onJumpToSegment(segment.id, chapter.startMs);
+                              }
+                            }}
+                          >
+                            {index + 1}. {cleanChapterTitle(chapter.title)}
+                          </button>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {formatTimestamp(chapter.startMs)} - {formatTimestamp(chapter.endMs)}
+                          </p>
+                          {chapter.points.length > 0 && (
+                            <ul className="mt-2 space-y-1 text-sm leading-6 text-muted-foreground">
+                              {chapter.points.map((point, pointIndex) => (
+                                <li key={`${point}-${pointIndex}`}>- {stripSummaryListMarker(point)}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {section.id === "terms" && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {result.terms.map((term, index) => (
+                      <div key={`${term.term}-${index}`} className="rounded-md border bg-background/70 p-3 text-sm">
+                        <span className="font-medium">{term.term}</span>
+                        <span className="text-muted-foreground">：{term.explanation}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {section.id === "actionItems" && (
+                  <ul className="space-y-1 text-sm leading-6">
+                    {result.actionItems.map((item, index) => (
+                      <li key={`${item}-${index}`} className="flex gap-2">
+                        <span className="text-primary">✓</span>
+                        <span>{stripSummaryListMarker(item)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {section.id === "keyPoints" && (
+                  <ul className="space-y-1 text-sm leading-6">
+                    {result.keyPoints.map((item, index) => (
+                      <li key={`${item}-${index}`}>• {stripSummaryListMarker(item)}</li>
+                    ))}
+                  </ul>
+                )}
+              </SummaryFoldSection>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted-foreground">转写完成后会自动生成全文概要、重点和章节依据。</p>
+      )}
+    </section>
+  );
+}
+
+function SummaryFoldSection({
+  label,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-md border bg-background/50">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm font-medium"
+        onClick={onToggle}
+      >
+        <span>
+          {label} ({count})
+        </span>
+        <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")} />
+      </button>
+      {open && <div className="border-t px-3 py-3">{children}</div>}
+    </section>
+  );
+}
+
+function stripSummaryListMarker(value: string) {
+  return value.replace(/^\s*[-•✓]\s*/, "").trim();
+}
+
 function RevisionContextSelector({
   dictionaries,
   commonDictionaries,
@@ -1987,6 +2273,7 @@ function RevisionContextSelector({
   saving,
   onToggleDictionary,
   onToggleReference,
+  onRefresh,
 }: {
   dictionaries: Dictionary[];
   commonDictionaries: Dictionary[];
@@ -1996,6 +2283,7 @@ function RevisionContextSelector({
   saving: boolean;
   onToggleDictionary: (id: string) => void;
   onToggleReference: (id: string) => void;
+  onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"dictionaries" | "references" | "common">("dictionaries");
@@ -2051,7 +2339,7 @@ function RevisionContextSelector({
             <div className="max-h-72 space-y-2 overflow-auto pr-1">
               {tab === "dictionaries" &&
                 (dictionaries.length === 0 ? (
-                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无可选参考词库。</p>
+                  <ReferenceContextEmptyState label="词库" onRefresh={onRefresh} />
                 ) : (
                   dictionaries.map((dictionary) => (
                     <ReferenceContextCard
@@ -2066,7 +2354,7 @@ function RevisionContextSelector({
                 ))}
               {tab === "references" &&
                 (references.length === 0 ? (
-                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无可选参考资料。</p>
+                  <ReferenceContextEmptyState label="参考资料" onRefresh={onRefresh} />
                 ) : (
                   references.map((reference) => (
                     <ReferenceContextCard
@@ -2081,7 +2369,7 @@ function RevisionContextSelector({
                 ))}
               {tab === "common" &&
                 (commonDictionaries.length === 0 ? (
-                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无通用词汇。</p>
+                  <ReferenceContextEmptyState label="通用词汇" onRefresh={onRefresh} />
                 ) : (
                   commonDictionaries.map((dictionary) => (
                     <ReferenceContextCard
@@ -2104,6 +2392,22 @@ function RevisionContextSelector({
     </div>
   );
 
+}
+
+function ReferenceContextEmptyState({ label, onRefresh }: { label: string; onRefresh: () => void }) {
+  return (
+    <div className="rounded-md border px-3 py-4 text-sm text-muted-foreground">
+      <p>本工作区还没有可选{label}，先到记忆中心创建。</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" asChild>
+          <Link to="/app/dictionaries">去记忆中心 →</Link>
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onRefresh}>
+          刷新列表
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function ReferenceContextCard({
@@ -3056,9 +3360,13 @@ function FrequentTermsPanel({
   onTargetDictionaryChange,
   ignoredKeys,
   adding,
+  hasSucceededRevision,
   onAddToDictionary,
+  onAddManyToDictionary,
   onIgnore,
+  onIgnoreMany,
   onJumpToSegment,
+  onGoToRevision,
 }: {
   open: boolean;
   onToggle: () => void;
@@ -3077,27 +3385,112 @@ function FrequentTermsPanel({
   doubtRevision: TranscriptRevision | null;
   postCheckRevision: TranscriptRevision | null;
   postCheckActionBusy: boolean;
-  onPostCheckAction: (revisionId: string, segmentId: string, action: "accept" | "reject" | "regenerate") => void;
+  onPostCheckAction: (revisionId: string, segmentId: string, action: "accept" | "reject" | "regenerate") => Promise<void>;
   dictionaries: Dictionary[];
   targetDictionaryId: string;
   onTargetDictionaryChange: (value: string) => void;
   ignoredKeys: string[];
   adding: boolean;
-  onAddToDictionary: (input: { term: string; dictionaryId: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
+  hasSucceededRevision: boolean;
+  onAddToDictionary: (input: PendingTermInput) => Promise<void>;
+  onAddManyToDictionary: (items: PendingTermInput[]) => Promise<void>;
   onIgnore: (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
+  onIgnoreMany: (items: PendingIgnoreInput[]) => Promise<void>;
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onGoToRevision: () => void;
 }) {
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"doubts" | "terms" | "postcheck">("doubts");
+  const [confirmAction, setConfirmAction] = useState<PendingBulkAction | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
   const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
   const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
   const postCheckItems = postCheckRevision?.hallucinationSegments ?? [];
+  const visibleTermIgnores: PendingIgnoreInput[] = visibleTerms.map((term) => ({
+    key: `frequent_term:${term.term}:${term.firstSegmentId}`,
+    input: { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" },
+  }));
+  const visibleDoubtIgnores: PendingIgnoreInput[] = visibleDoubts.map((item) => ({
+    key: `doubt:${item.revisedText}:${item.segmentId}`,
+    input: { term: item.revisedText, segmentId: item.segmentId, source: "doubt" },
+  }));
+  const visibleTermAdds: PendingTermInput[] = targetDictionaryId
+    ? visibleTerms.map((term) => ({
+        term: term.term,
+        dictionaryId: targetDictionaryId,
+        segmentId: term.firstSegmentId,
+        source: "frequent_term",
+      }))
+    : [];
+  const visibleDoubtAdds: PendingTermInput[] = targetDictionaryId
+    ? visibleDoubts.map((item) => ({
+        term: item.revisedText,
+        dictionaryId: targetDictionaryId,
+        segmentId: item.segmentId,
+        source: "doubt",
+      }))
+    : [];
   const tabs = [
     { key: "doubts" as const, label: "AI 名词核对", count: visibleDoubts.length },
     { key: "terms" as const, label: "高频疑似", count: visibleTerms.length },
     { key: "postcheck" as const, label: "后置自检", count: postCheckItems.length },
   ];
+  const currentTabLabel = tabs.find((tab) => tab.key === activeTab)?.label ?? "当前 tab";
+  const postCheckIgnoreItems =
+    postCheckRevision
+      ? postCheckItems
+          .filter((item) => Boolean(item.segmentId))
+          .map((item) => ({ revisionId: postCheckRevision.id, segmentId: item.segmentId! }))
+      : [];
+  const currentIgnoreCount =
+    activeTab === "doubts" ? visibleDoubtIgnores.length : activeTab === "terms" ? visibleTermIgnores.length : postCheckIgnoreItems.length;
+  const currentAddItems = activeTab === "doubts" ? visibleDoubtAdds : activeTab === "terms" ? visibleTermAdds : [];
+  const canAddCurrentTab = activeTab === "doubts" || activeTab === "terms";
+  const addDisabledTitle = !targetDictionaryId
+    ? "先到上方“参考词库”下拉选择一个目标词库"
+    : adding || bulkBusy
+      ? "正在加入..."
+      : undefined;
+
+  const requestIgnoreCurrentTab = () => {
+    if (activeTab === "postcheck") {
+      setConfirmAction({ kind: "postcheck-ignore", label: currentTabLabel, items: postCheckIgnoreItems });
+      return;
+    }
+    setConfirmAction({
+      kind: "ignore",
+      label: currentTabLabel,
+      items: activeTab === "doubts" ? visibleDoubtIgnores : visibleTermIgnores,
+    });
+  };
+
+  const requestAddCurrentTab = () => {
+    setConfirmAction({ kind: "add", label: currentTabLabel, items: currentAddItems });
+  };
+
+  const confirmBulkAction = async () => {
+    if (!confirmAction) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      if (confirmAction.kind === "ignore") {
+        await onIgnoreMany(confirmAction.items);
+      } else if (confirmAction.kind === "add") {
+        await onAddManyToDictionary(confirmAction.items);
+      } else {
+        for (const item of confirmAction.items) {
+          await onPostCheckAction(item.revisionId, item.segmentId, "accept");
+        }
+      }
+      setConfirmAction(null);
+    } catch {
+      // Individual mutations already surface their own toast errors.
+    } finally {
+      setBulkBusy(false);
+    }
+  };
   return (
     <section className="rounded-lg border bg-card">
       <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
@@ -3143,21 +3536,28 @@ function FrequentTermsPanel({
                 key={value}
                 type="button"
                 size="sm"
-                variant={threshold === value ? "default" : "outline"}
+                variant="outline"
                 onClick={() => onThresholdChange(value)}
               >
                 {value}
               </Button>
             ))}
-            <input
-              className="h-9 w-20 rounded-md border px-2 text-sm"
-              type="number"
-              min={1}
-              max={100}
-              value={threshold}
-              onChange={(event) => onThresholdChange(Math.max(1, Number(event.target.value) || 1))}
-              aria-label="自定义阈值"
-            />
+            <Badge variant="secondary">当前 {threshold}</Badge>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" size="sm" variant="outline">
+                  更多
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {[3, 5, 7, 8, 10, 12, 15, 20].map((value) => (
+                  <DropdownMenuItem key={value} onSelect={() => onThresholdChange(value)}>
+                    {value}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
           <div className="mt-3 flex flex-wrap gap-2 border-b pb-3">
             {tabs.map((tab) => (
@@ -3176,6 +3576,32 @@ function FrequentTermsPanel({
                 </Badge>
               </button>
             ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={currentIgnoreCount === 0 || bulkBusy || postCheckActionBusy}
+              onClick={requestIgnoreCurrentTab}
+            >
+              忽略当前 tab 全部
+            </Button>
+            {canAddCurrentTab && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!targetDictionaryId || currentAddItems.length === 0 || adding || bulkBusy}
+                title={addDisabledTitle}
+                onClick={requestAddCurrentTab}
+              >
+                {adding || bulkBusy ? "正在加入..." : "全部加入词库"}
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground">
+              当前 {currentTabLabel} {currentIgnoreCount} 项
+            </span>
           </div>
           <div className="mt-3 max-h-96 overflow-auto rounded-md border">
             {activeTab === "doubts" && (
@@ -3198,15 +3624,16 @@ function FrequentTermsPanel({
                           <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", item.revisedText)}>
                             跳到那段
                           </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!targetDictionaryId || adding}
-                            onClick={() => onAddToDictionary({ term: item.revisedText, dictionaryId: targetDictionaryId, segmentId: item.segmentId, source: "doubt" })}
-                          >
-                            加入词库
-                          </Button>
+                           <Button
+                             type="button"
+                             size="sm"
+                             variant="outline"
+                             disabled={!targetDictionaryId || adding}
+                             title={addDisabledTitle}
+                             onClick={() => void onAddToDictionary({ term: item.revisedText, dictionaryId: targetDictionaryId, segmentId: item.segmentId, source: "doubt" })}
+                           >
+                             {adding ? "正在加入..." : "加入词库"}
+                           </Button>
                           <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(key, { term: item.revisedText, segmentId: item.segmentId, source: "doubt" })}>
                             忽略
                           </Button>
@@ -3226,7 +3653,7 @@ function FrequentTermsPanel({
                 <div className="divide-y">
                   {visibleTerms.map((term) => (
                     <div key={term.term} className={cn("border-l-4 border-yellow-400 bg-yellow-50", activeTerm === term.term && "bg-yellow-100")}>
-                      <div className="grid gap-3 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_90px_360px] md:items-center">
+                      <div className="grid gap-3 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_80px_280px] md:items-center">
                         <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
                           <span className="mr-2 text-xs">高频疑似</span>
                           {term.term}
@@ -3235,11 +3662,17 @@ function FrequentTermsPanel({
                         <span className="text-muted-foreground">{term.count} 次</span>
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>跳到那段</Button>
-                          <Button type="button" size="sm" variant="outline" disabled={!targetDictionaryId || adding} onClick={() => onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}>加入词库</Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
-                            {expandedTerm === term.term ? "收起" : "展开"}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!targetDictionaryId || adding}
+                            title={addDisabledTitle}
+                            onClick={() => void onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}
+                          >
+                            {adding ? "正在加入..." : "加入词库"}
                           </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
                         </div>
                       </div>
                       {expandedTerm === term.term && (
@@ -3265,7 +3698,16 @@ function FrequentTermsPanel({
               )
             )}
             {activeTab === "postcheck" && (
-              !postCheckRevision ? (
+              !hasSucceededRevision ? (
+                <div className="space-y-3 p-3 text-sm text-muted-foreground">
+                  <p>
+                    后置 AI 自检会在「逐句整理 / 通顺流畅 / 总结归纳」完成后自动运行，找出整理稿里可能瞎编、丢字或单位错乱的段落。先完成一次整理，再回来看这里。
+                  </p>
+                  <Button type="button" size="sm" variant="outline" onClick={onGoToRevision}>
+                    去整理 ↓
+                  </Button>
+                </div>
+              ) : !postCheckRevision ? (
                 <p className="p-3 text-sm text-muted-foreground">整理完成后这里会显示 AI 自检结果。</p>
               ) : postCheckItems.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">最近一次整理的后置自检未发现需要处理的问题。</p>
@@ -3286,9 +3728,9 @@ function FrequentTermsPanel({
                         ) : null}
                         {item.segmentId ? (
                           <>
-                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "accept")}>接受</Button>
-                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "reject")}>拒绝</Button>
-                            <Button type="button" size="sm" variant="ghost" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "regenerate")}>重新生成</Button>
+                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => void onPostCheckAction(postCheckRevision.id, item.segmentId!, "accept")}>接受</Button>
+                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => void onPostCheckAction(postCheckRevision.id, item.segmentId!, "reject")}>拒绝</Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={postCheckActionBusy} onClick={() => void onPostCheckAction(postCheckRevision.id, item.segmentId!, "regenerate")}>重新生成</Button>
                           </>
                         ) : null}
                       </div>
@@ -3299,6 +3741,21 @@ function FrequentTermsPanel({
             )}
           </div>
         </div>
+      )}
+      {confirmAction && (
+        <SimpleConfirmDialog
+          title={confirmAction.kind === "add" ? `全部加入词库` : `忽略 ${confirmAction.label}`}
+          description={
+            confirmAction.kind === "add"
+              ? `把 ${confirmAction.items.length} 个${confirmAction.label}加入当前目标词库？会逐条写入词库并从待确认里移除。`
+              : `忽略 ${confirmAction.items.length} 个${confirmAction.label}？此操作不可恢复。`
+          }
+          busy={bulkBusy}
+          busyLabel="处理中..."
+          confirmLabel={confirmAction.kind === "add" ? "全部加入词库" : "确认忽略"}
+          onCancel={() => setConfirmAction(null)}
+          onConfirm={() => void confirmBulkAction()}
+        />
       )}
     </section>
   );
@@ -3659,6 +4116,11 @@ function formatProviderName(provider: string) {
 
 function formatLlmProfileOption(profile: LlmProfile) {
   return `${profile.name} (${profile.providerKind}/${profile.model || "未填模型"})`;
+}
+
+function truncateText(value: string, maxChars: number) {
+  const chars = Array.from(value);
+  return chars.length > maxChars ? `${chars.slice(0, Math.max(0, maxChars - 1)).join("")}…` : value;
 }
 
 function formatRevisionModeName(mode: string) {
