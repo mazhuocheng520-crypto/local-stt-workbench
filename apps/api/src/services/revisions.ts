@@ -23,7 +23,9 @@ import {
 import { readPersonalMemoryText } from "./personal-memory.js";
 import { getPromptTemplate } from "./prompt-templates.js";
 import { validateLlmCredentialsForActive } from "./settings.js";
-import { collectGlobalHotwords } from "./transcription.js";
+import { collectCommonDictionaryHotwords, collectHotwords } from "./transcription.js";
+import { listProjectDictionaryAssociations } from "./dictionaries.js";
+import { collectReferenceHotwordsByIds, listProjectReferenceAssociations } from "./reference-materials.js";
 
 export const revisionModes = ["verbatim", "polished", "summary", "doubts"] as const;
 export type RevisionMode = (typeof revisionModes)[number];
@@ -48,12 +50,27 @@ export type RevisionArticleResult = {
 type RevisionDiffPayload = RevisionDiffItem[] | RevisionArticleResult;
 type RevisionOutputFormat = "segments" | "article";
 
+type RevisionContext = {
+  dictionaryIds?: string[];
+  referenceIds?: string[];
+};
+
 type RevisionSegment = {
   id: string;
   idx: number;
   startMs: number;
   endMs: number;
   text: string;
+};
+
+type PostCheckItem = {
+  segmentId: string;
+  start: number;
+  end: number;
+  severity: "low" | "medium" | "high";
+  text?: string;
+  reason?: string;
+  source?: "post_check" | "hallucination";
 };
 
 type SummaryResult = {
@@ -78,12 +95,17 @@ type RevisionRetryLogger = {
   error?: (details: Record<string, unknown>, message: string) => void;
 };
 
-export function estimateJobRevision(jobId: string, modeInput: string | undefined = "polished", profileId?: string | null) {
+export function estimateJobRevision(
+  jobId: string,
+  modeInput: string | undefined = "polished",
+  profileId?: string | null,
+  context?: RevisionContext
+) {
   const mode = normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
   const segments = loadSegmentsForJob(job.id);
   const activeLlm = buildLlmCredentialsForProfile(profileId);
-  const hotwords = collectGlobalHotwords();
+  const hotwords = collectRevisionHotwords(requireProjectIdForJob(job.id), context);
   const memory = readPersonalMemoryText();
   const outputFormat: RevisionOutputFormat = mode === "verbatim" || mode === "polished" ? "article" : "segments";
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, activeLlm.kind, null, outputFormat);
@@ -108,7 +130,8 @@ export function createFullRevision(
   modeInput: string | undefined = "polished",
   templateId?: string,
   profileId?: string | null,
-  logger?: RevisionRetryLogger
+  logger?: RevisionRetryLogger,
+  context?: RevisionContext
 ) {
   if (!jobId) {
     throw badRequest("缺少转写任务 ID");
@@ -116,7 +139,7 @@ export function createFullRevision(
   const template = templateId ? getPromptTemplate(templateId) : null;
   const mode = template ? inferModeFromTemplateName(template.name, modeInput) : normalizeMode(modeInput);
   const job = requireSucceededJob(jobId);
-  const estimate = estimateJobRevision(job.id, mode, profileId);
+  const estimate = estimateJobRevision(job.id, mode, profileId, context);
   const revisionId = randomUUID();
   const timestamp = nowIso();
   const activeLlm = buildLlmCredentialsForProfile(profileId);
@@ -155,7 +178,7 @@ export function createFullRevision(
     .run();
 
   setImmediate(() => {
-    void runRevision(revisionId, template?.content ?? null, logger, template?.id ?? null);
+    void runRevision(revisionId, template?.content ?? null, logger, template?.id ?? null, context);
   });
 
   return getRevision(revisionId);
@@ -207,7 +230,7 @@ export function createSegmentRevision(
   }
 
   const revisionSegment = toRevisionSegment(segment);
-  const hotwords = collectGlobalHotwords();
+  const hotwords = collectRevisionHotwords(requireProjectIdForJob(job.id));
   const memory = readPersonalMemoryText();
   const estimate = {
     inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode, activeLlm.kind, null, "segments"),
@@ -382,7 +405,8 @@ async function runRevision(
   revisionId: string,
   customPrompt: string | null = null,
   logger?: RevisionRetryLogger,
-  templateId: string | null = null
+  templateId: string | null = null,
+  context?: RevisionContext
 ) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
@@ -405,9 +429,9 @@ async function runRevision(
   try {
     updateRevisionProgress(revisionId, 5, "准备数据", { currentStep: "准备数据", completedSteps: [], pendingSteps: ["分批", "调用 LLM", "解析 JSON", "AI 自检", "保存"] });
     if (mode === "summary") {
-      await runSummaryRevision(revisionId, revision.jobId, customPrompt, logger, templateId);
+      await runSummaryRevision(revisionId, revision.jobId, customPrompt, logger, templateId, context);
     } else {
-      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger, templateId);
+      await runTextRevision(revisionId, revision.jobId, revision.scope, revision.targetSegmentId, mode, customPrompt, logger, templateId, context);
     }
   } catch (error) {
     if (error instanceof RevisionCancelledError) {
@@ -436,12 +460,13 @@ async function runTextRevision(
   mode: Exclude<RevisionMode, "summary">,
   customPrompt: string | null = null,
   logger?: RevisionRetryLogger,
-  templateId: string | null = null
+  templateId: string | null = null,
+  context?: RevisionContext
 ) {
   const revision = getStoredRevision(revisionId);
   const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const provider = resolveLlmProvider(activeLlm.kind);
-  const hotwords = collectGlobalHotwords();
+  const hotwords = collectRevisionHotwords(requireProjectIdForJob(jobId), context);
   const memory = readPersonalMemoryText();
   const sourceSegments = scope === "segment" && targetSegmentId ? loadSingleSegment(targetSegmentId) : loadSegmentsForJob(jobId);
   const outputFormat: RevisionOutputFormat = scope === "full" && mode !== "doubts" ? "article" : "segments";
@@ -578,7 +603,7 @@ async function runTextRevision(
 
   if (failedBatchCount === 0) {
     setImmediate(() => {
-      void runHallucinationCheck(revisionId);
+      void runHallucinationCheck(revisionId, context);
     });
   }
 }
@@ -588,12 +613,14 @@ async function runSummaryRevision(
   jobId: string,
   customPrompt: string | null = null,
   logger?: RevisionRetryLogger,
-  templateId: string | null = null
+  templateId: string | null = null,
+  context?: RevisionContext
 ) {
   const revision = getStoredRevision(revisionId);
+  const job = requireJob(jobId);
   const activeLlm = buildLlmCredentialsForProfile(revision.llmProfileId);
   const provider = resolveLlmProvider(activeLlm.kind);
-  const hotwords = collectGlobalHotwords();
+  const hotwords = collectRevisionHotwords(requireProjectIdForJob(jobId), context);
   const memory = readPersonalMemoryText();
   const sourceSegments = loadSegmentsForJob(jobId);
   const batches = makeBatches(
@@ -686,7 +713,6 @@ async function runSummaryRevision(
   const failedBatchCount = finalBatchRows.filter((batch) => batch.status === "failed").length;
   updateRevisionProgress(revisionId, 85, "解析 JSON", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 20);
   const summary = mergeSummaries(summaries);
-  const job = requireJob(jobId);
   updateRevisionProgress(revisionId, 95, "保存结果", buildProgressDetail(batches.length, batches.length, null, batchDurationsSec), 5);
   if (failedBatchCount === 0) {
     db.update(mediaFiles)
@@ -728,6 +754,12 @@ async function runSummaryRevision(
     })
     .where(eq(transcriptRevisions.id, revisionId))
     .run();
+
+  if (failedBatchCount === 0) {
+    setImmediate(() => {
+      void runHallucinationCheck(revisionId, context);
+    });
+  }
 }
 
 class RevisionCancelledError extends Error {
@@ -951,15 +983,15 @@ function logRevisionPromptSummary(
   );
 }
 
-async function runHallucinationCheck(revisionId: string) {
+async function runHallucinationCheck(revisionId: string, context?: RevisionContext) {
   const revision = getStoredRevision(revisionId);
   const mode = normalizeMode(revision.mode);
-  if (revision.status !== "succeeded" || mode === "summary" || mode === "doubts") {
+  if (revision.status !== "succeeded" || mode === "doubts") {
     return;
   }
 
-  const diff = parseDiff(revision.diff).filter((item) => item.kind !== "question");
-  if (diff.length === 0) {
+  const checkItems = buildPostCheckItems(revision);
+  if (checkItems.length === 0) {
     saveHallucinationSegments(revisionId, []);
     return;
   }
@@ -974,16 +1006,14 @@ async function runHallucinationCheck(revisionId: string) {
     const response = await resolveLlmProvider(activeLlm.kind).generate(activeLlm.creds, {
       systemPrompt: [
         "你是转写整理稿事实自检助手。",
-        "只对比原文和整理稿，找出整理稿里原文没有的信息。",
-        "不要评价润色是否自然，只标记新增事实、数字、人名、地点、结论等疑似瞎编内容。",
+        "只对比原文和整理稿，找出整理稿里原文没有的信息，或可能被误改的人名、地址、产品名、品牌名、缩写、数字单位。",
+        "专业词列表是核对依据，不要把专业词自行改成相近普通词。",
+        "不要评价润色是否自然，只标记新增事实、数字、人名、地点、结论等需要人工确认的内容。",
         "只返回 JSON。",
       ].join("\n"),
       userMessage: JSON.stringify({
-        items: diff.map((item) => ({
-          segmentId: item.segmentId,
-          originalText: item.originalText,
-          revisedText: item.revisedText,
-        })),
+        hotwords: collectRevisionHotwords(requireProjectIdForJob(revision.jobId), context),
+        items: checkItems,
       }),
       jsonMode: true,
       temperature: 0,
@@ -1005,6 +1035,8 @@ async function runHallucinationCheck(revisionId: string) {
                   start: { type: "integer" },
                   end: { type: "integer" },
                   severity: { type: "string", enum: ["low", "medium", "high"] },
+                  text: { type: "string" },
+                  reason: { type: "string" },
                 },
                 required: ["segmentId", "start", "end", "severity"],
               },
@@ -1016,17 +1048,59 @@ async function runHallucinationCheck(revisionId: string) {
     });
     const parsed = parseJsonObject(response.content);
     const items = Array.isArray(parsed.items) ? parsed.items : [];
-    saveHallucinationSegments(
-      revisionId,
-      items
-        .map((item) => normalizeHallucinationItem(item))
-        .filter((item): item is { segmentId: string; start: number; end: number; severity: "low" | "medium" | "high" } =>
-          Boolean(item)
-        )
-    );
+    const normalizedItems: PostCheckItem[] = [];
+    for (const item of items) {
+      const normalized = normalizeHallucinationItem(item);
+      if (normalized) {
+        normalizedItems.push(normalized);
+      }
+    }
+    saveHallucinationSegments(revisionId, normalizedItems);
   } catch {
     saveHallucinationSegments(revisionId, []);
   }
+}
+
+function buildPostCheckItems(revision: ReturnType<typeof getStoredRevision>) {
+  const mode = normalizeMode(revision.mode);
+  const sourceSegments = loadSegmentsForJob(revision.jobId);
+  const firstSegmentId = sourceSegments[0]?.id ?? "";
+  const sourceText = sourceSegments.map((segment) => `[${segment.id}] ${segment.text}`).join("\n");
+  if (!firstSegmentId) {
+    return [];
+  }
+
+  if (mode === "summary") {
+    const result = parseResultJson(revision.contentJson ?? revision.resultJson);
+    if (!result || !("overview" in result)) {
+      return [];
+    }
+    const summary = result as SummaryResult;
+    const revisedText = [
+      summary.overview,
+      ...summary.chapters.flatMap((chapter) => [chapter.title, ...chapter.points]),
+      ...summary.keyPoints,
+      ...summary.actionItems,
+      ...summary.terms.map((term) => `${term.term}：${term.explanation}`),
+    ].filter(Boolean).join("\n");
+    return revisedText ? [{ segmentId: firstSegmentId, originalText: sourceText, revisedText }] : [];
+  }
+
+  const payload = parseRevisionDiffPayload(revision.diff);
+  if (Array.isArray(payload)) {
+    return payload
+      .filter((item) => item.kind !== "question")
+      .map((item) => ({
+        segmentId: item.segmentId,
+        originalText: item.originalText,
+        revisedText: item.revisedText,
+      }));
+  }
+
+  const anchorSegmentId = payload.chapters[0]?.anchorSegmentId ?? firstSegmentId;
+  return payload.article.trim()
+    ? [{ segmentId: anchorSegmentId, originalText: sourceText, revisedText: payload.article }]
+    : [];
 }
 
 export function acceptHallucinationSegment(revisionId: string, segmentId: string) {
@@ -1070,10 +1144,11 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
   if (missing.length > 0) {
     throw badRequest(`请先到设置页添加可用的 AI 服务：${missing.join(", ")}`);
   }
+  const job = requireJob(revision.jobId);
   const result = await reviseBatch({
     llm: activeLlm,
     provider: resolveLlmProvider(activeLlm.kind),
-    hotwords: collectGlobalHotwords(),
+    hotwords: collectRevisionHotwords(requireProjectIdForJob(revision.jobId)),
     memory: readPersonalMemoryText(),
     mode: mode === "doubts" ? "polished" : mode,
     customPrompt: "只重写这一段。不得加入原文没有的新事实；表达自然即可。",
@@ -1102,7 +1177,15 @@ export async function regenerateHallucinationSegment(revisionId: string, segment
 
 function saveHallucinationSegments(
   revisionId: string,
-  items: Array<{ segmentId?: string; start: number; end: number; severity?: "low" | "medium" | "high" }>
+  items: Array<{
+    segmentId?: string;
+    start: number;
+    end: number;
+    severity?: "low" | "medium" | "high";
+    text?: string;
+    reason?: string;
+    source?: "post_check" | "hallucination";
+  }>
 ) {
   db.update(transcriptRevisions)
     .set({ hallucinationSegmentsJson: JSON.stringify(items) })
@@ -1120,8 +1203,18 @@ function normalizeHallucinationItem(value: unknown) {
   }
   const start = typeof record.start === "number" ? Math.max(0, Math.floor(record.start)) : 0;
   const end = typeof record.end === "number" ? Math.max(start, Math.floor(record.end)) : start;
-  const severity = record.severity === "low" || record.severity === "high" ? record.severity : "medium";
-  return { segmentId: record.segmentId, start, end, severity };
+  const severity: "low" | "medium" | "high" =
+    record.severity === "low" || record.severity === "medium" || record.severity === "high" ? record.severity : "medium";
+  const source: "post_check" | "hallucination" = record.source === "hallucination" ? "hallucination" : "post_check";
+  return {
+    segmentId: record.segmentId,
+    start,
+    end,
+    severity,
+    text: typeof record.text === "string" ? record.text : undefined,
+    reason: typeof record.reason === "string" ? record.reason : undefined,
+    source,
+  };
 }
 
 function getThinkingEnabled(input: ResolvedLlmCredentials) {
@@ -1508,6 +1601,15 @@ function requireSucceededJob(jobId: string) {
   return job;
 }
 
+function requireProjectIdForJob(jobId: string) {
+  const job = requireJob(jobId);
+  const media = db.select({ projectId: mediaFiles.projectId }).from(mediaFiles).where(eq(mediaFiles.id, job.mediaFileId)).get();
+  if (!media?.projectId) {
+    throw notFound("转写任务所属项目不存在");
+  }
+  return media.projectId;
+}
+
 function getStoredRevision(revisionId: string) {
   const revision = db.select().from(transcriptRevisions).where(eq(transcriptRevisions.id, revisionId)).get();
   if (!revision) {
@@ -1815,6 +1917,28 @@ function estimateInputTokens(
   );
 }
 
+function collectRevisionHotwords(projectId: string, context?: RevisionContext) {
+  const dictionaryIds =
+    context?.dictionaryIds ?? listProjectDictionaryAssociations(projectId).map((dictionary) => dictionary.id);
+  const referenceIds =
+    context?.referenceIds ?? listProjectReferenceAssociations(projectId).map((reference) => reference.id);
+  const words = [
+    ...collectCommonDictionaryHotwords(),
+    ...(dictionaryIds.length > 0 ? collectHotwords(dictionaryIds) : []),
+    ...collectReferenceHotwordsByIds(referenceIds).map((row) => row.word),
+  ];
+  const seen = new Set<string>();
+  return words
+    .map((word) => word.trim())
+    .filter((word) => {
+      if (!word || seen.has(word)) {
+        return false;
+      }
+      seen.add(word);
+      return true;
+    });
+}
+
 function estimateOutputTokens(segments: RevisionSegment[], mode: RevisionMode) {
   const sourceTokens = estimateTokenCount(segments.map((segment) => segment.text).join("\n"));
   if (mode === "summary") {
@@ -1915,6 +2039,29 @@ const commonOutputRules = `
    - 关键术语、人名、产品名首次出现可用「」括住
    - 重要数字、结论可用 **粗体**
    - 重点段落前可用 > 引用
+
+【课程轻结构化规则】
+
+1. 正文保留完整课程流程：
+   - 主持人口播、课堂活动、学员问答、老师讲课、工具分享都保留
+   - 自动结构化只服务阅读，可以拆小标题、自然段、步骤和要点，但不能改成讲义式总结
+
+2. 非课程内容统一放到文末附录：
+   - 附录A｜疑似串音
+   - 附录B｜明显课间闲聊/吃饭/抽糖果
+   - 附录C｜场外个别咨询/行业闲聊
+   - 只有明显非课程内容进入附录，不要把正式讲课内容移走
+
+3. 数字单位必须规范：
+   - 「百分之三十」写成「30%」
+   - 「500、300、200元」写成「500 元、300 元、200 元」
+   - 奖励、奖金、现金场景缺单位时，能确认是金额再补「元」；不能确认就保留原文并标疑
+   - 人数、分数、糖果币、比例、金额、时间必须逐项核对
+
+4. 不确定内容不要猜：
+   - 无法确认含义的词汇或缩写，必须保留并标记待确认
+   - 可能有误或表达奇怪的词组，不要自行假设或自动更正
+   - 口误保留正确版本；半句话能顺就补顺，不能确认就删或放入待确认
 `.trim();
 
 const verbatimPrompt = `
@@ -2036,7 +2183,7 @@ const summaryPrompt = `
 # {一句话主题概括，不超过 20 字}
 
 ## 全文概要
-{2-3 段话，每段 50-80 字，覆盖讲了什么、得出什么结论}
+{200-400 字，分成 2-4 个自然段，覆盖讲了什么、得出什么结论、关键数字和名词}
 
 ## 章节大纲
 
@@ -2061,7 +2208,7 @@ const summaryPrompt = `
 ✓ 要点用 - 列表，长内容用 > 引用
 ✓ 关键术语和数字必须保留原文准确性
 ✓ 章节按内容自然切分，3-8 章为宜
-✓ 整篇长度约为原文的 15%-30%
+✓ 全文概要控制在 200-400 字；章节大纲可以更详细
 ✓ startMs/endMs 必须来自输入 segments 的真实时间戳
 
 【绝对禁止】
@@ -2113,11 +2260,14 @@ const revisionPromptTemplates = {
   polish_fluent: polishedPrompt,
   summary_outline: summaryPrompt,
   mark_doubts: [
-    "你是专业的录音转写校对助手。只标出疑点不直接修改：",
-    "- 标出可能听错的专业词、人名、地名、缩写",
-    "- 标出表达奇怪但不确定怎么改的句子",
-    "输出：保持原 segments 边界，对每段返回 doubts 数组 [{ start, end, originalText, suggestion?, reason }]。",
-    "start/end 是该段内字符位置。suggestion 可空。reason 简短说明。",
+    "你是专业的录音转写名词核对助手。在处理改写或总结之前，请先主动核对以下内容，并以列表形式让用户确认。",
+    "- 地址：街道、城市、邮编、门店、地块、区域名称",
+    "- 人名：中文、英文或其他语言姓名、老师/学员称呼",
+    "- 产品名称 / 品牌名称 / 公司名称 / 型号 / 作物品种",
+    "- 无法确认含义的词汇或缩写",
+    "- 你认为可能有误、听错或表达奇怪的词组",
+    "不要直接修改原稿，不要自行假设正确写法；只输出需要人工确认的原词、上下文和原因。",
+    "没有疑点时输出空数组。",
   ].join("\n"),
 } as const;
 
@@ -2233,7 +2383,7 @@ function buildSystemPrompt(
     customPromptBlock,
     revisionPromptTemplates.summary_outline,
     "调用此模式时输入包含每段的 segmentId、startMs、endMs、text。",
-    "只输出 JSON：{\"overview\":\"2-3句话全文概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+    "只输出 JSON：{\"overview\":\"200-400字、2-4个自然段的全文概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
     "不要输出 markdown 代码块，不要输出解释文字。",
     "【绝对禁止】",
     "- 不要编造原文没有的内容",
@@ -2457,8 +2607,12 @@ function normalizeArticleText(value: string) {
 }
 
 function normalizeArticleChapterTitle(title: string) {
-  const clean = title.replace(/^#+\s*/, "").trim();
+  const clean = stripMarkdownHeading(title);
   return `## ${clean || "整理稿"}`;
+}
+
+function stripMarkdownHeading(title: string) {
+  return title.replace(/^#+\s*/, "").trim();
 }
 
 function buildFallbackArticleChapters(segments: RevisionSegment[]) {
@@ -2512,7 +2666,7 @@ function normalizeSummaryResult(parsed: Record<string, unknown>): SummaryResult 
                 ? record.keyPoints.filter((item): item is string => typeof item === "string")
                 : [];
             return {
-              title: typeof record.title === "string" ? record.title : "?????",
+              title: typeof record.title === "string" ? stripMarkdownHeading(record.title) : "未命名章节",
               startMs: typeof record.startMs === "number" ? Math.max(0, Math.floor(record.startMs)) : 0,
               endMs: typeof record.endMs === "number" ? Math.max(0, Math.floor(record.endMs)) : 0,
               points,
@@ -2568,7 +2722,7 @@ function mergeSummaries(summaries: SummaryResult[]): SummaryResult {
   }
 
   return {
-    overview: summaries.map((summary, index) => "? " + (index + 1) + " ???" + summary.overview).join("\n"),
+    overview: summaries.map((summary) => summary.overview.trim()).filter(Boolean).join("\n\n"),
     chapters: summaries.flatMap((summary) => summary.chapters).sort((a, b) => a.startMs - b.startMs),
     keyPoints: Array.from(keyPoints),
     actionItems: Array.from(actionItems),
@@ -2717,22 +2871,42 @@ function mergeArticleRevisionResults(
 
 function parseHallucinationSegments(
   value: string | null
-): Array<{ segmentId?: string; start: number; end: number; severity: "low" | "medium" | "high" }> {
+): Array<{
+  segmentId?: string;
+  start: number;
+  end: number;
+  severity: "low" | "medium" | "high";
+  text?: string;
+  reason?: string;
+  source?: "post_check" | "hallucination";
+}> {
   if (!value) {
     return [];
   }
   try {
-    const parsed = JSON.parse(value) as Array<{ segmentId?: string; start?: number; end?: number; severity?: string }>;
+    const parsed = JSON.parse(value) as Array<{
+      segmentId?: string;
+      start?: number;
+      end?: number;
+      severity?: string;
+      text?: string;
+      reason?: string;
+      source?: string;
+    }>;
     return Array.isArray(parsed)
       ? parsed
           .map((item) => {
             const severity: "low" | "medium" | "high" =
               item.severity === "low" || item.severity === "medium" || item.severity === "high" ? item.severity : "medium";
+            const source: "post_check" | "hallucination" = item.source === "hallucination" ? "hallucination" : "post_check";
             return {
               segmentId: typeof item.segmentId === "string" ? item.segmentId : undefined,
               start: Number.isFinite(item.start) ? Math.max(0, Math.floor(item.start ?? 0)) : 0,
               end: Number.isFinite(item.end) ? Math.max(0, Math.floor(item.end ?? 0)) : 0,
               severity,
+              text: typeof item.text === "string" ? item.text : undefined,
+              reason: typeof item.reason === "string" ? item.reason : undefined,
+              source,
             };
           })
           .filter((item) => item.end >= item.start)
@@ -2857,6 +3031,8 @@ function serializeRevisionBatch(batch: typeof transcriptRevisionBatches.$inferSe
 
 export const revisionPromptTestUtils = {
   buildSystemPrompt,
+  buildUserMessage,
+  mergeSummaries,
   revisionJsonSchema,
   parseArticleRevisionResponse,
   parseRevisionResponse,

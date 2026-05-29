@@ -222,6 +222,20 @@ export function collectProjectReferenceHotwords(projectId: string) {
     .all();
 }
 
+export function collectReferenceHotwordsByIds(referenceIds: string[]) {
+  const uniqueIds = Array.from(new Set(referenceIds));
+  if (uniqueIds.length === 0) {
+    return [];
+  }
+
+  return db
+    .select({ word: referenceMaterialTerms.term, createdAt: referenceMaterialTerms.createdAt })
+    .from(referenceMaterialTerms)
+    .where(and(inArray(referenceMaterialTerms.referenceId, uniqueIds), eq(referenceMaterialTerms.enabled, true)))
+    .orderBy(desc(referenceMaterialTerms.createdAt))
+    .all();
+}
+
 function listAssociatedProjects(referenceId: string) {
   return db
     .select({ id: projects.id, name: projects.name })

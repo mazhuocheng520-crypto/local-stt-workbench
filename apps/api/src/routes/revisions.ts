@@ -52,19 +52,27 @@ const revisionModeSchema = z.object({
     .optional(),
   templateId: z.string().uuid().optional(),
   profileId: z.string().uuid().optional().nullable(),
+  dictionaryIds: z.array(z.string().uuid()).optional(),
+  referenceIds: z.array(z.string().uuid()).optional(),
 });
 
 export async function registerRevisionRoutes(app: FastifyInstance) {
   app.post("/api/jobs/:id/revisions/estimate", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    return estimateJobRevision(params.id, body.mode, body.profileId);
+    return estimateJobRevision(params.id, body.mode, body.profileId, {
+      dictionaryIds: body.dictionaryIds,
+      referenceIds: body.referenceIds,
+    });
   });
 
   app.post("/api/jobs/:id/revisions/full", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = revisionModeSchema.parse(request.body ?? {});
-    const revision = createFullRevision(params.id, body.mode, body.templateId, body.profileId, app.log);
+    const revision = createFullRevision(params.id, body.mode, body.templateId, body.profileId, app.log, {
+      dictionaryIds: body.dictionaryIds,
+      referenceIds: body.referenceIds,
+    });
     createAuditLog({
       action: "create",
       entityType: "revision",

@@ -49,6 +49,43 @@ describe("revision prompt construction", () => {
     });
   });
 
+  it("includes course cleanup and precheck rules in built prompts", () => {
+    const polished = revisionPromptTestUtils.buildSystemPrompt("polished", "openai", null, "article");
+    expect(polished).toContain("课程轻结构化规则");
+    expect(polished).toContain("附录A｜疑似串音");
+    expect(polished).toContain("百分之三十");
+    expect(polished).toContain("不能改成讲义式总结");
+
+    const doubts = revisionPromptTestUtils.buildSystemPrompt("doubts", "openai", null, "segments");
+    expect(doubts).toContain("在处理改写或总结之前");
+    expect(doubts).toContain("地址：街道、城市、邮编");
+    expect(doubts).toContain("产品名称 / 品牌名称");
+    expect(doubts).toContain("不要自行假设正确写法");
+  });
+
+  it("passes selected hotwords into user messages", () => {
+    const message = revisionPromptTestUtils.buildUserMessage(
+      ["蔡老师", "太子老师", "状元 398"],
+      [{ id: randomUUID(), idx: 0, startMs: 0, endMs: 1000, text: "原文" }],
+      1,
+      1
+    );
+
+    expect(message).toContain("专业词列表");
+    expect(message).toContain("蔡老师、太子老师、状元 398");
+  });
+
+  it("merges summaries without corrupted prefix text", () => {
+    const merged = revisionPromptTestUtils.mergeSummaries([
+      { overview: "第一段概要。", chapters: [], keyPoints: ["A"], actionItems: [], terms: [] },
+      { overview: "第二段概要。", chapters: [], keyPoints: ["B"], actionItems: [], terms: [] },
+    ]);
+
+    expect(merged.overview).toBe("第一段概要。\n\n第二段概要。");
+    expect(merged.overview).not.toContain("???");
+    expect(merged.keyPoints).toEqual(["A", "B"]);
+  });
+
   it("normalizes article revision responses and chapter anchors", () => {
     const firstSegmentId = randomUUID();
     const parsed = revisionPromptTestUtils.parseArticleRevisionResponse(

@@ -114,10 +114,10 @@ describe("revisions pricing helpers", () => {
 
   it("按 active provider 的上下文长度计算分批阈值", () => {
     expect(getBatchLimits("volcengine")).toEqual({ threshold: 15_000, budget: 12_000 });
-    expect(getBatchLimits("deepseek")).toEqual({ threshold: 15_000, budget: 12_000 });
-    expect(getBatchLimits("kimi", "moonshot-v1-128k")).toEqual({ threshold: 15_000, budget: 12_000 });
-    expect(getBatchLimits("kimi", "moonshot-v1-256k")).toEqual({ threshold: 15_000, budget: 12_000 });
-    expect(getBatchLimits("kimi", "moonshot-v1-128k", "summary")).toEqual({ threshold: 15_000, budget: 12_000 });
-    expect(getBatchLimits("kimi", "moonshot-v1-128k").budget).toBeLessThan(20_000);
+    expect(getBatchLimits("deepseek")).toEqual({ threshold: 40_000, budget: 30_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-128k")).toEqual({ threshold: 38_000, budget: 30_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-256k")).toEqual({ threshold: 38_000, budget: 30_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-128k", "summary")).toEqual({ threshold: 38_000, budget: 30_000 });
+    expect(getBatchLimits("kimi", "moonshot-v1-128k").budget).toBeLessThanOrEqual(30_000);
   });
 });
