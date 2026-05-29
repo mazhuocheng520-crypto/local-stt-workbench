@@ -11,6 +11,7 @@ import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
 import { registerBatchJobRoutes } from "./routes/batch-jobs.js";
+import { registerCodexOAuthRoutes } from "./routes/codex-oauth.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
 import { registerErrorCorrectionRoutes } from "./routes/error-corrections.js";
 import { registerErrorReportRoutes } from "./routes/error-reports.js";
@@ -92,6 +93,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerBatchJobRoutes(app);
   await registerObsidianRoutes(app);
   await registerSettingsRoutes(app);
+  await registerCodexOAuthRoutes(app);
   await registerLlmProfileRoutes(app);
   await registerSearchRoutes(app);
   await registerAuditRoutes(app);

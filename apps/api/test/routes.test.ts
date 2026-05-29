@@ -77,6 +77,10 @@ describe("api routes", () => {
     expect(settings.statusCode).toBe(200);
     expect(settings.json()).toHaveProperty("settings");
 
+    const openaiOAuthStatus = await app.inject({ method: "GET", url: "/api/settings/openai-oauth/status" });
+    expect(openaiOAuthStatus.statusCode).toBe(200);
+    expect(openaiOAuthStatus.json()).toMatchObject({ success: true, data: { connected: false, account_id: null } });
+
     const updateSettings = await app.inject({
       method: "PUT",
       url: "/api/settings",
