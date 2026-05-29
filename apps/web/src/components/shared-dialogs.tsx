@@ -5,6 +5,7 @@ export function SimpleConfirmDialog({
   title,
   description,
   busy,
+  busyLabel = "删除中...",
   confirmLabel,
   onCancel,
   onConfirm,
@@ -12,6 +13,7 @@ export function SimpleConfirmDialog({
   title: string;
   description: string;
   busy: boolean;
+  busyLabel?: string;
   confirmLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
@@ -26,7 +28,7 @@ export function SimpleConfirmDialog({
             取消
           </Button>
           <Button type="button" variant="destructive" onClick={onConfirm} disabled={busy}>
-            {busy ? "删除中..." : confirmLabel}
+            {busy ? busyLabel : confirmLabel}
           </Button>
         </div>
       </div>
