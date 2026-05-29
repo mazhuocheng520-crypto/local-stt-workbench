@@ -92,7 +92,7 @@ export async function filterFrequentTermsWithAi(
   try {
     const classified = await classifyFrequentTermCandidates(input, { ...deps, activeLlm });
     const items = applyFrequentTermClassifications(input.candidates, classified).filter(
-      (item) => item.category !== "common_word"
+      (item) => item.category === "proper_noun" || item.category === "uncertain"
     );
     return {
       items,
@@ -264,13 +264,13 @@ function buildFrequentTermsSystemPrompt() {
     "你的任务是判断它是不是值得让用户在「待确认」里处理的名词或术语。",
     "",
     "分类只能使用：",
-    "- proper_noun：人名、地名、品牌、公司、产品、型号、作物品种、缩写。保留。",
-    "- domain_term：农业、农资、课程、经营、直播等具体行业术语。保留。",
+    "- proper_noun：人名、地名、品牌、公司、产品、型号、作物品种、缩写、具体业务专有名词。保留。",
+    "- domain_term：常见行业通用词，例如运营、主播、客服、薪酬、绩效、奖励、目标、员工。丢弃。",
     "- common_word：副词、动词、形容词、虚词、称呼、语气词、数量词、泛泛时间词。丢弃。",
     "- uncertain：上下文不足或不能确定。保留，但需要标记。",
     "",
-    "正例：状元398、京科271、BB肥、豆包、杨彦涛。",
-    "负例：其实、可能、觉得、老师、学员、同学、今天、已经、比较、马上。",
+    "正例：状元 398、京科 271、BB 肥、杨彦涛、蔡老师、挽单奖、溢价奖、ROI 阶梯。",
+    "负例：其实、可能、觉得、老师、学员、今天、已经、运营、主播、客服、奖励、目标、员工。",
     "不要因为词频高就保留普通词；不要扩写、纠正或翻译 term。",
     "只返回严格 JSON：{\"items\":[{\"term\":\"...\",\"category\":\"proper_noun|domain_term|common_word|uncertain\",\"reason\":\"简短理由\"}]}。",
   ].join("\n");

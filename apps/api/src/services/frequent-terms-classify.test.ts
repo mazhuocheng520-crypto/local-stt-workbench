@@ -13,12 +13,12 @@ const activeLlm = {
 } as const;
 
 describe("frequent-terms-classify", () => {
-  it("keeps nouns and domain terms while filtering common words", async () => {
+  it("keeps proper nouns and uncertain terms while filtering common and domain words", async () => {
     const generate = vi.fn(async () => ({
       content: JSON.stringify({
         items: [
           { term: "其实", category: "common_word", reason: "副词" },
-          { term: "BB肥", category: "domain_term", reason: "农资术语" },
+          { term: "运营", category: "domain_term", reason: "常见业务通用词" },
           { term: "杨彦涛", category: "proper_noun", reason: "人名" },
           { term: "状元398", category: "uncertain", reason: "可能是品种或型号" },
         ],
@@ -30,19 +30,19 @@ describe("frequent-terms-classify", () => {
         jobId: "job-1",
         candidates: [
           candidate("其实"),
-          candidate("BB肥"),
+          candidate("运营"),
           candidate("杨彦涛"),
           candidate("状元398"),
         ],
-        sourceText: "其实 BB肥 杨彦涛 状元398",
+        sourceText: "其实 运营 杨彦涛 状元398",
       },
       { activeLlm, generate, cache: createMemoryCache() }
     );
 
     expect(result.classifiedBy).toBe("ai");
-    expect(result.filteredCount).toBe(1);
-    expect(result.items.map((item) => item.term)).toEqual(["BB肥", "杨彦涛", "状元398"]);
-    expect(result.items.map((item) => item.category)).toEqual(["domain_term", "proper_noun", "uncertain"]);
+    expect(result.filteredCount).toBe(2);
+    expect(result.items.map((item) => item.term)).toEqual(["杨彦涛", "状元398"]);
+    expect(result.items.map((item) => item.category)).toEqual(["proper_noun", "uncertain"]);
   });
 
   it("falls back to local candidates when LLM JSON is invalid", async () => {
@@ -66,15 +66,15 @@ describe("frequent-terms-classify", () => {
     const generate = vi.fn(async () => ({
       content: JSON.stringify({
         items: [
-          { term: "其实", category: "common_word", reason: "副词" },
+          { term: "运营", category: "domain_term", reason: "常见业务通用词" },
           { term: "京科271", category: "proper_noun", reason: "作物品种" },
         ],
       }),
     }));
     const input = {
       jobId: "job-1",
-      candidates: [candidate("其实"), candidate("京科271")],
-      sourceText: "其实 京科271",
+      candidates: [candidate("运营"), candidate("京科271")],
+      sourceText: "运营 京科271",
     };
 
     await filterFrequentTermsWithAi(input, { activeLlm, generate, cache });
