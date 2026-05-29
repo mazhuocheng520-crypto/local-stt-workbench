@@ -1698,7 +1698,7 @@ const providerBatchInputBudgets: Record<LlmProviderKind, number> = {
   deepseek: 45_000,      // DeepSeek 128k + 响应最快国产模型
   kimi: 30_000,          // Kimi 128k 但实测吐字较慢
   openai: 45_000,        // GPT 系列 128k + 响应快
-  "codex-oauth": 30_000, // Codex 后端速度同 GPT
+  "codex-oauth": 45_000, // Codex 后端速度同 GPT
   custom: 15_000,        // 自定义保守
 };
 
@@ -1707,7 +1707,7 @@ const providerBatchInputThresholds: Record<LlmProviderKind, number> = {
   deepseek: 55_000,
   kimi: 38_000,
   openai: 55_000,
-  "codex-oauth": 38_000,
+  "codex-oauth": 55_000,
   custom: 18_000,
 };
 
