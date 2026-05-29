@@ -127,6 +127,9 @@ export const hallucinationSegmentSchema = z.object({
   start: z.number().int().nonnegative(),
   end: z.number().int().nonnegative(),
   severity: z.enum(["low", "medium", "high"]).optional().default("medium"),
+  text: z.string().optional(),
+  reason: z.string().optional(),
+  source: z.enum(["post_check", "hallucination"]).optional(),
 });
 
 export const transcriptRevisionDiffItemSchema = z.object({
@@ -460,6 +463,8 @@ export const frequentTermSchema = z.object({
   count: z.number().int().nonnegative(),
   firstSegmentId: z.string().uuid(),
   firstSegmentIdx: z.number().int(),
+  category: z.enum(["proper_noun", "domain_term", "common_word", "uncertain"]).optional(),
+  reason: z.string().optional(),
   occurrences: z.array(
     z.object({
       segmentId: z.string().uuid(),
@@ -470,6 +475,14 @@ export const frequentTermSchema = z.object({
       context: z.string(),
     })
   ),
+});
+
+export const frequentTermsResponseSchema = z.object({
+  items: z.array(frequentTermSchema),
+  classifiedBy: z.enum(["ai", "fallback"]),
+  model: z.string().nullable().optional().default(null),
+  candidateCount: z.number().int().nonnegative().optional().default(0),
+  filteredCount: z.number().int().nonnegative().optional().default(0),
 });
 
 export const batchReplaceRequestSchema = z.object({
@@ -578,6 +591,7 @@ export type CreateProjectRequest = z.infer<typeof createProjectRequestSchema>;
 export type MediaStatus = z.infer<typeof mediaStatusSchema>;
 export type TranscriptTransport = z.infer<typeof transcriptTransportSchema>;
 export type FrequentTerm = z.infer<typeof frequentTermSchema>;
+export type FrequentTermsResponse = z.infer<typeof frequentTermsResponseSchema>;
 export type TranscriptJobStatus = z.infer<typeof transcriptJobStatusSchema>;
 export type TranscriptChapter = z.infer<typeof transcriptChapterSchema>;
 export type TranscriptJob = z.infer<typeof transcriptJobSchema>;

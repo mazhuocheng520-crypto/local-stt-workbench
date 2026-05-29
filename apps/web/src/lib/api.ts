@@ -10,7 +10,7 @@ import {
   errorCorrectionSchema,
   errorReportListResponseSchema,
   errorReportSchema,
-  frequentTermSchema,
+  frequentTermsResponseSchema,
   healthResponseSchema,
   mediaFileSchema,
   llmProfileSchema,
@@ -46,7 +46,7 @@ import {
   type ErrorCorrectionListResponse,
   type ErrorReport,
   type ErrorReportListResponse,
-  type FrequentTerm,
+  type FrequentTermsResponse,
   type HealthResponse,
   type LlmProfile,
   type LlmProfileTestResponse,
@@ -798,10 +798,10 @@ export async function getJobSegments(
   return transcriptSegmentSchema.array().parse(data);
 }
 
-export async function getFrequentTerms(id: string, threshold = 5): Promise<FrequentTerm[]> {
+export async function getFrequentTerms(id: string, threshold = 8): Promise<FrequentTermsResponse> {
   const params = new URLSearchParams({ threshold: String(threshold) });
   const data = await requestJson<unknown>(`/api/jobs/${id}/frequent-terms?${params.toString()}`);
-  return frequentTermSchema.array().parse(data);
+  return frequentTermsResponseSchema.parse(data);
 }
 
 export async function batchReplaceJobTerm(
@@ -905,11 +905,12 @@ export async function recordPendingAction(
 export async function estimateJobRevision(
   id: string,
   mode: TranscriptRevisionMode = "polished",
-  profileId?: string | null
+  profileId?: string | null,
+  context?: { dictionaryIds?: string[]; referenceIds?: string[] }
 ): Promise<RevisionEstimate> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/estimate`, {
     method: "POST",
-    body: JSON.stringify({ mode, profileId }),
+    body: JSON.stringify({ mode, profileId, ...context }),
   });
   return revisionEstimateSchema.parse(data);
 }
@@ -918,11 +919,12 @@ export async function createFullRevision(
   id: string,
   mode: TranscriptRevisionMode = "polished",
   templateId?: string,
-  profileId?: string | null
+  profileId?: string | null,
+  context?: { dictionaryIds?: string[]; referenceIds?: string[] }
 ): Promise<TranscriptRevision> {
   const data = await requestJson<unknown>(`/api/jobs/${id}/revisions/full`, {
     method: "POST",
-    body: JSON.stringify({ mode, templateId, profileId }),
+    body: JSON.stringify({ mode, templateId, profileId, ...context }),
   });
   return transcriptRevisionSchema.parse(data);
 }

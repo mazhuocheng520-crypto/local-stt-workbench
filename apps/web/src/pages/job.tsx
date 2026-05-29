@@ -29,14 +29,17 @@ import type {
   TranscriptRevisionMode,
   TranscriptSummaryResult,
   LlmProfile,
+  ReferenceMaterial,
 } from "@local-stt/shared";
 import WaveSurfer from "wavesurfer.js";
 import { Link, useParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
+  BookOpen,
   ChevronDown,
   FileDown,
+  Info,
   Keyboard,
   Loader2,
   Pause,
@@ -68,6 +71,12 @@ import {
   formatJobStatusName,
   useDocumentTitle,
 } from "./_shared";
+import {
+  cleanChapterTitle,
+  deriveWorkbenchProgress,
+  formatOverviewParagraphs,
+  type WorkbenchProgressStep,
+} from "./job-helpers";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbar, TextToolbarFrame, TextToolbarProvider, stripMarkdownFormatting, useTextToolbar } from "@/components/text-toolbar";
 import { triggerBrowserDownload } from "@/lib/download";
@@ -94,12 +103,17 @@ import {
   updateRevisionDiff,
   createDictionaryEntry,
   listDictionaries,
+  listProjectDictionaries,
+  listProjectReferences,
+  listReferenceMaterials,
   recordPendingAction,
   listPromptTemplates,
   acceptHallucinationSegment,
   rejectHallucinationSegment,
   regenerateHallucinationSegment,
   retryFailedRevisionBatches,
+  setProjectDictionaries,
+  setProjectReferences,
   syncJobToObsidian,
   type TranscriptExportOptions,
   type TranscriptExportFormat,
@@ -174,6 +188,12 @@ type EstimateRequest = {
   confirm: boolean;
   templateId?: string;
   profileId?: string | null;
+  context?: RevisionContextSelection;
+};
+
+type RevisionContextSelection = {
+  dictionaryIds?: string[];
+  referenceIds?: string[];
 };
 
 function isRevisionArticleDiff(diff: TranscriptRevision["diff"]): diff is TranscriptRevisionArticle {
@@ -209,13 +229,15 @@ export function JobPage() {
   const [selectedLlmProfileId, setSelectedLlmProfileId] = useState(() => safeReadStorage("workbench.lastUsedProfileId") ?? "");
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
   const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
-  const [frequentThreshold, setFrequentThreshold] = useState(5);
+  const [frequentThreshold, setFrequentThreshold] = useState(8);
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
+  const [selectedReferenceDictionaryIds, setSelectedReferenceDictionaryIds] = useState<string[]>([]);
+  const [selectedReferenceMaterialIds, setSelectedReferenceMaterialIds] = useState<string[]>([]);
   const [transcriptViewMode, setTranscriptViewMode] = useState<"segments" | "continuous">(
     () => (safeReadStorage("workbench.transcriptViewMode") === "continuous" ? "continuous" : "segments")
   );
@@ -258,6 +280,26 @@ export function JobPage() {
     queryFn: () => listDictionaries({ scope: "global", kind: "professional" }),
     enabled: jobQuery.data?.status === "succeeded",
   });
+  const commonDictionariesQuery = useQuery({
+    queryKey: ["dictionaries", "common", "job"],
+    queryFn: () => listDictionaries({ scope: "global", kind: "common" }),
+    enabled: jobQuery.data?.status === "succeeded",
+  });
+  const projectDictionariesQuery = useQuery({
+    queryKey: ["project", jobQuery.data?.projectId, "dictionaries"],
+    queryFn: () => listProjectDictionaries(jobQuery.data!.projectId!),
+    enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
+  });
+  const referenceMaterialsQuery = useQuery({
+    queryKey: ["reference-materials", "job"],
+    queryFn: () => listReferenceMaterials(),
+    enabled: jobQuery.data?.status === "succeeded",
+  });
+  const projectReferencesQuery = useQuery({
+    queryKey: ["project", jobQuery.data?.projectId, "references"],
+    queryFn: () => listProjectReferences(jobQuery.data!.projectId!),
+    enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
+  });
   const promptTemplatesQuery = useQuery({
     queryKey: ["prompt-templates"],
     queryFn: listPromptTemplates,
@@ -277,22 +319,40 @@ export function JobPage() {
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
   const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
+  const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
   const defaultLlmProfile = llmProfiles.find((profile) => profile.isDefault) ?? null;
   const revisionsByMode = useMemo(() => {
     const map = new Map<TranscriptRevisionMode, TranscriptRevision>();
-    for (const revision of revisionsQuery.data ?? []) {
+    for (const revision of revisions) {
       if (!map.has(revision.mode)) {
         map.set(revision.mode, revision);
       }
     }
     return map;
-  }, [revisionsQuery.data]);
+  }, [revisions]);
   const selectedRevision = revisionsByMode.get(selectedAiMode) ?? null;
   const selectedRevisionId = selectedRevision?.id ?? null;
   const selectedRevisionStatus = selectedRevision?.status ?? null;
   const summaryRevision = revisionsByMode.get("summary") ?? null;
   const doubtRevision = revisionsByMode.get("doubts") ?? null;
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
+  const frequentTermsResult = frequentTermsQuery.data ?? null;
+  const frequentTerms = useMemo(() => frequentTermsResult?.items ?? [], [frequentTermsResult]);
+  const postCheckRevision = useMemo(
+    () =>
+      revisions.find(
+        (revision) =>
+          revision.mode !== "doubts" &&
+          revision.status === "succeeded" &&
+          (revision.hallucinationSegments?.length ?? 0) > 0
+      ) ??
+      revisions.find((revision) => revision.mode !== "doubts" && revision.status === "succeeded") ??
+      null,
+    [revisions]
+  );
+  const hasSucceededContentRevision = revisions.some(
+    (revision) => revision.mode !== "doubts" && revision.status === "succeeded"
+  );
 
   useEffect(() => {
     if (!id || !selectedRevisionId || (selectedRevisionStatus !== "pending" && selectedRevisionStatus !== "running")) {
@@ -368,8 +428,12 @@ export function JobPage() {
       ? deferredSegments[activeSegmentIndex + 1]
       : null;
   const chapters = useMemo(
-    () => normalizeChapters(jobQuery.data?.chapters ?? summaryResult?.chapters ?? [], deferredSegments),
+    () => normalizeChapters(summaryResult?.chapters ?? jobQuery.data?.chapters ?? [], deferredSegments),
     [deferredSegments, jobQuery.data?.chapters, summaryResult?.chapters]
+  );
+  const originalTranscriptText = useMemo(
+    () => deferredSegments.map((segment) => segmentText(segment)).join("\n\n"),
+    [deferredSegments]
   );
 
   const rowVirtualizer = useVirtualizer({
@@ -487,7 +551,7 @@ export function JobPage() {
       if (!replacement || replacement === activeFrequentTerm.term) {
         return;
       }
-      const remainingCount = Math.max(0, (frequentTermsQuery.data ?? []).find((item) => item.term === activeFrequentTerm.term)?.count ?? 0);
+      const remainingCount = Math.max(0, frequentTerms.find((item) => item.term === activeFrequentTerm.term)?.count ?? 0);
       if (remainingCount > 1) {
         setBatchReplacePrompt({
           from: activeFrequentTerm.term,
@@ -496,7 +560,7 @@ export function JobPage() {
         });
       }
     },
-    [activeFrequentTerm, frequentTermsQuery.data, updateSegmentCache]
+    [activeFrequentTerm, frequentTerms, updateSegmentCache]
   );
 
   const exportSelectedMutation = useMutation({
@@ -528,7 +592,7 @@ export function JobPage() {
   });
 
   const estimateMutation = useMutation({
-    mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode, request.profileId),
+    mutationFn: (request: EstimateRequest) => estimateJobRevision(id!, request.mode, request.profileId, request.context),
     onMutate: () => toast({ tone: "info", message: "正在估算 AI 整理费用，通常几秒内完成。" }),
     onSuccess: (_estimate, request) => {
       if (request.confirm) {
@@ -541,8 +605,8 @@ export function JobPage() {
   });
 
   const fullRevisionMutation = useMutation({
-    mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string; profileId?: string | null }) =>
-      createFullRevision(id!, input.mode, input.templateId, input.profileId),
+    mutationFn: (input: { mode: TranscriptRevisionMode; templateId?: string; profileId?: string | null; context?: RevisionContextSelection }) =>
+      createFullRevision(id!, input.mode, input.templateId, input.profileId, input.context),
     onMutate: () => toast({ tone: "info", message: "正在创建 AI 整理任务，完成后会自动刷新。" }),
     onSuccess: async () => {
       setEstimateOpen(false);
@@ -550,6 +614,39 @@ export function JobPage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "AI 校对创建失败")),
+  });
+
+  const precheckRevisionMutation = useMutation({
+    mutationFn: () =>
+      createFullRevision(id!, "doubts", undefined, selectedLlmProfileId || null, {
+        dictionaryIds: selectedReferenceDictionaryIds,
+        referenceIds: selectedReferenceMaterialIds,
+      }),
+    onMutate: () => toast({ tone: "info", message: "正在生成前置名词核对，请稍等。" }),
+    onSuccess: async () => {
+      setFrequentPanelOpen(true);
+      toast({ tone: "info", message: "前置名词核对已开始，完成后请处理待确认项。" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "前置名词核对失败")),
+  });
+
+  const projectDictionarySelectionMutation = useMutation({
+    mutationFn: (dictionaryIds: string[]) => setProjectDictionaries(jobQuery.data!.projectId!, dictionaryIds),
+    onSuccess: async (items) => {
+      setSelectedReferenceDictionaryIds(items.map((item) => item.id));
+      await queryClient.invalidateQueries({ queryKey: ["project", jobQuery.data?.projectId, "dictionaries"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "保存参考词库失败")),
+  });
+
+  const projectReferenceSelectionMutation = useMutation({
+    mutationFn: (referenceIds: string[]) => setProjectReferences(jobQuery.data!.projectId!, referenceIds),
+    onSuccess: async (items) => {
+      setSelectedReferenceMaterialIds(items.map((item) => item.id));
+      await queryClient.invalidateQueries({ queryKey: ["project", jobQuery.data?.projectId, "references"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "保存参考资料失败")),
   });
 
   const segmentRevisionMutation = useMutation({
@@ -645,17 +742,53 @@ export function JobPage() {
     selectedRevisionAcceptedCount > 0
       ? "应用已勾选的修订"
       : "未单独勾选时，会应用本次整理中所有发生变化的段落";
-  const anyRevisionBusy = (revisionsQuery.data ?? []).some(
+  const anyRevisionBusy = revisions.some(
     (revision) => revision.status === "pending" || revision.status === "running"
   );
+  const visiblePrecheckTerms = frequentTerms.filter(
+    (term) => !ignoredPendingKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  );
+  const visiblePrecheckDoubts = doubtRevision
+    ? getRevisionDiffItems(doubtRevision)
+        .filter((item) => item.kind === "question")
+        .filter((item) => !ignoredPendingKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`))
+    : [];
+  const pendingPrecheckCount = visiblePrecheckTerms.length + visiblePrecheckDoubts.length;
+  const precheckSucceeded = doubtRevision?.status === "succeeded";
+  const precheckBusy = doubtRevision?.status === "pending" || doubtRevision?.status === "running" || precheckRevisionMutation.isPending;
+  const workbenchProgress = deriveWorkbenchProgress({
+    jobStatus: jobQuery.data?.status ?? "pending",
+    precheckStatus: doubtRevision?.status ?? null,
+    precheckBusy,
+    pendingDoubtCount: visiblePrecheckDoubts.length,
+    pendingFrequentCount: visiblePrecheckTerms.length,
+    hasSucceededRevision: hasSucceededContentRevision,
+  });
+  const revisionContext = useMemo<RevisionContextSelection>(
+    () => ({
+      dictionaryIds: selectedReferenceDictionaryIds,
+      referenceIds: selectedReferenceMaterialIds,
+    }),
+    [selectedReferenceDictionaryIds, selectedReferenceMaterialIds]
+  );
   const beginFullRevision = useCallback(
-    (mode: TranscriptRevisionMode, confirm = true, templateId?: string) => {
+    (mode: TranscriptRevisionMode, confirm = true, templateId?: string, options: { bypassPrecheck?: boolean } = {}) => {
+      if (!options.bypassPrecheck && mode !== "doubts" && (!precheckSucceeded || pendingPrecheckCount > 0 || frequentTermsQuery.isLoading)) {
+        setFrequentPanelOpen(true);
+        toast({
+          tone: "error",
+          message: precheckSucceeded
+            ? `还有 ${pendingPrecheckCount} 个待确认项未处理，请先加入词库或忽略。`
+            : "请先完成前置名词核对，再开始改写或总结。",
+        });
+        return;
+      }
       setSelectedAiMode(mode);
       setPendingRevisionMode(mode);
       setPendingTemplateId(templateId ?? null);
-      estimateMutation.mutate({ mode, confirm, templateId, profileId: selectedLlmProfileId || null });
+      estimateMutation.mutate({ mode, confirm, templateId, profileId: selectedLlmProfileId || null, context: revisionContext });
     },
-    [estimateMutation, selectedLlmProfileId]
+    [estimateMutation, frequentTermsQuery.isLoading, pendingPrecheckCount, precheckSucceeded, revisionContext, selectedLlmProfileId, toast]
   );
   const togglePlayback = useCallback(() => {
     const audio = audioRef.current;
@@ -871,6 +1004,20 @@ export function JobPage() {
   }, [professionalDictionariesQuery.data, targetDictionaryId]);
 
   useEffect(() => {
+    if (!projectDictionariesQuery.data) {
+      return;
+    }
+    setSelectedReferenceDictionaryIds(projectDictionariesQuery.data.map((dictionary) => dictionary.id));
+  }, [projectDictionariesQuery.data]);
+
+  useEffect(() => {
+    if (!projectReferencesQuery.data) {
+      return;
+    }
+    setSelectedReferenceMaterialIds(projectReferencesQuery.data.map((reference) => reference.id));
+  }, [projectReferencesQuery.data]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const isTyping =
@@ -931,6 +1078,12 @@ export function JobPage() {
   const visibleRevisionTemplates =
     displayMode.mode === "simple" ? fallbackPromptTemplates : revisionTemplates.length > 0 ? revisionTemplates : fallbackPromptTemplates;
   const customRevisionTemplates = visibleRevisionTemplates.filter((template) => !template.isBuiltIn);
+  const availableReferenceDictionaries = mergeById([
+    ...(professionalDictionariesQuery.data ?? []),
+    ...(projectDictionariesQuery.data ?? []),
+  ]);
+  const availableCommonDictionaries = commonDictionariesQuery.data ?? [];
+  const availableReferenceMaterials = referenceMaterialsQuery.data ?? [];
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
   const selectedRevisionText = selectedRevision ? revisionToPlainText(selectedRevision) : "";
   const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
@@ -1051,6 +1204,17 @@ export function JobPage() {
             </Button>
           </div>
         </header>
+
+        {workbenchProgress.visible && (
+          <WorkbenchProgressBar
+            steps={workbenchProgress.steps}
+            pendingPrecheckCount={workbenchProgress.pendingPrecheckCount}
+            precheckBusy={precheckBusy}
+            onRunPrecheck={() => precheckRevisionMutation.mutate()}
+            onOpenPending={() => setFrequentPanelOpen(true)}
+            onStartRevision={() => beginFullRevision(selectedAiMode)}
+          />
+        )}
 
         <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
           <div className="flex items-center gap-3">
@@ -1235,8 +1399,20 @@ export function JobPage() {
             type="button"
             variant="outline"
             size="sm"
-            disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
-            onClick={() => beginFullRevision("summary")}
+            disabled={
+              job.status !== "succeeded" ||
+              segments.length === 0 ||
+              estimateMutation.isPending ||
+              revisionBusy
+            }
+            title={
+              !precheckSucceeded
+                ? "请先到下方「待确认」区点「开始名词核对」"
+                : pendingPrecheckCount > 0
+                  ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+                  : undefined
+            }
+            onClick={() => beginFullRevision("summary", true, undefined, { bypassPrecheck: true })}
           >
             {summaryRevision ? "重新生成总结" : "生成总结"}
           </Button>
@@ -1246,15 +1422,10 @@ export function JobPage() {
             正在生成总结，完成后会自动显示全文概要和章节。
           </p>
         ) : summaryResult?.overview ? (
-          <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-            <p className="text-sm leading-6">{summaryResult.overview}</p>
-            <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-1">
-              {summaryResult.keyPoints.slice(0, 3).map((point) => (
-                <p key={point} className="rounded-md bg-muted/40 px-3 py-2">
-                  {point}
-                </p>
-              ))}
-            </div>
+          <div className="mt-3 max-w-5xl space-y-2 text-sm leading-6">
+            {formatOverviewParagraphs(summaryResult.overview).map((paragraph, index) => (
+              <p key={`${paragraph}-${index}`}>{paragraph}</p>
+            ))}
           </div>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">转写完成后会自动生成全文概要、重点和章节依据。</p>
@@ -1262,7 +1433,7 @@ export function JobPage() {
       </section>
 
       <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
-        <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} onJump={seekToMs} />
+        <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
       </section>
 
       {job.status === "succeeded" && (
@@ -1272,8 +1443,12 @@ export function JobPage() {
             onToggle={() => setFrequentPanelOpen((current) => !current)}
             threshold={frequentThreshold}
             onThresholdChange={setFrequentThreshold}
-            terms={frequentTermsQuery.data ?? []}
+            terms={frequentTerms}
             loading={frequentTermsQuery.isLoading}
+            classifiedBy={frequentTermsResult?.classifiedBy ?? null}
+            precheckStatus={doubtRevision?.status ?? null}
+            precheckBusy={precheckBusy}
+            onRunPrecheck={() => precheckRevisionMutation.mutate()}
             activeTerm={activeFrequentTerm?.term ?? null}
             onLocate={locateFrequentTerm}
             onLocateOccurrence={locateFrequentOccurrence}
@@ -1281,6 +1456,11 @@ export function JobPage() {
               setFrequentTermEditPrompt({ term, occurrence, replacement: term.term })
             }
             doubtRevision={doubtRevision}
+            postCheckRevision={postCheckRevision}
+            postCheckActionBusy={hallucinationActionMutation.isPending}
+            onPostCheckAction={(revisionId, segmentId, action) =>
+              hallucinationActionMutation.mutate({ revisionId, segmentId, action })
+            }
             dictionaries={professionalDictionariesQuery.data ?? []}
             targetDictionaryId={targetDictionaryId}
             onTargetDictionaryChange={setTargetDictionaryId}
@@ -1293,8 +1473,9 @@ export function JobPage() {
         </div>
       )}
 
-      <div className={cn("grid w-full gap-4 xl:grid-cols-2", mobilePane !== "text" && "hidden md:grid")}>
-        <section className="min-w-0 rounded-lg border bg-card">
+      <div className={cn("grid w-full gap-4 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)]", mobilePane !== "text" && "hidden md:grid")}>
+        <TextToolbarProvider>
+          <TextToolbarFrame>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
             <div>
               <h2 className="text-base font-medium">原始转写分段</h2>
@@ -1331,6 +1512,7 @@ export function JobPage() {
               显示项目术语标记
             </label>
           </div>
+          <TextToolbar text={originalTranscriptText} onMessage={(message, tone = "info") => toast({ tone, message })} />
           {segmentsQuery.isError && <p className="p-4 text-sm text-destructive">分段加载失败</p>}
           {!segmentsQuery.isLoading && deferredSegments.length === 0 && (
             <p className="p-4 text-sm text-muted-foreground">暂无分段</p>
@@ -1399,7 +1581,8 @@ export function JobPage() {
               onSaved={handleSegmentSaved}
             />
           )}
-        </section>
+          </TextToolbarFrame>
+        </TextToolbarProvider>
 
         <TextToolbarProvider>
           <TextToolbarFrame>
@@ -1462,9 +1645,7 @@ export function JobPage() {
                       onClick={() => handleAiModeSelected(mode.mode)}
                     >
                       {mode.label}
-                      <span className="ml-1 text-xs opacity-80" title={mode.description}>
-                        ?
-                      </span>
+                      <Info className="ml-1 inline h-3.5 w-3.5 opacity-80" aria-label={mode.description} />
                       {revisionsByMode.has(mode.mode) && <span className="ml-1 text-xs opacity-80">●</span>}
                     </button>
                   ))}
@@ -1515,10 +1696,46 @@ export function JobPage() {
                     ))}
                   </select>
                 </label>
+                <RevisionContextSelector
+                  dictionaries={availableReferenceDictionaries}
+                  commonDictionaries={availableCommonDictionaries}
+                  references={availableReferenceMaterials}
+                  selectedDictionaryIds={selectedReferenceDictionaryIds}
+                  selectedReferenceIds={selectedReferenceMaterialIds}
+                  saving={projectDictionarySelectionMutation.isPending || projectReferenceSelectionMutation.isPending}
+                  onToggleDictionary={(dictionaryId) => {
+                    const next = selectedReferenceDictionaryIds.includes(dictionaryId)
+                      ? selectedReferenceDictionaryIds.filter((id) => id !== dictionaryId)
+                      : [...selectedReferenceDictionaryIds, dictionaryId];
+                    setSelectedReferenceDictionaryIds(next);
+                    projectDictionarySelectionMutation.mutate(next);
+                  }}
+                  onToggleReference={(referenceId) => {
+                    const next = selectedReferenceMaterialIds.includes(referenceId)
+                      ? selectedReferenceMaterialIds.filter((id) => id !== referenceId)
+                      : [...selectedReferenceMaterialIds, referenceId];
+                    setSelectedReferenceMaterialIds(next);
+                    projectReferenceSelectionMutation.mutate(next);
+                  }}
+                />
                 <Button
                   type="button"
                   size="sm"
-                  disabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
+                  disabled={
+                    job.status !== "succeeded" ||
+                    segments.length === 0 ||
+                    estimateMutation.isPending ||
+                    revisionBusy ||
+                    !precheckSucceeded ||
+                    pendingPrecheckCount > 0
+                  }
+                  title={
+                    !precheckSucceeded
+                      ? "请先到下方「待确认」区点「开始名词核对」"
+                      : pendingPrecheckCount > 0
+                        ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+                        : undefined
+                  }
                   onClick={() => beginFullRevision(selectedAiMode)}
                 >
                   {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
@@ -1603,6 +1820,7 @@ export function JobPage() {
                 mode: pendingRevisionMode,
                 templateId: pendingTemplateId ?? undefined,
                 profileId: selectedLlmProfileId || null,
+                context: revisionContext,
               })
             }
           />
@@ -1698,15 +1916,351 @@ function WaveformView({
   return <div ref={containerRef} className="min-h-[72px] rounded-md border bg-background px-2 py-2" />;
 }
 
+function WorkbenchProgressBar({
+  steps,
+  pendingPrecheckCount,
+  precheckBusy,
+  onRunPrecheck,
+  onOpenPending,
+  onStartRevision,
+}: {
+  steps: WorkbenchProgressStep[];
+  pendingPrecheckCount: number;
+  precheckBusy: boolean;
+  onRunPrecheck: () => void;
+  onOpenPending: () => void;
+  onStartRevision: () => void;
+}) {
+  return (
+    <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {steps.map((step, index) => (
+          <div key={step.id} className="flex items-center gap-2">
+            <div
+              className={cn(
+                "flex min-h-9 items-center gap-2 rounded-md border px-3",
+                step.status === "done" && "border-emerald-200 bg-emerald-50 text-emerald-900",
+                step.status === "current" && "border-primary/40 bg-primary/10 text-primary",
+                step.status === "pending" && "bg-muted/40 text-muted-foreground"
+              )}
+            >
+              <span className="font-medium">{step.status === "done" ? "✓" : index + 1}</span>
+              <span>{step.label}</span>
+              {step.status === "current" ? <Badge variant="outline">进行中</Badge> : null}
+            </div>
+            {index < steps.length - 1 ? <span className="text-muted-foreground">→</span> : null}
+          </div>
+        ))}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {pendingPrecheckCount > 0 ? (
+            <span className="text-xs text-muted-foreground">{pendingPrecheckCount} 项待处理</span>
+          ) : null}
+          {steps[1]?.status === "current" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={steps[1]?.action === "open_pending" ? "outline" : "default"}
+              disabled={precheckBusy && steps[1]?.action === "run_precheck"}
+              onClick={steps[1]?.action === "open_pending" ? onOpenPending : onRunPrecheck}
+            >
+              {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              {steps[1]?.action === "open_pending" ? "处理疑点" : "开始名词核对"}
+            </Button>
+          ) : null}
+          {steps[2]?.status === "current" ? (
+            <Button type="button" size="sm" onClick={onStartRevision}>
+              开始整理
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RevisionContextSelector({
+  dictionaries,
+  commonDictionaries,
+  references,
+  selectedDictionaryIds,
+  selectedReferenceIds,
+  saving,
+  onToggleDictionary,
+  onToggleReference,
+}: {
+  dictionaries: Dictionary[];
+  commonDictionaries: Dictionary[];
+  references: ReferenceMaterial[];
+  selectedDictionaryIds: string[];
+  selectedReferenceIds: string[];
+  saving: boolean;
+  onToggleDictionary: (id: string) => void;
+  onToggleReference: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"dictionaries" | "references" | "common">("dictionaries");
+  const selectedDictionaryCount = selectedDictionaryIds.length;
+  const selectedReferenceCount = selectedReferenceIds.length;
+  const selectedDictionaryTerms = dictionaries
+    .filter((dictionary) => selectedDictionaryIds.includes(dictionary.id))
+    .reduce((sum, dictionary) => sum + dictionaryTermCount(dictionary), 0);
+  const selectedReferenceTerms = references
+    .filter((reference) => selectedReferenceIds.includes(reference.id))
+    .reduce((sum, reference) => sum + referenceTermCount(reference), 0);
+  const commonTermCount = commonDictionaries.reduce((sum, dictionary) => sum + dictionaryTermCount(dictionary), 0);
+  const estimatedTerms = selectedDictionaryTerms + selectedReferenceTerms + commonTermCount;
+  const tabs = [
+    { key: "dictionaries" as const, label: "参考词库", count: dictionaries.length },
+    { key: "references" as const, label: "参考资料", count: references.length },
+    { key: "common" as const, label: "通用词汇", count: commonDictionaries.length },
+  ];
+  return (
+    <div className="basis-full rounded-lg border bg-background/80">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          {saving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <BookOpen className="h-4 w-4 text-muted-foreground" />}
+          <span className="font-medium">本次参考</span>
+          <Badge variant="outline">词库 {selectedDictionaryCount}</Badge>
+          <Badge variant="outline">资料 {selectedReferenceCount}</Badge>
+          <span className="truncate text-xs text-muted-foreground">约 {estimatedTerms} 个词</span>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={() => setOpen((current) => !current)}>
+          {open ? "收起" : "调整"}
+          <ChevronDown className={cn("ml-2 h-4 w-4", open && "rotate-180")} />
+        </Button>
+      </div>
+      {open && (
+        <div className="grid border-t md:grid-cols-[180px_minmax(0,1fr)]">
+          <div className="border-b p-2 md:border-b-0 md:border-r">
+            {tabs.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={cn(
+                  "flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm",
+                  tab === item.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                )}
+                onClick={() => setTab(item.key)}
+              >
+                <span>{item.label}</span>
+                <span className="text-xs opacity-80">{item.count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="min-w-0 p-3">
+            <div className="max-h-72 space-y-2 overflow-auto pr-1">
+              {tab === "dictionaries" &&
+                (dictionaries.length === 0 ? (
+                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无可选参考词库。</p>
+                ) : (
+                  dictionaries.map((dictionary) => (
+                    <ReferenceContextCard
+                      key={dictionary.id}
+                      name={dictionary.name}
+                      count={dictionaryTermCount(dictionary)}
+                      updatedAt={dictionary.updatedAt}
+                      checked={selectedDictionaryIds.includes(dictionary.id)}
+                      onToggle={() => onToggleDictionary(dictionary.id)}
+                    />
+                  ))
+                ))}
+              {tab === "references" &&
+                (references.length === 0 ? (
+                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无可选参考资料。</p>
+                ) : (
+                  references.map((reference) => (
+                    <ReferenceContextCard
+                      key={reference.id}
+                      name={reference.name}
+                      count={referenceTermCount(reference)}
+                      updatedAt={reference.updatedAt}
+                      checked={selectedReferenceIds.includes(reference.id)}
+                      onToggle={() => onToggleReference(reference.id)}
+                    />
+                  ))
+                ))}
+              {tab === "common" &&
+                (commonDictionaries.length === 0 ? (
+                  <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">暂无通用词汇。</p>
+                ) : (
+                  commonDictionaries.map((dictionary) => (
+                    <ReferenceContextCard
+                      key={dictionary.id}
+                      name={dictionary.name}
+                      count={dictionaryTermCount(dictionary)}
+                      updatedAt={dictionary.updatedAt}
+                      checked
+                      readOnly
+                    />
+                  ))
+                ))}
+            </div>
+            <p className="mt-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              本次整理将合并 {selectedDictionaryCount} 个词库 + {selectedReferenceCount} 个资料的热词，约 {estimatedTerms} 个词。
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const selectedCount = selectedDictionaryIds.length + selectedReferenceIds.length;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" disabled={saving} title="选择本次整理参考的词库和资料">
+          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BookOpen className="mr-2 h-4 w-4" />}
+          参考 {selectedCount}
+          <ChevronDown className="ml-2 h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80">
+        <DropdownMenuLabel>本次参考词库</DropdownMenuLabel>
+        {dictionaries.length === 0 ? (
+          <DropdownMenuItem disabled>暂无可选专业词库</DropdownMenuItem>
+        ) : (
+          dictionaries.map((dictionary) => (
+            <DropdownMenuCheckboxItem
+              key={dictionary.id}
+              checked={selectedDictionaryIds.includes(dictionary.id)}
+              onCheckedChange={() => onToggleDictionary(dictionary.id)}
+            >
+              {dictionary.name}
+            </DropdownMenuCheckboxItem>
+          ))
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>本次参考资料</DropdownMenuLabel>
+        {references.length === 0 ? (
+          <DropdownMenuItem disabled>暂无可选参考资料</DropdownMenuItem>
+        ) : (
+          references.map((reference) => (
+            <DropdownMenuCheckboxItem
+              key={reference.id}
+              checked={selectedReferenceIds.includes(reference.id)}
+              onCheckedChange={() => onToggleReference(reference.id)}
+            >
+              {reference.name}
+            </DropdownMenuCheckboxItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ReferenceContextCard({
+  name,
+  count,
+  updatedAt,
+  checked,
+  readOnly,
+  onToggle,
+}: {
+  name: string;
+  count: number;
+  updatedAt: string;
+  checked: boolean;
+  readOnly?: boolean;
+  onToggle?: () => void;
+}) {
+  return (
+    <label className={cn("flex items-center gap-3 rounded-md border bg-card px-3 py-2 text-sm", readOnly ? "opacity-80" : "cursor-pointer hover:bg-accent")}>
+      <input type="checkbox" className="h-4 w-4" checked={checked} disabled={readOnly} onChange={onToggle} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{name}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">
+          {count} 个词 · 更新于 {formatShortDate(updatedAt)}
+        </span>
+      </span>
+    </label>
+  );
+}
+
+function dictionaryTermCount(dictionary: Dictionary) {
+  return dictionary.entryCount ?? 0;
+}
+
+function referenceTermCount(reference: ReferenceMaterial) {
+  return reference.termCount ?? reference.terms?.length ?? 0;
+}
+
+function formatShortDate(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return "-";
+  }
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 function ChapterStrip({
   chapters,
   currentTimeMs,
-  onJump,
+  segments,
+  onJumpToSegment,
 }: {
   chapters: TranscriptChapter[];
   currentTimeMs: number;
-  onJump: (ms: number) => void;
+  segments: TranscriptSegment[];
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const compactChapters = chapters.slice(0, 12);
+  const remainingCount = Math.max(0, chapters.length - compactChapters.length);
+  if (chapters.length === 0) {
+    return (
+      <div>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <p className="text-sm font-medium">章节自动划分</p>
+          <Badge variant="outline">0 段</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">生成全文总结后显示章节横条。</p>
+      </div>
+    );
+  }
+  if (!expanded) {
+    return (
+      <div>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <p className="text-sm font-medium">章节自动划分</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => setExpanded(true)}>
+            展开全部
+            <ChevronDown className="ml-2 h-4 w-4" />
+          </Button>
+        </div>
+        <div className="flex min-h-8 items-center gap-2 overflow-x-auto pb-1">
+          {compactChapters.map((chapter, index) => {
+            const active = currentTimeMs >= chapter.startMs && currentTimeMs < chapter.endMs;
+            const segment = findClosestSegmentByMs(segments, chapter.startMs);
+            return (
+              <button
+                key={`${chapter.title}-${chapter.startMs}-${index}`}
+                type="button"
+                className={cn(
+                  "flex h-8 max-w-56 shrink-0 items-center gap-2 rounded-full border px-3 text-left text-xs transition-colors",
+                  active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent"
+                )}
+                onClick={() => segment ? onJumpToSegment(segment.id, chapter.startMs, undefined, cleanChapterTitle(chapter.title)) : undefined}
+              >
+                <span className="font-medium">{index + 1}</span>
+                <span className="truncate">{truncateChapterTitle(cleanChapterTitle(chapter.title))}</span>
+                <span className="opacity-75">{formatTimestamp(chapter.startMs)}</span>
+              </button>
+            );
+          })}
+          {remainingCount > 0 ? (
+            <button
+              type="button"
+              className="h-8 shrink-0 rounded-full border bg-muted px-3 text-xs text-muted-foreground hover:bg-accent"
+              onClick={() => setExpanded(true)}
+            >
+              还有 {remainingCount} 个
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
   return (
     <div>
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -1716,20 +2270,21 @@ function ChapterStrip({
       {chapters.length === 0 ? (
         <p className="text-sm text-muted-foreground">生成全文总结后显示章节横条。</p>
       ) : (
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {chapters.map((chapter, index) => {
             const active = currentTimeMs >= chapter.startMs && currentTimeMs < chapter.endMs;
+            const segment = findClosestSegmentByMs(segments, chapter.startMs);
             return (
               <button
                 key={`${chapter.title}-${chapter.startMs}-${index}`}
                 type="button"
                 className={cn(
-                  "min-w-36 rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                  "min-h-0 rounded-md border px-3 py-3 text-left text-sm transition-colors",
                   active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent"
                 )}
-                onClick={() => onJump(chapter.startMs)}
+                onClick={() => segment ? onJumpToSegment(segment.id, chapter.startMs, "doubt", cleanChapterTitle(chapter.title)) : undefined}
               >
-                <span className="block truncate font-medium">{chapter.title}</span>
+                <span className="block font-medium leading-5">{index + 1}. {cleanChapterTitle(chapter.title)}</span>
                 <span className="mt-1 block text-xs opacity-80">{formatTimestamp(chapter.startMs)}</span>
               </button>
             );
@@ -1847,7 +2402,7 @@ function PartialRevisionPreview({
                         className="text-left text-sm text-primary hover:underline"
                         onClick={() => onJumpToSegment(chapter.anchorSegmentId, segment?.startMs, "doubt", chapter.title)}
                       >
-                        {chapter.title}
+                        {cleanChapterTitle(chapter.title)}
                       </button>
                     </li>
                   );
@@ -1958,6 +2513,7 @@ function ContinuousRevisionArticle({
     const text = toolbar.plainText ? stripMarkdownFormatting(summaryText) : summaryText;
     return (
       <article className={cn(articleClassName, "whitespace-pre-wrap")} style={articleStyle}>
+        <PostCheckNotice revision={revision} segments={segments} onJumpToSegment={onJumpToSegment} />
         {renderHighlightedText(text, toolbar.searchQuery)}
       </article>
     );
@@ -1965,37 +2521,11 @@ function ContinuousRevisionArticle({
   if (articleDiff && revision.mode !== "doubts") {
     const text = toolbar.plainText ? stripMarkdownFormatting(articleDiff.article) : articleDiff.article;
     return (
-      <div
-        className={cn(
-          articleClassName,
-          "grid gap-4 lg:grid-cols-[minmax(0,1fr)_240px]"
-        )}
-        style={articleStyle}
-      >
+      <div className={articleClassName} style={articleStyle}>
+        <PostCheckNotice revision={revision} segments={segments} onJumpToSegment={onJumpToSegment} />
         <article className="whitespace-pre-wrap leading-7">
-          {renderHighlightedText(text, toolbar.searchQuery)}
+          {renderClickableArticleChapters(text, articleDiff.chapters, segmentById, toolbar.searchQuery, onJumpToSegment)}
         </article>
-        {articleDiff.chapters.length > 0 && (
-          <aside className="border-t pt-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-            <h3 className="text-sm font-medium">章节</h3>
-            <ul className="mt-2 space-y-1">
-              {articleDiff.chapters.map((chapter) => {
-                const segment = segmentById.get(chapter.anchorSegmentId);
-                return (
-                  <li key={`${chapter.anchorSegmentId}-${chapter.title}`}>
-                    <button
-                      type="button"
-                      className="w-full rounded px-2 py-1 text-left text-sm text-primary hover:bg-accent"
-                      onClick={() => onJumpToSegment(chapter.anchorSegmentId, segment?.startMs, "doubt", chapter.title)}
-                    >
-                      {chapter.title}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
-        )}
       </div>
     );
   }
@@ -2005,6 +2535,7 @@ function ContinuousRevisionArticle({
 
   return (
     <article className={articleClassName} style={articleStyle}>
+      <PostCheckNotice revision={revision} segments={segments} onJumpToSegment={onJumpToSegment} />
       {items.map((item, index) => {
         const segment = segmentById.get(item.segmentId);
         const flagged = hallucinationBySegmentId.has(item.segmentId);
@@ -2088,6 +2619,81 @@ function renderHighlightedText(text: string, query: string): ReactNode {
   );
 }
 
+function renderClickableArticleChapters(
+  text: string,
+  chapters: TranscriptRevisionArticle["chapters"],
+  segmentById: Map<string, TranscriptSegment>,
+  searchQuery: string,
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void
+) {
+  const chapterByTitle = new Map(chapters.map((chapter) => [cleanChapterTitle(chapter.title), chapter]));
+  const lines = text.split("\n");
+  return lines.map((line, index) => {
+    const cleanLine = cleanChapterTitle(line);
+    const chapter = chapterByTitle.get(cleanLine);
+    const segment = chapter ? segmentById.get(chapter.anchorSegmentId) : null;
+    const content = renderHighlightedText(line, searchQuery);
+    if (!chapter || !segment) {
+      return (
+        <span key={`${line}-${index}`}>
+          {content}
+          {index < lines.length - 1 ? "\n" : null}
+        </span>
+      );
+    }
+    return (
+      <span key={`${line}-${index}`}>
+        <button
+          type="button"
+          className="rounded px-1 text-left font-semibold text-primary hover:bg-accent"
+          title={`跳到原文 ${formatTimestamp(segment.startMs, true)}`}
+          onClick={() => onJumpToSegment(chapter.anchorSegmentId, segment.startMs, "doubt", cleanLine)}
+        >
+          {content}
+        </button>
+        {index < lines.length - 1 ? "\n" : null}
+      </span>
+    );
+  });
+}
+
+function PostCheckNotice({
+  revision,
+  segments,
+  onJumpToSegment,
+}: {
+  revision: TranscriptRevision;
+  segments: TranscriptSegment[];
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+}) {
+  const items = (revision.hallucinationSegments ?? []).filter((item) => item.segmentId);
+  if (items.length === 0) {
+    return null;
+  }
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  return (
+    <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <p className="font-medium">后置 AI 自检发现 {items.length} 处需要人工确认</p>
+      <div className="mt-2 space-y-2">
+        {items.slice(0, 8).map((item, index) => {
+          const segment = item.segmentId ? segmentById.get(item.segmentId) : null;
+          return (
+            <button
+              key={`${item.segmentId}-${item.start}-${index}`}
+              type="button"
+              className="block w-full rounded border bg-background/70 px-3 py-2 text-left hover:bg-background"
+              onClick={() => item.segmentId ? onJumpToSegment(item.segmentId, segment?.startMs, "doubt", item.text) : undefined}
+            >
+              <span className="block font-medium">{item.text || `疑点 ${index + 1}`}</span>
+              {item.reason ? <span className="mt-1 block text-xs text-muted-foreground">{item.reason}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function formatRemainingSeconds(value: number) {
   const safe = Math.max(0, Math.round(value));
   const minutes = Math.floor(safe / 60);
@@ -2112,6 +2718,7 @@ function SegmentRow({
   projectTerms,
   onContextMenu,
 }: SegmentRowProps) {
+  const toolbar = useTextToolbar();
   const [draft, setDraft] = useState(segmentText(segment));
   const [saveError, setSaveError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -2207,6 +2814,7 @@ function SegmentRow({
               registerTextarea(segment.id, node);
             }}
             className="min-h-[54px] resize-none overflow-hidden rounded-md border bg-card px-3 py-2 text-sm leading-6 outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            style={{ fontSize: toolbar.fontSize, lineHeight: toolbar.lineHeight }}
             value={draft}
             onChange={(event) => {
               setSaveError(null);
@@ -2324,9 +2932,10 @@ function ContinuousTranscriptView({
   onJump: (ms: number) => void;
   onSaved: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
 }) {
+  const toolbar = useTextToolbar();
   return (
     <div className="h-[calc(100dvh-178px)] min-h-[520px] overflow-auto p-4">
-      <article className="rounded-lg border bg-background p-5 text-base leading-8">
+      <article className="rounded-lg border bg-background p-5 text-base leading-8" style={{ fontSize: toolbar.fontSize, lineHeight: toolbar.lineHeight }}>
         {segments.map((segment) => (
           <ContinuousSegmentChunk
             key={segment.id}
@@ -2473,11 +3082,18 @@ function FrequentTermsPanel({
   onThresholdChange,
   terms,
   loading,
+  classifiedBy,
+  precheckStatus,
+  precheckBusy,
+  onRunPrecheck,
   activeTerm,
   onLocate,
   onLocateOccurrence,
   onEditOccurrence,
   doubtRevision,
+  postCheckRevision,
+  postCheckActionBusy,
+  onPostCheckAction,
   dictionaries,
   targetDictionaryId,
   onTargetDictionaryChange,
@@ -2493,11 +3109,18 @@ function FrequentTermsPanel({
   onThresholdChange: (value: number) => void;
   terms: FrequentTerm[];
   loading: boolean;
+  classifiedBy: "ai" | "fallback" | null;
+  precheckStatus: TranscriptRevision["status"] | null;
+  precheckBusy: boolean;
+  onRunPrecheck: () => void;
   activeTerm: string | null;
   onLocate: (term: FrequentTerm) => void;
   onLocateOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
   onEditOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
   doubtRevision: TranscriptRevision | null;
+  postCheckRevision: TranscriptRevision | null;
+  postCheckActionBusy: boolean;
+  onPostCheckAction: (revisionId: string, segmentId: string, action: "accept" | "reject" | "regenerate") => void;
   dictionaries: Dictionary[];
   targetDictionaryId: string;
   onTargetDictionaryChange: (value: string) => void;
@@ -2508,23 +3131,39 @@ function FrequentTermsPanel({
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
 }) {
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"doubts" | "terms" | "postcheck">("doubts");
   const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
   const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
   const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
+  const postCheckItems = postCheckRevision?.hallucinationSegments ?? [];
+  const tabs = [
+    { key: "doubts" as const, label: "AI 名词核对", count: visibleDoubts.length },
+    { key: "terms" as const, label: "高频疑似", count: visibleTerms.length },
+    { key: "postcheck" as const, label: "后置自检", count: postCheckItems.length },
+  ];
   return (
     <section className="rounded-lg border bg-card">
       <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
         <div>
           <p className="font-medium">待确认</p>
-          <p className="mt-1 text-xs text-muted-foreground">疑点和高频词合并在这里处理。</p>
+          <p className="mt-1 text-xs text-muted-foreground">按来源拆开处理：先核对名词，再看高频疑似，整理后检查后置自检。</p>
         </div>
         <Badge variant="outline">{visibleTerms.length + visibleDoubts.length} 项</Badge>
       </button>
       {open && (
         <div className="border-t px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" size="sm" disabled={precheckBusy} onClick={onRunPrecheck}>
+              {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+              {precheckStatus === "succeeded" ? "重新核对名词" : "开始名词核对"}
+            </Button>
+            {classifiedBy ? (
+              <Badge variant={classifiedBy === "ai" ? "secondary" : "outline"}>
+                {classifiedBy === "ai" ? "AI 已过滤" : "未过滤（AI 失败）"}
+              </Badge>
+            ) : null}
             <Button type="button" size="sm" variant="outline" onClick={onToggle}>
-              {open ? "收起" : "展开"}
+              收起
             </Button>
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
               参考词库
@@ -2542,7 +3181,7 @@ function FrequentTermsPanel({
               </select>
             </label>
             <span className="text-sm text-muted-foreground">高频阈值</span>
-            {[3, 5, 10].map((value) => (
+            {[8, 10, 15].map((value) => (
               <Button
                 key={value}
                 type="button"
@@ -2563,6 +3202,213 @@ function FrequentTermsPanel({
               aria-label="自定义阈值"
             />
           </div>
+          <div className="mt-3 flex flex-wrap gap-2 border-b pb-3">
+            {tabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 text-sm",
+                  activeTab === tab.key ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-accent"
+                )}
+                onClick={() => setActiveTab(tab.key)}
+              >
+                {tab.label}
+                <Badge variant="outline" className={activeTab === tab.key ? "border-primary-foreground/40 text-primary-foreground" : undefined}>
+                  {tab.count}
+                </Badge>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 max-h-96 overflow-auto rounded-md border">
+            {activeTab === "doubts" && (
+              visibleDoubts.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  {precheckBusy ? "AI 名词核对进行中..." : "当前没有 AI 名词核对疑点。"}
+                </p>
+              ) : (
+                <div className="divide-y">
+                  {visibleDoubts.map((item) => {
+                    const key = `doubt:${item.revisedText}:${item.segmentId}`;
+                    return (
+                      <div key={key} className="grid gap-2 border-l-4 border-red-400 bg-red-50 px-3 py-3 text-sm md:grid-cols-[minmax(0,1fr)_auto]">
+                        <div>
+                          <Badge variant="destructive">AI 名词核对</Badge>
+                          <p className="mt-2 font-medium">{item.revisedText}</p>
+                          {item.note ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.note}</p> : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                          <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", item.revisedText)}>
+                            跳到那段
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!targetDictionaryId || adding}
+                            onClick={() => onAddToDictionary({ term: item.revisedText, dictionaryId: targetDictionaryId, segmentId: item.segmentId, source: "doubt" })}
+                          >
+                            加入词库
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(key, { term: item.revisedText, segmentId: item.segmentId, source: "doubt" })}>
+                            忽略
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+            {activeTab === "terms" && (
+              loading ? (
+                <p className="p-3 text-sm text-muted-foreground">正在统计并 AI 二筛...</p>
+              ) : visibleTerms.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">当前阈值下暂无高频疑似名词。</p>
+              ) : (
+                <div className="divide-y">
+                  {visibleTerms.map((term) => (
+                    <div key={term.term} className={cn("border-l-4 border-yellow-400 bg-yellow-50", activeTerm === term.term && "bg-yellow-100")}>
+                      <div className="grid gap-3 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_90px_360px] md:items-center">
+                        <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
+                          <span className="mr-2 text-xs">高频疑似</span>
+                          {term.term}
+                          {term.category === "uncertain" ? <Badge variant="outline" className="ml-2">不确定</Badge> : null}
+                        </button>
+                        <span className="text-muted-foreground">{term.count} 次</span>
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>跳到那段</Button>
+                          <Button type="button" size="sm" variant="outline" disabled={!targetDictionaryId || adding} onClick={() => onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}>加入词库</Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
+                            {expandedTerm === term.term ? "收起" : "展开"}
+                          </Button>
+                        </div>
+                      </div>
+                      {expandedTerm === term.term && (
+                        <div className="space-y-2 border-t bg-background/80 p-3">
+                          {term.reason ? <p className="text-xs text-muted-foreground">AI 判断：{term.reason}</p> : null}
+                          {term.occurrences.map((occurrence, index) => (
+                            <div key={`${term.term}-${occurrence.segmentId}-${occurrence.termStart}-${index}`} className="rounded-md border p-3 text-sm">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium">位置 {index + 1} · 第 {occurrence.segmentIdx + 1} 段</span>
+                                <div className="flex gap-2">
+                                  <Button type="button" size="sm" variant="outline" onClick={() => onLocateOccurrence(term, occurrence)}>跳转音频</Button>
+                                  <Button type="button" size="sm" onClick={() => onEditOccurrence(term, occurrence)}>行内修改</Button>
+                                </div>
+                              </div>
+                              <p className="mt-2 text-xs leading-5 text-muted-foreground">{renderTermContext(occurrence.context)}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+            {activeTab === "postcheck" && (
+              !postCheckRevision ? (
+                <p className="p-3 text-sm text-muted-foreground">整理完成后这里会显示 AI 自检结果。</p>
+              ) : postCheckItems.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">最近一次整理的后置自检未发现需要处理的问题。</p>
+              ) : (
+                <div className="divide-y">
+                  {postCheckItems.map((item, index) => (
+                    <div key={`${item.segmentId ?? "none"}-${item.start}-${index}`} className="grid gap-2 border-l-4 border-amber-400 bg-amber-50 px-3 py-3 text-sm md:grid-cols-[minmax(0,1fr)_auto]">
+                      <div>
+                        <Badge variant="outline">后置自检</Badge>
+                        <p className="mt-2 font-medium">{item.text || `疑点 ${index + 1}`}</p>
+                        {item.reason ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.reason}</p> : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                        {item.segmentId ? (
+                          <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId!, undefined, undefined, item.text)}>
+                            跳到那段
+                          </Button>
+                        ) : null}
+                        {item.segmentId ? (
+                          <>
+                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "accept")}>接受</Button>
+                            <Button type="button" size="sm" variant="outline" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "reject")}>拒绝</Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={postCheckActionBusy} onClick={() => onPostCheckAction(postCheckRevision.id, item.segmentId!, "regenerate")}>重新生成</Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+  return (
+    <section className="rounded-lg border bg-card">
+      <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
+        <div>
+          <p className="font-medium">待确认</p>
+          <p className="mt-1 text-xs text-muted-foreground">在处理改写或总结之前，请先确认名词、地址、人名、品牌和疑似听错内容。</p>
+        </div>
+        <Badge variant="outline">{visibleTerms.length + visibleDoubts.length} 项</Badge>
+      </button>
+      {open && (
+        <div className="border-t px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" size="sm" disabled={precheckBusy} onClick={onRunPrecheck}>
+              {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+              {precheckStatus === "succeeded" ? "重新核对名词" : "开始名词核对"}
+            </Button>
+            {classifiedBy ? (
+              <Badge variant={classifiedBy === "ai" ? "secondary" : "outline"}>
+                {classifiedBy === "ai" ? "AI 已过滤" : "未过滤（AI 失败）"}
+              </Badge>
+            ) : null}
+            <Button type="button" size="sm" variant="outline" onClick={onToggle}>
+              {open ? "收起" : "展开"}
+            </Button>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              参考词库
+              <select
+                className="h-9 min-w-40 rounded-md border bg-background px-2 text-sm text-foreground"
+                value={targetDictionaryId}
+                onChange={(event) => onTargetDictionaryChange(event.target.value)}
+              >
+                {dictionaries.length === 0 ? <option value="">暂无参考词库</option> : null}
+                {dictionaries.map((dictionary) => (
+                  <option key={dictionary.id} value={dictionary.id}>
+                    {dictionary.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="text-sm text-muted-foreground">高频阈值</span>
+            {[8, 10, 15].map((value) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={threshold === value ? "default" : "outline"}
+                onClick={() => onThresholdChange(value)}
+              >
+                {value}
+              </Button>
+            ))}
+            <input
+              className="h-9 w-20 rounded-md border px-2 text-sm"
+              type="number"
+              min={1}
+              max={100}
+              value={threshold}
+              onChange={(event) => onThresholdChange(Math.max(1, Number(event.target.value) || 1))}
+              aria-label="自定义阈值"
+            />
+          </div>
+          <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+            必须先把这里的待确认项全部“加入词库”或“忽略”，才能开始逐句整理、通顺流畅或总结归纳。
+          </p>
           <div className="mt-3 max-h-96 overflow-auto rounded-md border">
             {visibleDoubts.length > 0 && (
               <div className="divide-y border-b">
@@ -3006,6 +3852,24 @@ function normalizeChapters(chapters: TranscriptChapter[], segments: TranscriptSe
     .sort((a, b) => a.startMs - b.startMs);
 }
 
+function findClosestSegmentByMs(segments: TranscriptSegment[], targetMs: number) {
+  if (segments.length === 0) {
+    return null;
+  }
+  return segments.reduce((closest, segment) =>
+    Math.abs(segment.startMs - targetMs) < Math.abs(closest.startMs - targetMs) ? segment : closest
+  );
+}
+
+function truncateChapterTitle(title: string) {
+  const chars = Array.from(title);
+  return chars.length > 12 ? `${chars.slice(0, 12).join("")}...` : title;
+}
+
+function mergeById<T extends { id: string }>(items: T[]) {
+  return Array.from(new Map(items.map((item) => [item.id, item])).values());
+}
+
 function clampChapterTime(value: number, segments: TranscriptSegment[]) {
   if (Number.isFinite(value) && value >= 0) {
     return Math.floor(value);
@@ -3227,7 +4091,7 @@ function revisionToMarkdown(revision: TranscriptRevision) {
     const chapters = result.chapters
       .map(
         (chapter) =>
-          `## ${chapter.title}\n\n时间：${formatTimestamp(chapter.startMs)} - ${formatTimestamp(chapter.endMs)}\n\n${chapter.points
+          `## ${cleanChapterTitle(chapter.title)}\n\n时间：${formatTimestamp(chapter.startMs)} - ${formatTimestamp(chapter.endMs)}\n\n${chapter.points
             .map((point) => `- ${point}`)
             .join("\n")}`
       )
@@ -3241,7 +4105,7 @@ function revisionToMarkdown(revision: TranscriptRevision) {
   }
   if (isRevisionArticleDiff(revision.diff)) {
     const chapters = revision.diff.chapters.length
-      ? `\n\n## 章节\n\n${revision.diff.chapters.map((chapter) => `- ${chapter.title}`).join("\n")}`
+      ? `\n\n## 章节\n\n${revision.diff.chapters.map((chapter) => `- ${cleanChapterTitle(chapter.title)}`).join("\n")}`
       : "";
     return `${title}\n\n${revision.diff.article}${chapters}\n`;
   }
