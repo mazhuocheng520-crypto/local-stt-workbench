@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanChapterTitle, deriveWorkbenchProgress, formatOverviewParagraphs } from "./job-helpers";
+import { cleanChapterTitle, deriveWorkbenchProgress, formatOverviewParagraphs, getWorkbenchSummarySections } from "./job-helpers";
 
 describe("job page helpers", () => {
   it("removes markdown heading markers from chapter titles", () => {
@@ -12,6 +12,33 @@ describe("job page helpers", () => {
     expect(formatOverviewParagraphs("第一段。\n\n第二段。")).toEqual(["第一段。", "第二段。"]);
     expect(formatOverviewParagraphs("第一段。\n第二段。")).toEqual(["第一段。", "第二段。"]);
     expect(formatOverviewParagraphs("? 1 ???第一段。\n\n? 2 ???第二段。")).toEqual(["第一段。", "第二段。"]);
+  });
+
+  it("derives summary section visibility and default folded state", () => {
+    const sections = getWorkbenchSummarySections({
+      overview: "第一段。\n\n第二段。",
+      chapters: [{ title: "开场", startMs: 0, endMs: 1000, points: ["要点"] }],
+      keyPoints: ["关键要点"],
+      actionItems: ["行动建议"],
+      terms: [{ term: "挽单奖", explanation: "挽回订单的奖励" }],
+    });
+
+    expect(sections.map((section) => [section.id, section.count, section.defaultOpen, section.visible])).toEqual([
+      ["overview", 2, true, true],
+      ["chapters", 1, true, true],
+      ["terms", 1, false, true],
+      ["actionItems", 1, false, true],
+      ["keyPoints", 1, false, true],
+    ]);
+
+    const emptyOptionalSections = getWorkbenchSummarySections({
+      overview: "只有概要。",
+      chapters: [],
+      keyPoints: [],
+      actionItems: [],
+      terms: [],
+    });
+    expect(emptyOptionalSections.filter((section) => section.visible).map((section) => section.id)).toEqual(["overview"]);
   });
 
   it("derives the workbench progress current step", () => {

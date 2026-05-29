@@ -1,4 +1,4 @@
-import type { TranscriptJobStatus, TranscriptRevisionStatus } from "@local-stt/shared";
+import type { TranscriptJobStatus, TranscriptRevisionStatus, TranscriptSummaryResult } from "@local-stt/shared";
 
 export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
@@ -66,6 +66,57 @@ export function formatOverviewParagraphs(overview: string) {
     .map((item) => item.trim())
     .filter(Boolean);
   return paragraphs.length > 0 ? paragraphs : [overview.trim()].filter(Boolean);
+}
+
+export type WorkbenchSummarySectionId = "overview" | "chapters" | "terms" | "actionItems" | "keyPoints";
+
+export type WorkbenchSummarySection = {
+  id: WorkbenchSummarySectionId;
+  label: string;
+  count: number;
+  defaultOpen: boolean;
+  visible: boolean;
+};
+
+export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
+  const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;
+  return [
+    {
+      id: "overview",
+      label: "概要",
+      count: overviewCount,
+      defaultOpen: true,
+      visible: overviewCount > 0,
+    },
+    {
+      id: "chapters",
+      label: "章节大纲",
+      count: result?.chapters.length ?? 0,
+      defaultOpen: true,
+      visible: Boolean(result?.chapters.length),
+    },
+    {
+      id: "terms",
+      label: "关键术语",
+      count: result?.terms.length ?? 0,
+      defaultOpen: false,
+      visible: Boolean(result?.terms.length),
+    },
+    {
+      id: "actionItems",
+      label: "行动建议",
+      count: result?.actionItems.length ?? 0,
+      defaultOpen: false,
+      visible: Boolean(result?.actionItems.length),
+    },
+    {
+      id: "keyPoints",
+      label: "关键要点",
+      count: result?.keyPoints.length ?? 0,
+      defaultOpen: false,
+      visible: Boolean(result?.keyPoints.length),
+    },
+  ];
 }
 
 function sanitizeSummaryOverview(overview: string) {
