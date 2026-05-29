@@ -24,6 +24,10 @@ import {
   validateFlashCredentials,
   validateStandardCredentials,
 } from "./settings.js";
+import {
+  filterFrequentTermsWithAi,
+  type FrequentTermsAiFilterResult,
+} from "./frequent-terms-classify.js";
 import { shouldKeepFrequentTerm as shouldKeepFrequentTermShared } from "./term-extraction.js";
 import { collectProjectReferenceHotwords } from "./reference-materials.js";
 import type { TranscriptSegment, TranscriptTransport } from "./transcript-provider.js";
@@ -273,7 +277,32 @@ export function getMarkedSegments(jobId: string) {
     .all();
 }
 
-export function getFrequentTerms(jobId: string, threshold = 5) {
+export async function getFrequentTerms(
+  jobId: string,
+  options: { threshold?: number; aiFilter?: boolean } = {}
+): Promise<FrequentTermsAiFilterResult> {
+  const threshold = options.threshold ?? 8;
+  const candidates = getFrequentTermCandidates(jobId, threshold);
+  if (options.aiFilter === false) {
+    return {
+      items: candidates,
+      classifiedBy: "fallback",
+      model: null,
+      candidateCount: candidates.length,
+      filteredCount: 0,
+    };
+  }
+
+  const sourceText = getJobSegments(jobId).map(segmentText).join("\n");
+  return filterFrequentTermsWithAi({
+    jobId,
+    candidates,
+    sourceText,
+    profileId: null,
+  });
+}
+
+export function getFrequentTermCandidates(jobId: string, threshold = 8) {
   requireJobExists(jobId);
   const segments = getJobSegments(jobId);
   const counts = new Map<

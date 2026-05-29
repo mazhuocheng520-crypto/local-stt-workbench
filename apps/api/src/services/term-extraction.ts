@@ -49,7 +49,7 @@ export function extractNgramTermStats(
   } = {}
 ) {
   const sizes = options.sizes ?? [2, 3, 4];
-  const minCount = options.minCount ?? 1;
+  const minCount = options.minCount ?? 8;
   const maxItems = options.maxItems ?? 200;
   const counts = new Map<string, number>();
   const chunks = text.match(/[\p{Script=Han}A-Za-z0-9]+/gu) ?? [];

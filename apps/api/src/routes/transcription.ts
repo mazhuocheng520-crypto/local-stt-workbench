@@ -42,6 +42,18 @@ const markSegmentBodySchema = z.object({
 
 const frequentTermsQuerySchema = z.object({
   threshold: z.coerce.number().int().min(1).max(100).optional(),
+  aiFilter: z
+    .preprocess((value) => {
+      if (value === "false") {
+        return false;
+      }
+      if (value === "true") {
+        return true;
+      }
+      return value;
+    }, z.boolean())
+    .optional()
+    .default(true),
 });
 
 const batchReplaceBodySchema = z.object({
@@ -103,7 +115,7 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
   app.get("/api/jobs/:id/frequent-terms", async (request) => {
     const params = idParamsSchema.parse(request.params);
     const query = frequentTermsQuerySchema.parse(request.query);
-    return getFrequentTerms(params.id, query.threshold ?? 5);
+    return getFrequentTerms(params.id, { threshold: query.threshold ?? 8, aiFilter: query.aiFilter });
   });
 
   app.post("/api/jobs/:id/segments/batch-replace", async (request) => {

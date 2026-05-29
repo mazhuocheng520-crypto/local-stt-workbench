@@ -238,6 +238,30 @@ export const transcriptSegments = sqliteTable("transcript_segments", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const frequentTermClassifications = sqliteTable(
+  "frequent_term_classifications",
+  {
+    jobId: text("job_id")
+      .notNull()
+      .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+    term: text("term").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    category: text("category", { enum: ["proper_noun", "domain_term", "common_word", "uncertain"] }).notNull(),
+    reason: text("reason"),
+    model: text("model").notNull(),
+    classifiedAt: text("classified_at").notNull(),
+  },
+  (table) => ({
+    uniqueClassification: uniqueIndex("frequent_term_classifications_unique").on(
+      table.jobId,
+      table.term,
+      table.model,
+      table.sourceHash
+    ),
+    jobIdx: index("frequent_term_classifications_job_id_idx").on(table.jobId),
+  })
+);
+
 export const transcriptRevisions = sqliteTable("transcript_revisions", {
   id: text("id").primaryKey(),
   jobId: text("job_id")
@@ -614,6 +638,7 @@ export type ReferenceMaterialTermRow = typeof referenceMaterialTerms.$inferSelec
 export type ProjectReferenceAssociationRow = typeof projectReferenceAssociations.$inferSelect;
 export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
 export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
+export type FrequentTermClassificationRow = typeof frequentTermClassifications.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
 export type TranscriptRevisionBatchRow = typeof transcriptRevisionBatches.$inferSelect;
 export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
