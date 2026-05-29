@@ -195,6 +195,30 @@ const simpleHiddenSettingKeys = new Set([
   "volcengine.tos.endpoint",
 ]);
 
+type LlmModelOption = {
+  value: string;
+  label: string;
+  description: string;
+};
+
+const codexOAuthModelOptions: LlmModelOption[] = [
+  {
+    value: "gpt-5.5",
+    label: "推荐 · 最稳质量",
+    description: "适合长稿精修、复杂课程整理、需要更好结构和表达一致性的任务。",
+  },
+  {
+    value: "gpt-5.4",
+    label: "均衡 · 日常整理",
+    description: "适合常规逐字稿润色、会议纪要、批量整理，质量和速度比较平衡。",
+  },
+  {
+    value: "gpt-5.4-mini",
+    label: "快速 · 草稿预处理",
+    description: "适合短稿、初稿、低风险批量预处理；速度优先，复杂改写不建议首选。",
+  },
+];
+
 const llmProviderOptions: Array<{
   value: LlmProviderKind;
   label: string;
@@ -203,6 +227,7 @@ const llmProviderOptions: Array<{
   defaultModel?: string;
   docsUrl?: string;
   requiresApiKey?: boolean;
+  modelOptions?: LlmModelOption[];
 }> = [
   {
     value: "volcengine",
@@ -243,6 +268,7 @@ const llmProviderOptions: Array<{
     defaultModel: "gpt-5.5",
     docsUrl: "https://developers.openai.com/codex/cli",
     requiresApiKey: false,
+    modelOptions: codexOAuthModelOptions,
   },
   {
     value: "custom",
@@ -1273,6 +1299,8 @@ function LlmProfileEditorDialog({
   const values = editor.values;
   const selected = llmProviderOptions.find((item) => item.value === values.providerKind) ?? llmProviderOptions[0];
   const requiresApiKey = selected.requiresApiKey !== false;
+  const modelOptions = selected.modelOptions ?? [];
+  const selectedModelOption = modelOptions.find((option) => option.value === values.model);
   const updateValues = (patch: Partial<LlmProfileFormValues>) => onChange({ ...editor, values: { ...values, ...patch } });
   const title = editor.mode === "create" ? "添加 AI 服务" : `编辑 AI 服务「${editor.profile.name}」`;
   const apiKeyPlaceholder = editor.mode === "edit" && editor.profile.apiKeyPreview ? `已保存：${editor.profile.apiKeyPreview}` : "粘贴 API Key";
@@ -1327,15 +1355,38 @@ function LlmProfileEditorDialog({
                 <p className="mt-1">ChatGPT 账号通道默认使用 gpt-5.5；gpt-5-codex 可能会被 Codex 后端拒绝。</p>
               </div>
             )}
-            <label className="block">
-              <span className="text-base font-medium">模型代码</span>
-              <input
-                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
-                value={values.model}
-                placeholder={selected.defaultModel}
-                onChange={(event) => updateValues({ model: event.target.value })}
-              />
-            </label>
+            {modelOptions.length > 0 ? (
+              <label className="block">
+                <span className="text-base font-medium">模型代码</span>
+                <select
+                  className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                  value={values.model}
+                  onChange={(event) => updateValues({ model: event.target.value })}
+                >
+                  {modelOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.value} · {option.label}
+                    </option>
+                  ))}
+                </select>
+                {selectedModelOption && (
+                  <div className="mt-2 rounded-md border border-border bg-muted/40 p-3 text-sm leading-6 text-muted-foreground">
+                    <p className="font-medium text-foreground">{selectedModelOption.label}</p>
+                    <p>{selectedModelOption.description}</p>
+                  </div>
+                )}
+              </label>
+            ) : (
+              <label className="block">
+                <span className="text-base font-medium">模型代码</span>
+                <input
+                  className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                  value={values.model}
+                  placeholder={selected.defaultModel}
+                  onChange={(event) => updateValues({ model: event.target.value })}
+                />
+              </label>
+            )}
             {values.providerKind !== "codex-oauth" && (
               <label className="block md:col-span-2">
                 <span className="text-base font-medium">接口网址</span>
@@ -1428,6 +1479,8 @@ function CodexOAuthGuide() {
       <ol className="mt-2 list-decimal space-y-1 pl-5">
         <li>先在「OpenAI 账号连接」里点击登录 OpenAI 账号。</li>
         <li>浏览器弹窗完成 ChatGPT 登录后，会自动回到本地 1455 端口。</li>
+        <li>模型下拉框里的 `gpt-5.5`、`gpt-5.4`、`gpt-5.4-mini` 已用当前 ChatGPT 账号通道实测通过。</li>
+        <li>`gpt-5.4-nano`、`gpt-5.2-codex`、`codex-mini` 暂时会被 Codex 后端拒绝，所以没有放进下拉框。</li>
         <li>这里保存的只有模型代码；OAuth token 加密保存在本机数据库。</li>
         <li>如果测试提示授权失效，断开后重新登录即可。</li>
       </ol>
