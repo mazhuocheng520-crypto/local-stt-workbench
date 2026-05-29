@@ -75,7 +75,9 @@ import {
   cleanChapterTitle,
   deriveWorkbenchProgress,
   formatOverviewParagraphs,
+  getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  OVERVIEW_VISIBLE_THRESHOLD,
   type WorkbenchSummarySectionId,
   type WorkbenchProgressStep,
 } from "./job-helpers";
@@ -2086,6 +2088,7 @@ function WorkbenchSummaryCard({
     actionItems: false,
     keyPoints: false,
   }));
+  const [overviewExpanded, setOverviewExpanded] = useState(false);
 
   useEffect(() => {
     setOpenSections((current) => {
@@ -2104,8 +2107,13 @@ function WorkbenchSummaryCard({
   };
 
   const overviewParagraphs = result?.overview ? formatOverviewParagraphs(result.overview) : [];
+  const overviewSlice = getOverviewVisibleSlice(overviewParagraphs, overviewExpanded);
   const hasContent = sections.some((section) => section.visible);
   const isRunning = revision?.status === "pending" || revision?.status === "running";
+
+  useEffect(() => {
+    setOverviewExpanded(false);
+  }, [result?.overview]);
 
   return (
     <section className={cn("rounded-lg border bg-card p-4", className)}>
@@ -2148,10 +2156,17 @@ function WorkbenchSummaryCard({
                 onToggle={() => toggleSection(section.id)}
               >
                 {section.id === "overview" && (
-                  <div className="space-y-2 text-sm leading-6">
-                    {overviewParagraphs.map((paragraph, index) => (
-                      <p key={`${paragraph}-${index}`}>{paragraph}</p>
-                    ))}
+                  <div className="space-y-3 text-sm leading-6">
+                    <div className="space-y-2">
+                      {overviewSlice.items.map((paragraph, index) => (
+                        <p key={`${paragraph}-${index}`}>{paragraph}</p>
+                      ))}
+                    </div>
+                    {overviewSlice.total > OVERVIEW_VISIBLE_THRESHOLD && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setOverviewExpanded((current) => !current)}>
+                        {overviewExpanded ? "收起 ▲" : `查看全部 ${overviewSlice.total} 段 ▼`}
+                      </Button>
+                    )}
                   </div>
                 )}
 

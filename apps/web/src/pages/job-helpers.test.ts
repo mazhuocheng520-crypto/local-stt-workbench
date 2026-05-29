@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { cleanChapterTitle, deriveWorkbenchProgress, formatOverviewParagraphs, getWorkbenchSummarySections } from "./job-helpers";
+import {
+  cleanChapterTitle,
+  deriveWorkbenchProgress,
+  formatOverviewParagraphs,
+  getOverviewVisibleSlice,
+  getWorkbenchSummarySections,
+} from "./job-helpers";
 
 describe("job page helpers", () => {
   it("removes markdown heading markers from chapter titles", () => {
@@ -12,6 +18,19 @@ describe("job page helpers", () => {
     expect(formatOverviewParagraphs("第一段。\n\n第二段。")).toEqual(["第一段。", "第二段。"]);
     expect(formatOverviewParagraphs("第一段。\n第二段。")).toEqual(["第一段。", "第二段。"]);
     expect(formatOverviewParagraphs("? 1 ???第一段。\n\n? 2 ???第二段。")).toEqual(["第一段。", "第二段。"]);
+  });
+
+  it("slices long overview paragraphs until expanded", () => {
+    const short = Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 段`);
+    expect(getOverviewVisibleSlice(short, false)).toEqual({ items: short, hasMore: false, total: 8 });
+
+    const long = Array.from({ length: 9 }, (_, index) => `第 ${index + 1} 段`);
+    expect(getOverviewVisibleSlice(long, false)).toEqual({
+      items: long.slice(0, 6),
+      hasMore: true,
+      total: 9,
+    });
+    expect(getOverviewVisibleSlice(long, true)).toEqual({ items: long, hasMore: false, total: 9 });
   });
 
   it("derives summary section visibility and default folded state", () => {

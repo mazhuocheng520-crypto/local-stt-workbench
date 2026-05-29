@@ -1,5 +1,8 @@
 import type { TranscriptJobStatus, TranscriptRevisionStatus, TranscriptSummaryResult } from "@local-stt/shared";
 
+export const OVERVIEW_VISIBLE_THRESHOLD = 8;
+export const OVERVIEW_INITIAL_LIMIT = 6;
+
 export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
 
@@ -66,6 +69,22 @@ export function formatOverviewParagraphs(overview: string) {
     .map((item) => item.trim())
     .filter(Boolean);
   return paragraphs.length > 0 ? paragraphs : [overview.trim()].filter(Boolean);
+}
+
+export function getOverviewVisibleSlice(paragraphs: string[], expanded: boolean) {
+  if (paragraphs.length <= OVERVIEW_VISIBLE_THRESHOLD || expanded) {
+    return {
+      items: paragraphs,
+      hasMore: false,
+      total: paragraphs.length,
+    };
+  }
+
+  return {
+    items: paragraphs.slice(0, OVERVIEW_INITIAL_LIMIT),
+    hasMore: true,
+    total: paragraphs.length,
+  };
 }
 
 export type WorkbenchSummarySectionId = "overview" | "chapters" | "terms" | "actionItems" | "keyPoints";
