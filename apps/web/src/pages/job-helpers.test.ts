@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { cleanChapterTitle, deriveWorkbenchProgress, formatOverviewParagraphs } from "./job-helpers";
+
+describe("job page helpers", () => {
+  it("removes markdown heading markers from chapter titles", () => {
+    expect(cleanChapterTitle("## 课程开场")).toBe("课程开场");
+    expect(cleanChapterTitle("### 1. 工具分享")).toBe("1. 工具分享");
+    expect(cleanChapterTitle("")).toBe("未命名章节");
+  });
+
+  it("keeps overview paragraphs readable", () => {
+    expect(formatOverviewParagraphs("第一段。\n\n第二段。")).toEqual(["第一段。", "第二段。"]);
+    expect(formatOverviewParagraphs("第一段。\n第二段。")).toEqual(["第一段。", "第二段。"]);
+    expect(formatOverviewParagraphs("? 1 ???第一段。\n\n? 2 ???第二段。")).toEqual(["第一段。", "第二段。"]);
+  });
+
+  it("derives the workbench progress current step", () => {
+    expect(
+      deriveWorkbenchProgress({
+        jobStatus: "running",
+        precheckStatus: null,
+        precheckBusy: false,
+        pendingDoubtCount: 0,
+        pendingFrequentCount: 0,
+        hasSucceededRevision: false,
+      }).visible
+    ).toBe(false);
+
+    const needsPrecheck = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: null,
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: false,
+    });
+    expect(needsPrecheck.steps.map((step) => step.status)).toEqual(["done", "current", "pending"]);
+    expect(needsPrecheck.steps[1]?.action).toBe("run_precheck");
+
+    const needsPending = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "succeeded",
+      precheckBusy: false,
+      pendingDoubtCount: 2,
+      pendingFrequentCount: 3,
+      hasSucceededRevision: false,
+    });
+    expect(needsPending.pendingPrecheckCount).toBe(5);
+    expect(needsPending.steps[1]?.action).toBe("open_pending");
+
+    const readyToRevise = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "succeeded",
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: false,
+    });
+    expect(readyToRevise.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(readyToRevise.steps[2]?.action).toBe("start_revision");
+  });
+});

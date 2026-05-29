@@ -188,11 +188,10 @@ describe("api routes", () => {
       url: `/api/prompt-templates/${builtIn!.id}`,
       payload: { name: "Built-in edited", description: "edited", content: "Keep original meaning." },
     });
-    expect(updateBuiltIn.statusCode).toBe(200);
-    expect(updateBuiltIn.json()).toMatchObject({ id: builtIn!.id, name: "Built-in edited", isBuiltIn: true });
+    expect(updateBuiltIn.statusCode).toBe(400);
 
     const listAfterEdit = await app.inject({ method: "GET", url: "/api/prompt-templates" });
-    expect(listAfterEdit.json<Array<{ id: string; name: string }>>()).toEqual(
+    expect(listAfterEdit.json<Array<{ id: string; name: string }>>()).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ id: builtIn!.id, name: "Built-in edited" })])
     );
 
@@ -330,9 +329,10 @@ describe("api routes", () => {
     expect(updateSegment.statusCode).toBe(200);
     expect(updateSegment.json()).toMatchObject({ id: ids.segmentId, edited: true });
 
-    const frequentTerms = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/frequent-terms?threshold=1` });
+    const frequentTerms = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/frequent-terms?threshold=1&aiFilter=false` });
     expect(frequentTerms.statusCode).toBe(200);
-    expect(Array.isArray(frequentTerms.json())).toBe(true);
+    expect(frequentTerms.json()).toMatchObject({ classifiedBy: "fallback" });
+    expect(Array.isArray(frequentTerms.json<{ items: unknown[] }>().items)).toBe(true);
 
     const batchReplace = await app.inject({
       method: "POST",
