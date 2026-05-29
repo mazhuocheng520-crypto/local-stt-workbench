@@ -1691,20 +1691,24 @@ const modeBatchInputThresholds: Record<RevisionMode, number> = {
   doubts: 15_000,
 };
 
+// 按 provider 实测响应能力 + context 真实大小放宽。
+// 流式响应已落地，只要 LLM 在吐字就不算超时，可以放大单批。
 const providerBatchInputBudgets: Record<LlmProviderKind, number> = {
-  volcengine: 12_000,
-  deepseek: 12_000,
-  kimi: 12_000,
-  openai: 12_000,
-  custom: 12_000,
+  volcengine: 12_000,    // 豆包 32k context，单批 12k 是上限
+  deepseek: 45_000,      // DeepSeek 128k + 响应最快国产模型
+  kimi: 30_000,          // Kimi 128k 但实测吐字较慢
+  openai: 45_000,        // GPT 系列 128k + 响应快
+  "codex-oauth": 30_000, // Codex 后端速度同 GPT
+  custom: 15_000,        // 自定义保守
 };
 
 const providerBatchInputThresholds: Record<LlmProviderKind, number> = {
   volcengine: 15_000,
-  deepseek: 15_000,
-  kimi: 15_000,
-  openai: 15_000,
-  custom: 15_000,
+  deepseek: 55_000,
+  kimi: 38_000,
+  openai: 55_000,
+  "codex-oauth": 38_000,
+  custom: 18_000,
 };
 
 export function getBatchLimits(providerKind: LlmProviderKind, model?: string, mode: RevisionMode = "polished") {
