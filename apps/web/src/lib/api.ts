@@ -472,6 +472,34 @@ export async function testLlmSettings(): Promise<{ ok: boolean; message?: string
   return requestJson("/api/settings/test-llm", { method: "POST" });
 }
 
+export type OpenAIOAuthStatusResponse = {
+  success: true;
+  data: {
+    connected: boolean;
+    account_id: string | null;
+  };
+};
+
+export type OpenAIOAuthAuthorizeResponse = {
+  success: true;
+  data: {
+    auth_url: string;
+    state: string;
+  };
+};
+
+export async function getOpenAIOAuthStatus(): Promise<OpenAIOAuthStatusResponse> {
+  return requestJson("/api/settings/openai-oauth/status");
+}
+
+export async function authorizeOpenAIOAuth(): Promise<OpenAIOAuthAuthorizeResponse> {
+  return requestJson("/api/settings/openai-oauth/authorize", { method: "POST" });
+}
+
+export async function disconnectOpenAIOAuth(): Promise<{ success: true }> {
+  return requestJson("/api/settings/openai-oauth/disconnect", { method: "POST" });
+}
+
 export type UpsertLlmProfileRequest = {
   name: string;
   providerKind: LlmProviderKind;

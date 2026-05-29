@@ -25,12 +25,15 @@ import {
 } from "@/lib/notification";
 import {
   clearErrorReports,
+  authorizeOpenAIOAuth,
   createLlmProfile,
   createPromptTemplate,
   deleteLlmProfile,
   deletePromptTemplate,
+  disconnectOpenAIOAuth,
   duplicatePromptTemplate,
   getMetrics,
+  getOpenAIOAuthStatus,
   getSettings,
   listLlmProfiles,
   listErrorReports,
@@ -199,6 +202,7 @@ const llmProviderOptions: Array<{
   defaultEndpoint?: string;
   defaultModel?: string;
   docsUrl?: string;
+  requiresApiKey?: boolean;
 }> = [
   {
     value: "volcengine",
@@ -232,6 +236,15 @@ const llmProviderOptions: Array<{
     docsUrl: "https://platform.openai.com/docs/api-reference",
   },
   {
+    value: "codex-oauth",
+    label: "Codex (OpenAI OAuth)",
+    description: "用 ChatGPT 账号登录，不需要在这里粘贴 API Key。",
+    defaultEndpoint: "https://chatgpt.com/backend-api/codex/responses",
+    defaultModel: "gpt-5-codex",
+    docsUrl: "https://developers.openai.com/codex/cli",
+    requiresApiKey: false,
+  },
+  {
     value: "custom",
     label: "自定义 OpenAI 兼容接口",
     description: "用于本地模型网关、代理服务或其他兼容 Chat Completions 的厂商。",
@@ -241,7 +254,7 @@ const llmProviderOptions: Array<{
 ];
 
 function normalizeLlmProviderKind(value: string | undefined): LlmProviderKind {
-  return value === "deepseek" || value === "kimi" || value === "openai" || value === "custom" ? value : "volcengine";
+  return value === "deepseek" || value === "kimi" || value === "openai" || value === "codex-oauth" || value === "custom" ? value : "volcengine";
 }
 
 type LlmProfileFormValues = {
@@ -359,8 +372,14 @@ export function SettingsPage() {
   });
 
   const saveProfileMutation = useMutation({
-    mutationFn: (editor: LlmProfileEditorState) => {
+    mutationFn: async (editor: LlmProfileEditorState) => {
       const payload = profileFormToRequest(editor.values, editor.mode);
+      if (payload.providerKind === "codex-oauth") {
+        const status = await getOpenAIOAuthStatus();
+        if (!status.data.connected) {
+          throw new Error("请先在「OpenAI 账号连接」里登录 OpenAI 账号，再保存 Codex (OpenAI OAuth) 服务。");
+        }
+      }
       return editor.mode === "create" ? createLlmProfile(payload) : updateLlmProfile(editor.profile.id, payload);
     },
     onSuccess: async (profile) => {
@@ -522,6 +541,8 @@ export function SettingsPage() {
                 onSetDefault={(profile) => setDefaultProfileMutation.mutate(profile.id)}
                 onDelete={setDeleteProfileTarget}
               />
+
+              <OpenAIOAuthSection />
 
               <UrlImportSettingsSection
                 form={form}
@@ -1019,6 +1040,95 @@ function PromptTemplatesPanel({
   );
 }
 
+function OpenAIOAuthSection() {
+  const { toast } = useToast();
+  const statusQuery = useQuery({ queryKey: ["openai-oauth-status"], queryFn: getOpenAIOAuthStatus });
+  const [connecting, setConnecting] = useState(false);
+
+  const connect = async () => {
+    setConnecting(true);
+    try {
+      const resp = await authorizeOpenAIOAuth();
+      const popup = window.open(resp.data.auth_url, "openai-oauth", "width=600,height=700");
+      if (!popup) {
+        toast({ tone: "warning", message: "浏览器拦截了登录弹窗，请允许此站点弹窗后重试。" });
+      }
+
+      const startedAt = Date.now();
+      const timer = window.setInterval(async () => {
+        if (Date.now() - startedAt > 5 * 60 * 1000) {
+          window.clearInterval(timer);
+          setConnecting(false);
+          toast({ tone: "error", message: "OpenAI 登录超时，请重试。" });
+          return;
+        }
+
+        const fresh = await statusQuery.refetch();
+        if (fresh.data?.data.connected) {
+          window.clearInterval(timer);
+          setConnecting(false);
+          popup?.close();
+          toast({ tone: "success", message: `已连接 OpenAI 账号（${fresh.data.data.account_id ?? "未知账号"}）` });
+        }
+      }, 5000);
+    } catch (error) {
+      setConnecting(false);
+      toast(toErrorToast(error, "连接 OpenAI 账号失败"));
+    }
+  };
+
+  const disconnect = async () => {
+    if (!window.confirm("确定断开 OpenAI 账号连接？")) {
+      return;
+    }
+    try {
+      await disconnectOpenAIOAuth();
+      await statusQuery.refetch();
+      toast({ tone: "success", message: "已断开 OpenAI 账号连接" });
+    } catch (error) {
+      toast(toErrorToast(error, "断开 OpenAI 账号失败"));
+    }
+  };
+
+  const connected = Boolean(statusQuery.data?.data.connected);
+  const accountId = statusQuery.data?.data.account_id;
+
+  return (
+    <SettingsSection
+      id="openai-oauth"
+      title="OpenAI 账号连接"
+      description="用 ChatGPT 账号登录，免去手动配置 API Key。连接后可在 AI 服务里选择 Codex (OpenAI OAuth)。"
+      icon={<KeyRound className="h-5 w-5" />}
+    >
+      <div className="rounded-lg border bg-background p-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={cn("h-2.5 w-2.5 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground")} />
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{connected ? "已连接" : "未连接"}</p>
+              {connected ? <p className="break-all text-xs text-muted-foreground">{accountId ?? "未知账号"}</p> : null}
+            </div>
+          </div>
+
+          {connected ? (
+            <Button type="button" variant="destructive" size="sm" onClick={disconnect}>
+              断开连接
+            </Button>
+          ) : (
+            <Button type="button" size="sm" onClick={connect} disabled={connecting || statusQuery.isLoading}>
+              <KeyRound className={cn("h-4 w-4", connecting && "animate-spin")} />
+              {connecting ? "等待登录..." : "登录 OpenAI 账号"}
+            </Button>
+          )}
+        </div>
+        <p className="mt-3 text-xs leading-5 text-muted-foreground">
+          回调固定使用 localhost:1455 端口；如果提示端口占用，请先关闭正在执行登录的 Codex CLI 或其他占用程序。
+        </p>
+      </div>
+    </SettingsSection>
+  );
+}
+
 function LlmSettingsSection({
   profiles,
   loading,
@@ -1046,7 +1156,7 @@ function LlmSettingsSection({
     <SettingsSection
       id="llm"
       title="AI 服务（可保存多套）"
-      description="可以保存 Kimi、豆包、DeepSeek、OpenAI 等多套接入信息。默认服务用于自动整理，工作台也可以临时切换。"
+      description="可以保存 Kimi、豆包、DeepSeek、OpenAI、Codex OAuth 等多套接入信息。默认服务用于自动整理，工作台也可以临时切换。"
       icon={<Sparkles className="h-5 w-5" />}
       action={
         <Button type="button" onClick={onAdd}>
@@ -1162,6 +1272,7 @@ function LlmProfileEditorDialog({
 }) {
   const values = editor.values;
   const selected = llmProviderOptions.find((item) => item.value === values.providerKind) ?? llmProviderOptions[0];
+  const requiresApiKey = selected.requiresApiKey !== false;
   const updateValues = (patch: Partial<LlmProfileFormValues>) => onChange({ ...editor, values: { ...values, ...patch } });
   const title = editor.mode === "create" ? "添加 AI 服务" : `编辑 AI 服务「${editor.profile.name}」`;
   const apiKeyPlaceholder = editor.mode === "edit" && editor.profile.apiKeyPreview ? `已保存：${editor.profile.apiKeyPreview}` : "粘贴 API Key";
@@ -1203,11 +1314,18 @@ function LlmProfileEditorDialog({
                 ))}
               </select>
             </label>
-            <label className="block">
-              <span className="text-base font-medium">接入密码</span>
-              <SecretInput value={values.apiKey} placeholder={apiKeyPlaceholder} onChange={(apiKey) => updateValues({ apiKey })} />
-              {editor.mode === "edit" && <p className="mt-1.5 text-sm text-muted-foreground">不填会保留原来的密码。</p>}
-            </label>
+            {requiresApiKey ? (
+              <label className="block">
+                <span className="text-base font-medium">接入密码</span>
+                <SecretInput value={values.apiKey} placeholder={apiKeyPlaceholder} onChange={(apiKey) => updateValues({ apiKey })} />
+                {editor.mode === "edit" && <p className="mt-1.5 text-sm text-muted-foreground">不填会保留原来的密码。</p>}
+              </label>
+            ) : (
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
+                <p className="font-medium">不需要填写接入密码</p>
+                <p className="mt-1">先在下方「OpenAI 账号连接」里登录账号；这里不会保存 API Key。</p>
+              </div>
+            )}
             <label className="block">
               <span className="text-base font-medium">模型代码</span>
               <input
@@ -1217,15 +1335,17 @@ function LlmProfileEditorDialog({
                 onChange={(event) => updateValues({ model: event.target.value })}
               />
             </label>
-            <label className="block md:col-span-2">
-              <span className="text-base font-medium">接口网址</span>
-              <input
-                className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
-                value={values.endpoint}
-                placeholder={selected.defaultEndpoint}
-                onChange={(event) => updateValues({ endpoint: event.target.value })}
-              />
-            </label>
+            {values.providerKind !== "codex-oauth" && (
+              <label className="block md:col-span-2">
+                <span className="text-base font-medium">接口网址</span>
+                <input
+                  className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-base outline-none transition focus:ring-2 focus:ring-primary/40"
+                  value={values.endpoint}
+                  placeholder={selected.defaultEndpoint}
+                  onChange={(event) => updateValues({ endpoint: event.target.value })}
+                />
+              </label>
+            )}
             {values.providerKind === "volcengine" && (
               <label className="flex items-center gap-2 text-base">
                 <input
@@ -1258,6 +1378,7 @@ function LlmProfileEditorDialog({
           </div>
 
           {values.providerKind === "openai" && <OpenAICodexGuide />}
+          {values.providerKind === "codex-oauth" && <CodexOAuthGuide />}
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
             {selected.docsUrl && (
@@ -1299,6 +1420,21 @@ function OpenAICodexGuide() {
   );
 }
 
+function CodexOAuthGuide() {
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
+      <p className="text-base font-semibold">使用 OpenAI 账号连接</p>
+      <ol className="mt-2 list-decimal space-y-1 pl-5">
+        <li>先在「OpenAI 账号连接」里点击登录 OpenAI 账号。</li>
+        <li>浏览器弹窗完成 ChatGPT 登录后，会自动回到本地 1455 端口。</li>
+        <li>这里保存的只有模型代码；OAuth token 加密保存在本机数据库。</li>
+        <li>如果测试提示授权失效，断开后重新登录即可。</li>
+      </ol>
+      <p className="mt-2">不要把 ChatGPT 网页 token 粘进接入密码；这个选项走本软件内置 OAuth 流程。</p>
+    </div>
+  );
+}
+
 function emptyLlmProfileForm(providerKind: LlmProviderKind = "volcengine"): LlmProfileFormValues {
   return {
     name: "",
@@ -1336,7 +1472,7 @@ function profileFormToRequest(values: LlmProfileFormValues, mode: "create" | "ed
   return {
     name: values.name.trim(),
     providerKind: values.providerKind,
-    apiKey: values.apiKey.trim() || (mode === "create" ? "" : undefined),
+    apiKey: values.providerKind === "codex-oauth" ? "" : values.apiKey.trim() || (mode === "create" ? "" : undefined),
     endpoint: values.endpoint.trim(),
     model: values.model.trim(),
     thinkingEnabled: values.providerKind === "volcengine" ? values.thinkingEnabled : undefined,
