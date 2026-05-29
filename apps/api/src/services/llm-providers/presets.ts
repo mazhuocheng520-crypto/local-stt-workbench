@@ -8,6 +8,9 @@ export type LlmProviderPreset = {
   maxContextTokens: number;
 };
 
+export const CODEX_OAUTH_DEFAULT_MODEL = "gpt-5.5";
+export const CODEX_OAUTH_LEGACY_API_MODEL = "gpt-5-codex";
+
 export const PROVIDER_PRESETS: Record<LlmProviderKind, LlmProviderPreset> = {
   volcengine: {
     label: "豆包（火山引擎）",
@@ -40,7 +43,7 @@ export const PROVIDER_PRESETS: Record<LlmProviderKind, LlmProviderPreset> = {
   "codex-oauth": {
     label: "Codex (OpenAI OAuth)",
     defaultEndpoint: "https://chatgpt.com/backend-api/codex/responses",
-    defaultModel: "gpt-5-codex",
+    defaultModel: CODEX_OAUTH_DEFAULT_MODEL,
     docsUrl: "https://developers.openai.com/codex/cli",
     maxContextTokens: 200_000,
   },
@@ -61,6 +64,14 @@ export function normalizeLlmProviderKind(value: string | null | undefined): LlmP
 
 export function getProviderPreset(kind: LlmProviderKind) {
   return PROVIDER_PRESETS[kind] ?? null;
+}
+
+export function normalizeLlmProviderModel(kind: LlmProviderKind, value: string | null | undefined, fallback = PROVIDER_PRESETS[kind].defaultModel) {
+  const model = value?.trim() ?? "";
+  if (kind === "codex-oauth" && model === CODEX_OAUTH_LEGACY_API_MODEL) {
+    return CODEX_OAUTH_DEFAULT_MODEL;
+  }
+  return model || fallback;
 }
 
 export function getProviderMaxContextTokens(kind: LlmProviderKind, model?: string) {

@@ -57,8 +57,9 @@ npm install -g @openai/codex
 4. 登录完成后会回到本机 `localhost:1455` 回调页，设置页会自动显示 `已连接`。
 5. 回到 `AI 服务（可保存多套）`，添加服务商 `Codex (OpenAI OAuth)`。
 6. 不需要填 `接入密码`，也不需要填接口网址；只保留模型代码即可。
-7. 默认接口网址是 `https://chatgpt.com/backend-api/codex/responses`，默认模型是 `gpt-5-codex`。
-8. 如果测试连接提示授权失效，先在 `OpenAI 账号连接` 里断开，再重新登录。
+7. 默认接口网址是 `https://chatgpt.com/backend-api/codex/responses`，默认模型是 `gpt-5.5`。
+8. 如果测试连接提示 `gpt-5-codex` 不支持，这是 ChatGPT 账号通道的模型白名单限制；把模型代码改回 `gpt-5.5` 再测试。
+9. 如果测试连接提示授权失效，先在 `OpenAI 账号连接` 里断开，再重新登录。
 
 OAuth token 会加密保存在本机 SQLite 数据库的 `oauth_credentials` 表里。回调端口固定是 `1455`；如果提示端口占用，请先关闭正在执行登录的 Codex CLI 或其他占用 1455 的程序。
 

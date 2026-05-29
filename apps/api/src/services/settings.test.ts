@@ -122,7 +122,19 @@ describe("settings credential helpers", () => {
       creds: {
         apiKey: "",
         endpoint: "https://chatgpt.com/backend-api/codex/responses",
-        model: "gpt-5-codex",
+        model: "gpt-5.5",
+      },
+    });
+
+    expect(
+      buildLlmCredentialsForActive({
+        "llm.active": "codex-oauth",
+        "codex-oauth.model": "gpt-5-codex",
+      })
+    ).toMatchObject({
+      kind: "codex-oauth",
+      creds: {
+        model: "gpt-5.5",
       },
     });
 
@@ -158,7 +170,7 @@ describe("settings credential helpers", () => {
         buildLlmCredentialsForActive({
           "llm.active": "codex-oauth",
           "codex-oauth.endpoint": "https://chatgpt.com/backend-api/codex/responses",
-          "codex-oauth.model": "gpt-5-codex",
+          "codex-oauth.model": "gpt-5.5",
         })
       )
     ).toEqual([]);

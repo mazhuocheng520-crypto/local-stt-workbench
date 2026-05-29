@@ -53,7 +53,7 @@ describe("llm profile service", () => {
       hasApiKey: false,
       apiKeyPreview: "",
       endpoint: "https://chatgpt.com/backend-api/codex/responses",
-      model: "gpt-5-codex",
+      model: "gpt-5.5",
     });
     expect(service.listLlmProfiles().filter((item) => item.isDefault)).toHaveLength(1);
 
@@ -80,7 +80,7 @@ describe("llm profile service", () => {
       creds: {
         apiKey: "",
         endpoint: "https://chatgpt.com/backend-api/codex/responses",
-        model: "gpt-5-codex",
+        model: "gpt-5.5",
       },
     });
 

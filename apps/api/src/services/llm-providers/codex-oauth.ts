@@ -52,15 +52,15 @@ export class CodexOAuthProvider implements LLMProvider<OpenAICompatibleCredentia
 
   async generate(creds: OpenAICompatibleCredentials, options: LlmGenerateOptions): Promise<LlmGenerateResult> {
     validateCodexCredentials(creds);
-    const baseBody = buildResponsesBody(creds, options, false);
+    const baseBody = buildResponsesBody(creds, options, true);
 
     if (!options.jsonMode) {
-      return this.postResponses(creds, baseBody, options.log);
+      return this.postResponsesStream(creds, baseBody, () => {});
     }
 
     const jsonObjectBody = withResponsesTextFormat(baseBody, { type: "json_object" });
     if (!options.jsonSchema) {
-      return this.postResponses(creds, jsonObjectBody, options.log);
+      return this.postResponsesStream(creds, jsonObjectBody, () => {});
     }
 
     const schemaBody = withResponsesTextFormat(baseBody, {
@@ -71,12 +71,12 @@ export class CodexOAuthProvider implements LLMProvider<OpenAICompatibleCredentia
     });
 
     try {
-      return await this.postResponses(creds, schemaBody, options.log);
+      return await this.postResponsesStream(creds, schemaBody, () => {});
     } catch (error) {
       if (!isSchemaFallbackError(error)) {
         throw error;
       }
-      return this.postResponses(creds, jsonObjectBody, options.log);
+      return this.postResponsesStream(creds, jsonObjectBody, () => {});
     }
   }
 
@@ -258,21 +258,16 @@ function validateCodexCredentials(creds: OpenAICompatibleCredentials) {
 }
 
 function buildResponsesBody(creds: OpenAICompatibleCredentials, options: LlmGenerateOptions, stream: boolean) {
-  const maxTokens = Math.min(Math.max(options.maxTokens ?? 4000, 1), 32000);
   return {
     model: creds.model,
+    instructions: appendPersonalMemoryToSystemPrompt(options.systemPrompt),
     input: [
-      {
-        role: "system",
-        content: [{ type: "input_text", text: appendPersonalMemoryToSystemPrompt(options.systemPrompt) }],
-      },
       {
         role: "user",
         content: [{ type: "input_text", text: options.userMessage }],
       },
     ],
-    temperature: options.temperature ?? 0.1,
-    max_output_tokens: maxTokens,
+    store: false,
     ...(stream ? { stream: true } : {}),
   };
 }

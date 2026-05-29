@@ -11,19 +11,24 @@ import type { OpenAICompatibleCredentials } from "./openai-compatible.js";
 const creds: OpenAICompatibleCredentials = {
   apiKey: "",
   endpoint: "https://chatgpt.com/backend-api/codex/responses",
-  model: "gpt-5-codex",
+  model: "gpt-5.5",
 };
 
 function okResponse(content: string) {
   return new Response(
-    JSON.stringify({
-      output: [{ type: "message", content: [{ type: "output_text", text: content }] }],
-      usage: {
-        input_tokens: 11,
-        output_tokens: 7,
-        total_tokens: 18,
-      },
-    }),
+    [
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: content })}\n\n`,
+      `data: ${JSON.stringify({
+        type: "response.completed",
+        response: {
+          usage: {
+            input_tokens: 11,
+            output_tokens: 7,
+            total_tokens: 18,
+          },
+        },
+      })}\n\n`,
+    ].join(""),
     { status: 200 }
   );
 }
@@ -87,18 +92,16 @@ describe("CodexOAuthProvider", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe(creds.endpoint);
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
       "Content-Type": "application/json",
-      Accept: "application/json",
+      Accept: "text/event-stream",
       Authorization: "Bearer oauth-access-token",
       "OpenAI-Beta": "responses=v1",
     });
     expect(bodyAt(fetchMock, 0)).toMatchObject({
-      model: "gpt-5-codex",
-      input: [
-        { role: "system", content: [{ type: "input_text", text: expect.stringContaining("system") }] },
-        { role: "user", content: [{ type: "input_text", text: "user" }] },
-      ],
-      temperature: 0.2,
-      max_output_tokens: 999,
+      model: "gpt-5.5",
+      instructions: expect.stringContaining("system"),
+      input: [{ role: "user", content: [{ type: "input_text", text: "user" }] }],
+      store: false,
+      stream: true,
       text: {
         format: {
           type: "json_schema",

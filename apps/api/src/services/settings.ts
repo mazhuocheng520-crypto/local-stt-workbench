@@ -8,7 +8,7 @@ import {
   encryptCredentialValue,
 } from "./credential-crypto.js";
 import type { OpenAICompatibleCredentials } from "./llm-providers/openai-compatible.js";
-import { PROVIDER_PRESETS, normalizeLlmProviderKind, type LlmProviderKind } from "./llm-providers/presets.js";
+import { PROVIDER_PRESETS, normalizeLlmProviderKind, normalizeLlmProviderModel, type LlmProviderKind } from "./llm-providers/presets.js";
 
 export type SettingsMap = Record<string, string>;
 export type VolcengineCredentials = ReturnType<typeof buildTranscriptCredentials>;
@@ -164,7 +164,7 @@ export function buildLlmCredentialsForActive(settings = readEffectiveSettings())
     creds: {
       apiKey: settings[`${kind}.apiKey`] ?? "",
       endpoint: settings[`${kind}.endpoint`] || preset.defaultEndpoint,
-      model: settings[`${kind}.model`] || preset.defaultModel,
+      model: normalizeLlmProviderModel(kind, settings[`${kind}.model`], preset.defaultModel),
     },
   };
 }

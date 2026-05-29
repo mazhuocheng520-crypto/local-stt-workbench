@@ -10,7 +10,7 @@ import {
   isEncryptedCredentialValue,
 } from "./credential-crypto.js";
 import type { OpenAICompatibleCredentials } from "./llm-providers/openai-compatible.js";
-import { PROVIDER_PRESETS, normalizeLlmProviderKind, type LlmProviderKind } from "./llm-providers/presets.js";
+import { PROVIDER_PRESETS, normalizeLlmProviderKind, normalizeLlmProviderModel, type LlmProviderKind } from "./llm-providers/presets.js";
 import { resolveLlmProvider } from "./llm-providers/registry.js";
 import {
   buildLlmCredentialsForActive,
@@ -319,7 +319,7 @@ function normalizeCredentials(input: Pick<LlmProfileInput, "providerKind" | "api
   const preset = PROVIDER_PRESETS[kind];
   const apiKey = kind === "codex-oauth" ? "" : normalizeSecret(input.apiKey, existing?.apiKey ?? "");
   const endpoint = normalizeField(input.endpoint, existing?.endpoint ?? preset.defaultEndpoint);
-  const model = normalizeField(input.model, existing?.model ?? preset.defaultModel);
+  const model = normalizeLlmProviderModel(kind, normalizeField(input.model, existing?.model ?? preset.defaultModel), preset.defaultModel);
   return {
     apiKey,
     endpoint,
@@ -358,7 +358,7 @@ function decodeCredentials(value: string, providerKind: LlmProviderKind): LlmPro
     return {
       apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
       endpoint: typeof parsed.endpoint === "string" ? parsed.endpoint : preset.defaultEndpoint,
-      model: typeof parsed.model === "string" ? parsed.model : preset.defaultModel,
+      model: normalizeLlmProviderModel(providerKind, typeof parsed.model === "string" ? parsed.model : preset.defaultModel, preset.defaultModel),
       thinkingEnabled: Boolean(parsed.thinkingEnabled),
     };
   } catch {

@@ -240,7 +240,7 @@ const llmProviderOptions: Array<{
     label: "Codex (OpenAI OAuth)",
     description: "用 ChatGPT 账号登录，不需要在这里粘贴 API Key。",
     defaultEndpoint: "https://chatgpt.com/backend-api/codex/responses",
-    defaultModel: "gpt-5-codex",
+    defaultModel: "gpt-5.5",
     docsUrl: "https://developers.openai.com/codex/cli",
     requiresApiKey: false,
   },
@@ -1324,6 +1324,7 @@ function LlmProfileEditorDialog({
               <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm leading-6 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
                 <p className="font-medium">不需要填写接入密码</p>
                 <p className="mt-1">先在下方「OpenAI 账号连接」里登录账号；这里不会保存 API Key。</p>
+                <p className="mt-1">ChatGPT 账号通道默认使用 gpt-5.5；gpt-5-codex 可能会被 Codex 后端拒绝。</p>
               </div>
             )}
             <label className="block">
