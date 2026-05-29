@@ -34,7 +34,9 @@ API Key 只保存在本机数据库里。列表页只显示脱敏结果，不会
 
 ## 4. OpenAI / Codex 订阅用户怎么处理
 
-合规路径是：只用 OpenAI 官方 CLI 和 OpenAI 官方 API Key，不要用 ChatGPT 网页 token。
+现在有两条路径：`OpenAI` 用官方 API Key；`Codex (OpenAI OAuth)` 在本软件里用 ChatGPT 账号登录。不要把 ChatGPT 网页 token 粘贴到 API Key 输入框里。
+
+### 路径 A：OpenAI API Key
 
 1. 终端运行：
 
@@ -42,24 +44,25 @@ API Key 只保存在本机数据库里。列表页只显示脱敏结果，不会
 npm install -g @openai/codex
 ```
 
-2. 登录 Codex：
+2. 到 `https://platform.openai.com/api-keys` 创建 `sk-...` API Key。
+3. 在本软件里添加 AI 服务，服务商选 `OpenAI（GPT-4o 等）`。
+4. 把 API Key 粘到 `接入密码`，确认 `接口网址` 是 `https://api.openai.com/v1/chat/completions`。
+5. 点 `测试连接`，通过后保存。
 
-```bash
-codex login
-```
+### 路径 B：Codex (OpenAI OAuth)
 
-如果你的 CLI 不识别这个命令，试：
+1. 打开设置页，找到 `OpenAI 账号连接`。
+2. 点 `登录 OpenAI 账号`。
+3. 浏览器弹窗打开后，用 ChatGPT 账号完成登录。
+4. 登录完成后会回到本机 `localhost:1455` 回调页，设置页会自动显示 `已连接`。
+5. 回到 `AI 服务（可保存多套）`，添加服务商 `Codex (OpenAI OAuth)`。
+6. 不需要填 `接入密码`，也不需要填接口网址；只保留模型代码即可。
+7. 默认接口网址是 `https://chatgpt.com/backend-api/codex/responses`，默认模型是 `gpt-5-codex`。
+8. 如果测试连接提示授权失效，先在 `OpenAI 账号连接` 里断开，再重新登录。
 
-```bash
-codex --login
-```
+OAuth token 会加密保存在本机 SQLite 数据库的 `oauth_credentials` 表里。回调端口固定是 `1455`；如果提示端口占用，请先关闭正在执行登录的 Codex CLI 或其他占用 1455 的程序。
 
-3. 浏览器弹出后，用 ChatGPT 账号登录。
-4. 登录后到 OpenAI 账户页面查看是否有可用额度。符合条件的 Plus 用户可领 $5 API credit，Pro 用户可领 $50；实际以账号页面显示为准。
-5. 领取通常要求订阅超过 7 天，并且 API 组织里有默认付款方式；促销期限和过期时间以 OpenAI 页面为准。
-6. 只有当 `https://platform.openai.com/api-keys` 能创建 `sk-...` API Key，并且账户里有可用 API 余额时，才把 key 粘到本软件的 `接入密码`。
-
-注意：ChatGPT 订阅本身不能直接当第三方 API 用。Codex 专用额度也不一定等于普通 API 余额。
+注意：`OpenAI` API Key 和 `Codex (OpenAI OAuth)` 是两套不同路径，额度、权限和可用模型可能不同。不要把 ChatGPT 网页登录 token 当 API Key 使用。
 
 ## 5. 常见错误
 
