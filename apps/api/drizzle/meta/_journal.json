@@ -99,6 +99,13 @@
       "when": 1780020100000,
       "tag": "0013_revision_batches",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1780100000000,
+      "tag": "0014_oauth_credentials",
+      "breakpoints": true
     }
   ]
 }

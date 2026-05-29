@@ -159,6 +159,17 @@ export const appSettings = sqliteTable("app_settings", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const oauthCredentials = sqliteTable("oauth_credentials", {
+  provider: text("provider").primaryKey(),
+  accountId: text("account_id").notNull(),
+  accessToken: text("access_token").notNull(),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  expiresAt: text("expires_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const personalMemories = sqliteTable("personal_memories", {
   id: text("id").primaryKey().default("singleton"),
   content: text("content").notNull().default(""),
@@ -611,3 +622,4 @@ export type ProjectDictionaryAssociationRow = typeof projectDictionaryAssociatio
 export type DictEntryRow = typeof dictEntries.$inferSelect;
 export type ErrorCorrectionRow = typeof errorCorrections.$inferSelect;
 export type ErrorReportRow = typeof errorReports.$inferSelect;
+export type OAuthCredentialRow = typeof oauthCredentials.$inferSelect;
