@@ -55,6 +55,8 @@ export const settingDefinitions: SettingDefinition[] = [
   { key: "openai.apiKey", env: "OPENAI_API_KEY", sensitive: true },
   { key: "openai.endpoint", env: "OPENAI_ENDPOINT", defaultValue: PROVIDER_PRESETS.openai.defaultEndpoint },
   { key: "openai.model", env: "OPENAI_MODEL", defaultValue: PROVIDER_PRESETS.openai.defaultModel },
+  { key: "codex-oauth.endpoint", env: "CODEX_OAUTH_ENDPOINT", defaultValue: PROVIDER_PRESETS["codex-oauth"].defaultEndpoint },
+  { key: "codex-oauth.model", env: "CODEX_OAUTH_MODEL", defaultValue: PROVIDER_PRESETS["codex-oauth"].defaultModel },
   { key: "custom.apiKey", env: "CUSTOM_LLM_API_KEY", sensitive: true },
   { key: "custom.endpoint", env: "CUSTOM_LLM_ENDPOINT", defaultValue: PROVIDER_PRESETS.custom.defaultEndpoint },
   { key: "custom.model", env: "CUSTOM_LLM_MODEL", defaultValue: PROVIDER_PRESETS.custom.defaultModel },
@@ -180,6 +182,15 @@ export function validateLlmCredentials(creds: VolcengineLlmCredentials) {
 export function validateLlmCredentialsForActive(input: ActiveLlmCredentials) {
   if (input.kind === "volcengine") {
     return validateLlmCredentials(input.creds);
+  }
+
+  if (input.kind === "codex-oauth") {
+    const missing = [
+      [`${input.kind}.endpoint`, input.creds.endpoint],
+      [`${input.kind}.model`, input.creds.model],
+    ].filter(([, value]) => !value);
+
+    return missing.map(([key]) => key);
   }
 
   const missing = [

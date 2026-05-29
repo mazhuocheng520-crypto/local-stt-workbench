@@ -16,7 +16,7 @@ const idParamsSchema = z.object({
   id: z.string().uuid(),
 });
 
-const providerKindSchema = z.enum(["volcengine", "deepseek", "kimi", "openai", "custom"]);
+const providerKindSchema = z.enum(["volcengine", "deepseek", "kimi", "openai", "codex-oauth", "custom"]);
 
 const createProfileSchema = z.object({
   name: z.string().min(1).max(80),

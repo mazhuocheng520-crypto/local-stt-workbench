@@ -1,4 +1,4 @@
-export type LlmProviderKind = "volcengine" | "deepseek" | "kimi" | "openai" | "custom";
+export type LlmProviderKind = "volcengine" | "deepseek" | "kimi" | "openai" | "codex-oauth" | "custom";
 
 export type LlmProviderPreset = {
   label: string;
@@ -37,6 +37,13 @@ export const PROVIDER_PRESETS: Record<LlmProviderKind, LlmProviderPreset> = {
     docsUrl: "https://platform.openai.com/docs/api-reference",
     maxContextTokens: 128_000,
   },
+  "codex-oauth": {
+    label: "Codex (OpenAI OAuth)",
+    defaultEndpoint: "https://chatgpt.com/backend-api/codex/responses",
+    defaultModel: "gpt-5-codex",
+    docsUrl: "https://developers.openai.com/codex/cli",
+    maxContextTokens: 200_000,
+  },
   custom: {
     label: "自定义 OpenAI 兼容",
     defaultEndpoint: "",
@@ -47,7 +54,7 @@ export const PROVIDER_PRESETS: Record<LlmProviderKind, LlmProviderPreset> = {
 };
 
 export function normalizeLlmProviderKind(value: string | null | undefined): LlmProviderKind {
-  return value === "volcengine" || value === "deepseek" || value === "kimi" || value === "openai" || value === "custom"
+  return value === "volcengine" || value === "deepseek" || value === "kimi" || value === "openai" || value === "codex-oauth" || value === "custom"
     ? value
     : "volcengine";
 }

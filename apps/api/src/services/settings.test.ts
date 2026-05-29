@@ -69,7 +69,7 @@ describe("settings credential helpers", () => {
     expect(validateLlmCredentials(buildLlmCredentials({ "volcengine.llm.apiKey": "" }))).toContain("volcengine.llm.apiKey");
   });
 
-  it("按 active provider 解析 DeepSeek、Kimi、OpenAI 和自定义配置", () => {
+  it("按 active provider 解析 DeepSeek、Kimi、OpenAI、Codex OAuth 和自定义配置", () => {
     expect(
       buildLlmCredentialsForActive({
         "llm.active": "deepseek",
@@ -115,6 +115,19 @@ describe("settings credential helpers", () => {
 
     expect(
       buildLlmCredentialsForActive({
+        "llm.active": "codex-oauth",
+      })
+    ).toMatchObject({
+      kind: "codex-oauth",
+      creds: {
+        apiKey: "",
+        endpoint: "https://chatgpt.com/backend-api/codex/responses",
+        model: "gpt-5-codex",
+      },
+    });
+
+    expect(
+      buildLlmCredentialsForActive({
         "llm.active": "custom",
         "custom.apiKey": "custom-key",
         "custom.endpoint": "http://127.0.0.1:11434/v1/chat/completions",
@@ -139,6 +152,16 @@ describe("settings credential helpers", () => {
         })
       )
     ).toEqual(["deepseek.apiKey"]);
+
+    expect(
+      validateLlmCredentialsForActive(
+        buildLlmCredentialsForActive({
+          "llm.active": "codex-oauth",
+          "codex-oauth.endpoint": "https://chatgpt.com/backend-api/codex/responses",
+          "codex-oauth.model": "gpt-5-codex",
+        })
+      )
+    ).toEqual([]);
 
     expect(
       validateLlmCredentialsForActive(

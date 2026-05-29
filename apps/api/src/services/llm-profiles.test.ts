@@ -41,6 +41,22 @@ describe("llm profile service", () => {
     expect(openai.isDefault).toBe(true);
     expect(service.listLlmProfiles().filter((item) => item.isDefault)).toHaveLength(1);
 
+    const codex = service.createLlmProfile({
+      name: "Codex OAuth",
+      providerKind: "codex-oauth",
+      isDefault: true,
+    });
+    expect(codex).toMatchObject({
+      name: "Codex OAuth",
+      providerKind: "codex-oauth",
+      isDefault: true,
+      hasApiKey: false,
+      apiKeyPreview: "",
+      endpoint: "https://chatgpt.com/backend-api/codex/responses",
+      model: "gpt-5-codex",
+    });
+    expect(service.listLlmProfiles().filter((item) => item.isDefault)).toHaveLength(1);
+
     const updated = service.updateLlmProfile(kimi.id, { name: "Kimi 长稿 128K", notes: "长音频优先" });
     expect(updated).toMatchObject({ name: "Kimi 长稿 128K", notes: "长音频优先" });
 
@@ -56,12 +72,26 @@ describe("llm profile service", () => {
       },
     });
 
-    expect(() => service.deleteLlmProfile(openai.id)).toThrow("默认 AI 服务不能直接删除");
+    const resolvedCodex = service.buildLlmCredentialsForProfile(codex.id);
+    expect(resolvedCodex).toMatchObject({
+      kind: "codex-oauth",
+      profileId: codex.id,
+      profileLabel: "Codex OAuth",
+      creds: {
+        apiKey: "",
+        endpoint: "https://chatgpt.com/backend-api/codex/responses",
+        model: "gpt-5-codex",
+      },
+    });
+
+    expect(() => service.deleteLlmProfile(codex.id)).toThrow("默认 AI 服务不能直接删除");
     service.setDefaultLlmProfile(kimi.id);
     expect(service.listLlmProfiles().filter((item) => item.isDefault)).toEqual([
       expect.objectContaining({ id: kimi.id }),
     ]);
     service.deleteLlmProfile(openai.id);
     expect(service.listLlmProfiles().map((item) => item.id)).not.toContain(openai.id);
+    service.deleteLlmProfile(codex.id);
+    expect(service.listLlmProfiles().map((item) => item.id)).not.toContain(codex.id);
   });
 });

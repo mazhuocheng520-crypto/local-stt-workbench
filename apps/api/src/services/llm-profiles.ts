@@ -211,7 +211,7 @@ export async function testLlmProfileDraft(input: LlmProfileInput) {
       : {
           kind,
           creds: {
-            apiKey: credentials.apiKey,
+            apiKey: kind === "codex-oauth" ? "" : credentials.apiKey,
             endpoint: credentials.endpoint,
             model: credentials.model,
           },
@@ -250,7 +250,7 @@ export function buildLlmCredentialsForProfile(profileId?: string | null): Resolv
     return {
       kind,
       creds: {
-        apiKey: credentials.apiKey,
+        apiKey: kind === "codex-oauth" ? "" : credentials.apiKey,
         endpoint: credentials.endpoint,
         model: credentials.model,
       },
@@ -317,7 +317,7 @@ function normalizeNotes(value: string | null | undefined) {
 function normalizeCredentials(input: Pick<LlmProfileInput, "providerKind" | "apiKey" | "endpoint" | "model" | "thinkingEnabled">, existing?: LlmProfileCredentials) {
   const kind = normalizeLlmProviderKind(input.providerKind);
   const preset = PROVIDER_PRESETS[kind];
-  const apiKey = normalizeSecret(input.apiKey, existing?.apiKey ?? "");
+  const apiKey = kind === "codex-oauth" ? "" : normalizeSecret(input.apiKey, existing?.apiKey ?? "");
   const endpoint = normalizeField(input.endpoint, existing?.endpoint ?? preset.defaultEndpoint);
   const model = normalizeField(input.model, existing?.model ?? preset.defaultModel);
   return {
