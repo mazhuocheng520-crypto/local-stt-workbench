@@ -284,22 +284,29 @@ export async function getFrequentTerms(
   const threshold = options.threshold ?? 8;
   const candidates = getFrequentTermCandidates(jobId, threshold);
   if (options.aiFilter === false) {
+    const items = filterContainedFrequentTermSubstrings(candidates);
     return {
-      items: candidates,
+      items,
       classifiedBy: "fallback",
       model: null,
       candidateCount: candidates.length,
-      filteredCount: 0,
+      filteredCount: candidates.length - items.length,
     };
   }
 
   const sourceText = getJobSegments(jobId).map(segmentText).join("\n");
-  return filterFrequentTermsWithAi({
+  const result = await filterFrequentTermsWithAi({
     jobId,
     candidates,
     sourceText,
     profileId: null,
   });
+  const items = filterContainedFrequentTermSubstrings(result.items);
+  return {
+    ...result,
+    items,
+    filteredCount: result.filteredCount + (result.items.length - items.length),
+  };
 }
 
 export function getFrequentTermCandidates(jobId: string, threshold = 8) {
@@ -361,6 +368,57 @@ export function getFrequentTermCandidates(jobId: string, threshold = 8) {
       firstSegmentIdx: value.firstSegmentIdx,
       occurrences: value.occurrences,
     }));
+}
+
+type FrequentTermWithPositionOccurrences = {
+  term: string;
+  occurrences: Array<{
+    segmentId: string;
+    termStart: number;
+    termEnd: number;
+  }>;
+};
+
+function filterContainedFrequentTermSubstrings<T extends FrequentTermWithPositionOccurrences>(items: T[]) {
+  const kept: T[] = [];
+  const removedTerms = new Set<string>();
+  const byLengthDesc = [...items].sort(
+    (a, b) => Array.from(b.term).length - Array.from(a.term).length || a.term.localeCompare(b.term, "zh-CN")
+  );
+
+  for (const item of byLengthDesc) {
+    if (isFullyCoveredByLongerTerm(item, kept)) {
+      removedTerms.add(item.term);
+      continue;
+    }
+    kept.push(item);
+  }
+
+  return items.filter((item) => !removedTerms.has(item.term));
+}
+
+function isFullyCoveredByLongerTerm(
+  item: FrequentTermWithPositionOccurrences,
+  longerItems: FrequentTermWithPositionOccurrences[]
+) {
+  const itemLength = Array.from(item.term).length;
+  if (item.occurrences.length === 0) {
+    return false;
+  }
+
+  return item.occurrences.every((occurrence) =>
+    longerItems.some((longerItem) => {
+      if (Array.from(longerItem.term).length <= itemLength) {
+        return false;
+      }
+      return longerItem.occurrences.some(
+        (longerOccurrence) =>
+          longerOccurrence.segmentId === occurrence.segmentId &&
+          longerOccurrence.termStart <= occurrence.termStart &&
+          occurrence.termEnd <= longerOccurrence.termEnd
+      );
+    })
+  );
 }
 
 export function batchReplaceTranscriptTerm(jobId: string, from: string, to: string) {
@@ -1233,6 +1291,8 @@ function normalizeTranscriptionError(error: unknown) {
 
 export const __transcriptionTestInternals = {
   buildRawResultJson,
+  extractNgramsWithPositions,
+  filterContainedFrequentTermSubstrings,
   formatSpeakerId,
   normalizeTranscriptionError,
   parseChapters,
