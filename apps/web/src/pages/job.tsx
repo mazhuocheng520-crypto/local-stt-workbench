@@ -78,6 +78,8 @@ import {
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
   OVERVIEW_VISIBLE_THRESHOLD,
+  shouldScrollToRevisionResult,
+  type RevisionStatusSnapshot,
   type WorkbenchSummarySectionId,
   type WorkbenchProgressStep,
 } from "./job-helpers";
@@ -248,9 +250,12 @@ export function JobPage() {
   const displayMode = useDisplayMode();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const aiRevisionSectionRef = useRef<HTMLElement | null>(null);
   const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const lastAutoScrollIndex = useRef(-1);
   const autoScrollPausedUntil = useRef(0);
+  const previousRevisionStatusesRef = useRef<RevisionStatusSnapshot[]>([]);
+  const handledRevisionDoneIdRef = useRef<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
@@ -456,6 +461,39 @@ export function JobPage() {
       source?.close();
     };
   }, [id, jobQuery.data?.mediaName, queryClient, selectedRevisionId, selectedRevisionStatus]);
+
+  useEffect(() => {
+    const currentRevisions = revisionsQuery.data ?? [];
+    const nextStatuses = currentRevisions.map((revision) => ({
+      id: revision.id,
+      mode: revision.mode,
+      status: revision.status,
+    }));
+    const previousStatuses = previousRevisionStatusesRef.current;
+    const completedRevision = currentRevisions.find(
+      (revision) =>
+        revision.mode === selectedAiMode &&
+        revision.status === "succeeded" &&
+        previousStatuses.some(
+          (previous) =>
+            previous.id === revision.id &&
+            previous.mode === revision.mode &&
+            (previous.status === "pending" || previous.status === "running")
+        )
+    );
+
+    if (completedRevision && handledRevisionDoneIdRef.current !== completedRevision.id) {
+      handledRevisionDoneIdRef.current = completedRevision.id;
+      if (completedRevision.mode === "summary") {
+        toast({ tone: "success", message: "全文总结已完成" });
+      } else if (shouldScrollToRevisionResult(previousStatuses, nextStatuses, completedRevision.mode)) {
+        aiRevisionSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        toast({ tone: "success", message: "AI 整理完成，已为您滚动到结果区" });
+      }
+    }
+
+    previousRevisionStatusesRef.current = nextStatuses;
+  }, [revisionsQuery.data, selectedAiMode, toast]);
 
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
@@ -1658,7 +1696,8 @@ export function JobPage() {
 
         <TextToolbarProvider>
           <TextToolbarFrame>
-            <div id="ai-revision-workspace" className="border-b px-4 py-3">
+            <section ref={aiRevisionSectionRef} id="ai-revision-workspace" className="min-h-0">
+            <div className="border-b px-4 py-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-base font-medium">AI 整理结果</h2>
@@ -1844,6 +1883,7 @@ export function JobPage() {
                 }
               />
             )}
+            </section>
           </TextToolbarFrame>
         </TextToolbarProvider>
       </div>

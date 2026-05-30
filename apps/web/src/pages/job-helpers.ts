@@ -1,4 +1,12 @@
-import type { TranscriptJobStatus, TranscriptRevisionStatus, TranscriptSummaryResult } from "@local-stt/shared";
+import type {
+  TranscriptChapter,
+  TranscriptJobStatus,
+  TranscriptRevisionArticle,
+  TranscriptRevisionMode,
+  TranscriptRevisionStatus,
+  TranscriptSegment,
+  TranscriptSummaryResult,
+} from "@local-stt/shared";
 
 export const OVERVIEW_VISIBLE_THRESHOLD = 8;
 export const OVERVIEW_INITIAL_LIMIT = 6;
@@ -97,6 +105,12 @@ export type WorkbenchSummarySection = {
   visible: boolean;
 };
 
+export type RevisionStatusSnapshot = {
+  id: string;
+  mode: TranscriptRevisionMode;
+  status: TranscriptRevisionStatus;
+};
+
 export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
   const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;
   return [
@@ -138,9 +152,79 @@ export function getWorkbenchSummarySections(result: TranscriptSummaryResult | nu
   ];
 }
 
+export function shouldScrollToRevisionResult(
+  prev: RevisionStatusSnapshot[],
+  next: RevisionStatusSnapshot[],
+  mode: TranscriptRevisionMode
+) {
+  if (mode === "summary" || mode === "doubts") {
+    return false;
+  }
+  const prevHadRunningRevision = prev.some((revision) => revision.mode === mode && isRevisionActive(revision.status));
+  if (!prevHadRunningRevision) {
+    return false;
+  }
+  const nextHasRunningRevision = next.some((revision) => revision.mode === mode && isRevisionActive(revision.status));
+  if (nextHasRunningRevision) {
+    return false;
+  }
+  return next.some(
+    (revision) =>
+      revision.mode === mode &&
+      revision.status === "succeeded" &&
+      prev.some((previous) => previous.id === revision.id && previous.mode === revision.mode && isRevisionActive(previous.status))
+  );
+}
+
+export function findArticleChapterForSummaryChapter(
+  articleChapters: TranscriptRevisionArticle["chapters"],
+  summaryChapter: Pick<TranscriptChapter, "startMs" | "endMs">,
+  segments: Array<Pick<TranscriptSegment, "id" | "startMs" | "endMs">>
+) {
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  const timeline = articleChapters
+    .map((chapter) => {
+      const segment = segmentById.get(chapter.anchorSegmentId);
+      return segment ? { chapter, startMs: segment.startMs } : null;
+    })
+    .filter((item): item is { chapter: TranscriptRevisionArticle["chapters"][number]; startMs: number } => Boolean(item))
+    .sort((a, b) => a.startMs - b.startMs);
+
+  if (timeline.length === 0) {
+    return null;
+  }
+
+  const summaryStart = Math.max(0, summaryChapter.startMs);
+  const summaryEnd = Math.max(summaryStart + 1, summaryChapter.endMs);
+  const transcriptEnd =
+    segments.length > 0
+      ? Math.max(...segments.map((segment) => Math.max(segment.startMs, segment.endMs)))
+      : timeline[timeline.length - 1]!.startMs + 1;
+
+  let best: { chapter: TranscriptRevisionArticle["chapters"][number]; overlap: number } | null = null;
+  for (let index = 0; index < timeline.length; index += 1) {
+    const current = timeline[index]!;
+    const nextChapter = timeline[index + 1];
+    const chapterEnd = Math.max(current.startMs + 1, nextChapter?.startMs ?? transcriptEnd);
+    const overlap = Math.min(summaryEnd, chapterEnd) - Math.max(summaryStart, current.startMs);
+    if (overlap <= 0) {
+      continue;
+    }
+    if (!best || overlap > best.overlap) {
+      best = { chapter: current.chapter, overlap };
+    }
+  }
+
+  return best?.chapter ?? null;
+}
+
 function sanitizeSummaryOverview(overview: string) {
   return overview
     .replace(/^\?\s*\d+\s*\?{2,}\s*/gm, "")
     .replace(/^第\s*\d+\s*批[：:]\s*/gm, "")
     .trim();
+}
+
+function isRevisionActive(status: TranscriptRevisionStatus) {
+  return status === "pending" || status === "running";
 }

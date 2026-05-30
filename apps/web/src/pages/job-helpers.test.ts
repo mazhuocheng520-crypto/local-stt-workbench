@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   cleanChapterTitle,
   deriveWorkbenchProgress,
+  findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  shouldScrollToRevisionResult,
 } from "./job-helpers";
 
 describe("job page helpers", () => {
@@ -104,5 +106,68 @@ describe("job page helpers", () => {
     });
     expect(readyToRevise.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
     expect(readyToRevise.steps[2]?.action).toBe("start_revision");
+  });
+
+  it("detects a completed non-summary revision that should scroll to the result", () => {
+    expect(
+      shouldScrollToRevisionResult(
+        [{ id: "revision-1", mode: "polished", status: "running" }],
+        [{ id: "revision-1", mode: "polished", status: "succeeded" }],
+        "polished"
+      )
+    ).toBe(true);
+  });
+
+  it("does not scroll again when the same revision is already succeeded", () => {
+    expect(
+      shouldScrollToRevisionResult(
+        [{ id: "revision-1", mode: "polished", status: "succeeded" }],
+        [{ id: "revision-1", mode: "polished", status: "succeeded" }],
+        "polished"
+      )
+    ).toBe(false);
+  });
+
+  it("does not scroll summary completion to the AI revision result", () => {
+    expect(
+      shouldScrollToRevisionResult(
+        [{ id: "revision-2", mode: "summary", status: "running" }],
+        [{ id: "revision-2", mode: "summary", status: "succeeded" }],
+        "summary"
+      )
+    ).toBe(false);
+  });
+
+  it("finds the article chapter with the largest time overlap", () => {
+    const articleChapters = [
+      { title: "开场", anchorSegmentId: "s1" },
+      { title: "方案", anchorSegmentId: "s2" },
+      { title: "收尾", anchorSegmentId: "s4" },
+    ];
+    const segments = [
+      { id: "s1", startMs: 0, endMs: 900 },
+      { id: "s2", startMs: 1200, endMs: 1800 },
+      { id: "s3", startMs: 2000, endMs: 2400 },
+      { id: "s4", startMs: 2600, endMs: 3100 },
+    ];
+
+    expect(
+      findArticleChapterForSummaryChapter(articleChapters, { startMs: 1000, endMs: 2000 }, segments)
+    ).toEqual(articleChapters[1]);
+  });
+
+  it("returns null when a summary chapter does not overlap any article chapter", () => {
+    const articleChapters = [
+      { title: "开场", anchorSegmentId: "s1" },
+      { title: "方案", anchorSegmentId: "s2" },
+    ];
+    const segments = [
+      { id: "s1", startMs: 0, endMs: 900 },
+      { id: "s2", startMs: 1200, endMs: 1800 },
+    ];
+
+    expect(
+      findArticleChapterForSummaryChapter(articleChapters, { startMs: 3000, endMs: 3500 }, segments)
+    ).toBeNull();
   });
 });
