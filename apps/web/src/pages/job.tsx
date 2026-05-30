@@ -72,6 +72,7 @@ import {
   useDocumentTitle,
 } from "./_shared";
 import {
+  buildPrecheckGuidance,
   cleanChapterTitle,
   deriveWorkbenchProgress,
   findArticleChapterForSummaryChapter,
@@ -80,6 +81,7 @@ import {
   getWorkbenchSummarySections,
   OVERVIEW_VISIBLE_THRESHOLD,
   shouldScrollToRevisionResult,
+  type PrecheckGuidance,
   type RevisionStatusSnapshot,
   type WorkbenchSummarySectionId,
   type WorkbenchProgressStep,
@@ -205,6 +207,12 @@ type SummaryTermInput = {
   key: string;
 };
 
+type PrecheckGuidanceRequest = {
+  mode: TranscriptRevisionMode;
+  confirm: boolean;
+  templateId?: string;
+};
+
 type PendingIgnoreInput = {
   key: string;
   input: {
@@ -259,6 +267,7 @@ export function JobPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const aiRevisionSectionRef = useRef<HTMLElement | null>(null);
+  const frequentPanelContainerRef = useRef<HTMLDivElement | null>(null);
   const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const lastAutoScrollIndex = useRef(-1);
   const autoScrollPausedUntil = useRef(0);
@@ -284,6 +293,7 @@ export function JobPage() {
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
+  const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
   const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
   const [addedTermSet, setAddedTermSet] = useState<Set<string>>(() => new Set());
@@ -911,6 +921,11 @@ export function JobPage() {
   const pendingPrecheckCount = visiblePrecheckTerms.length + visiblePrecheckDoubts.length;
   const precheckSucceeded = doubtRevision?.status === "succeeded";
   const precheckBusy = doubtRevision?.status === "pending" || doubtRevision?.status === "running" || precheckRevisionMutation.isPending;
+  const precheckReady = precheckSucceeded && !frequentTermsQuery.isLoading;
+  const precheckGateActive = !precheckReady || pendingPrecheckCount > 0;
+  const precheckGuidance = precheckGuidanceRequest
+    ? buildPrecheckGuidance(precheckReady, pendingPrecheckCount)
+    : null;
   const workbenchProgress = deriveWorkbenchProgress({
     jobStatus: jobQuery.data?.status ?? "pending",
     precheckStatus: doubtRevision?.status ?? null,
@@ -926,16 +941,17 @@ export function JobPage() {
     }),
     [selectedReferenceDictionaryIds, selectedReferenceMaterialIds]
   );
+  const revealFrequentPanel = useCallback(() => {
+    setFrequentPanelOpen(true);
+    setMobilePane("pending");
+    window.setTimeout(() => {
+      frequentPanelContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }, []);
   const beginFullRevision = useCallback(
     (mode: TranscriptRevisionMode, confirm = true, templateId?: string, options: { bypassPrecheck?: boolean } = {}) => {
-      if (!options.bypassPrecheck && mode !== "doubts" && (!precheckSucceeded || pendingPrecheckCount > 0 || frequentTermsQuery.isLoading)) {
-        setFrequentPanelOpen(true);
-        toast({
-          tone: "error",
-          message: precheckSucceeded
-            ? `还有 ${pendingPrecheckCount} 个待确认项未处理，请先加入词库或忽略。`
-            : "请先完成前置名词核对，再开始改写或总结。",
-        });
+      if (!options.bypassPrecheck && mode !== "doubts" && precheckGateActive) {
+        setPrecheckGuidanceRequest({ mode, confirm, templateId });
         return;
       }
       setSelectedAiMode(mode);
@@ -943,8 +959,27 @@ export function JobPage() {
       setPendingTemplateId(templateId ?? null);
       estimateMutation.mutate({ mode, confirm, templateId, profileId: selectedLlmProfileId || null, context: revisionContext });
     },
-    [estimateMutation, frequentTermsQuery.isLoading, pendingPrecheckCount, precheckSucceeded, revisionContext, selectedLlmProfileId, toast]
+    [estimateMutation, precheckGateActive, revisionContext, selectedLlmProfileId]
   );
+  const handlePrecheckGuidancePrimary = useCallback(() => {
+    if (!precheckGuidance) {
+      return;
+    }
+    const action = precheckGuidance.primaryAction;
+    setPrecheckGuidanceRequest(null);
+    revealFrequentPanel();
+    if (action === "start_precheck" && !precheckBusy) {
+      precheckRevisionMutation.mutate();
+    }
+  }, [precheckBusy, precheckGuidance, precheckRevisionMutation, revealFrequentPanel]);
+  const handlePrecheckGuidanceSkip = useCallback(() => {
+    if (!precheckGuidanceRequest) {
+      return;
+    }
+    const request = precheckGuidanceRequest;
+    setPrecheckGuidanceRequest(null);
+    beginFullRevision(request.mode, request.confirm, request.templateId, { bypassPrecheck: true });
+  }, [beginFullRevision, precheckGuidanceRequest]);
   const togglePlayback = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) {
@@ -1436,7 +1471,7 @@ export function JobPage() {
             pendingPrecheckCount={workbenchProgress.pendingPrecheckCount}
             precheckBusy={precheckBusy}
             onRunPrecheck={() => precheckRevisionMutation.mutate()}
-            onOpenPending={() => setFrequentPanelOpen(true)}
+            onOpenPending={revealFrequentPanel}
             onStartRevision={() => beginFullRevision(selectedAiMode)}
           />
         )}
@@ -1642,7 +1677,7 @@ export function JobPage() {
       </section>
 
       {job.status === "succeeded" && (
-        <div className={cn(mobilePane !== "pending" && "hidden md:block")}>
+        <div ref={frequentPanelContainerRef} className={cn(mobilePane !== "pending" && "hidden md:block")}>
           <FrequentTermsPanel
             open={frequentPanelOpen}
             onToggle={() => setFrequentPanelOpen((current) => !current)}
@@ -2031,6 +2066,15 @@ export function JobPage() {
           onSubmit={() => singleTermReplaceMutation.mutate(frequentTermEditPrompt)}
         />
       )}
+      {precheckGuidance && (
+        <PrecheckGuidanceDialog
+          guidance={precheckGuidance}
+          busy={precheckBusy}
+          onPrimary={handlePrecheckGuidancePrimary}
+          onSkip={handlePrecheckGuidanceSkip}
+          onCancel={() => setPrecheckGuidanceRequest(null)}
+        />
+      )}
       {estimateOpen && estimateMutation.data && (
         <Suspense fallback={null}>
           <RevisionEstimateDialog
@@ -2197,6 +2241,43 @@ function WorkbenchProgressBar({
         </div>
       </div>
     </section>
+  );
+}
+
+function PrecheckGuidanceDialog({
+  guidance,
+  busy,
+  onPrimary,
+  onSkip,
+  onCancel,
+}: {
+  guidance: PrecheckGuidance;
+  busy: boolean;
+  onPrimary: () => void;
+  onSkip: () => void;
+  onCancel: () => void;
+}) {
+  const primaryBusy = busy && guidance.primaryAction === "start_precheck";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
+      <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
+        <h2 className="text-lg font-semibold">{guidance.title}</h2>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">{guidance.description}</p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel}>
+            取消
+          </Button>
+          <Button type="button" variant="outline" onClick={onSkip}>
+            跳过核对直接整理
+          </Button>
+          <Button type="button" disabled={primaryBusy} onClick={onPrimary}>
+            {primaryBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            {guidance.primaryLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

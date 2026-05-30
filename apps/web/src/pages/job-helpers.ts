@@ -111,6 +111,13 @@ export type RevisionStatusSnapshot = {
   status: TranscriptRevisionStatus;
 };
 
+export type PrecheckGuidance = {
+  title: string;
+  description: string;
+  primaryLabel: string;
+  primaryAction: "start_precheck" | "open_pending";
+};
+
 export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
   const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;
   return [
@@ -150,6 +157,33 @@ export function getWorkbenchSummarySections(result: TranscriptSummaryResult | nu
       visible: Boolean(result?.keyPoints.length),
     },
   ];
+}
+
+export function buildPrecheckGuidance(precheckSucceeded: boolean, pendingPrecheckCount: number): PrecheckGuidance {
+  if (!precheckSucceeded) {
+    return {
+      title: "名词核对还没完成",
+      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名等。预计 30-60 秒。",
+      primaryLabel: "先核对名词",
+      primaryAction: "start_precheck",
+    };
+  }
+
+  if (pendingPrecheckCount > 0) {
+    return {
+      title: "名词核对还没完成",
+      description: `还有 ${pendingPrecheckCount} 个待确认项没处理，建议先「加入词库」或「忽略」，再开始整理。`,
+      primaryLabel: "去处理疑点",
+      primaryAction: "open_pending",
+    };
+  }
+
+  return {
+    title: "名词核对已完成",
+    description: "当前没有待确认项，可以开始整理。",
+    primaryLabel: "查看待确认",
+    primaryAction: "open_pending",
+  };
 }
 
 export function shouldScrollToRevisionResult(
