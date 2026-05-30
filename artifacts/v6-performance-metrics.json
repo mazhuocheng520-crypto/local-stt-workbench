@@ -1,0 +1,34 @@
+{
+  "url": "http://127.0.0.1:5173/app/jobs/dea44742-9fc9-49a1-b1e2-de327d878e43",
+  "durationMs": 5000,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "before": {
+    "Timestamp": 182848.079601,
+    "Documents": 1,
+    "Nodes": 7193,
+    "LayoutCount": 0,
+    "RecalcStyleCount": 0,
+    "LayoutDuration": 0,
+    "RecalcStyleDuration": 0,
+    "ScriptDuration": 0,
+    "TaskDuration": 0.000019,
+    "JSHeapUsedSize": 29629480,
+    "JSHeapTotalSize": 84242432
+  },
+  "after": {
+    "Timestamp": 182853.093228,
+    "Documents": 1,
+    "Nodes": 7193,
+    "LayoutCount": 0,
+    "RecalcStyleCount": 0,
+    "LayoutDuration": 0,
+    "RecalcStyleDuration": 0,
+    "ScriptDuration": 0.001474,
+    "TaskDuration": 0.006646,
+    "JSHeapUsedSize": 29694408,
+    "JSHeapTotalSize": 84242432
+  }
+}
