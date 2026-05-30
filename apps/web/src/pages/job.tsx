@@ -20,6 +20,7 @@ import type {
   Dictionary,
   FrequentTerm,
   PromptTemplate,
+  RevisionErrorCategory,
   TranscriptJob,
   TranscriptChapter,
   TranscriptRevisionArticle,
@@ -2284,9 +2285,11 @@ function WaveformView({
     if (!containerRef.current) {
       return;
     }
+    const abortController = new AbortController();
     const waveSurfer = WaveSurfer.create({
       container: containerRef.current,
       url: `/api/media/${mediaFileId}/file`,
+      fetchParams: { signal: abortController.signal },
       height: 72,
       waveColor: "#93c5fd",
       progressColor: "#2563eb",
@@ -2301,8 +2304,17 @@ function WaveformView({
       const duration = waveSurfer.getDuration() || durationSec;
       onSeekRef.current(relativeX * duration * 1000);
     });
+    const unlistenError = waveSurfer.on("error", (error) => {
+      if (isAbortError(error)) {
+        return;
+      }
+      console.warn("WaveSurfer 加载失败", error);
+    });
     return () => {
+      abortController.abort();
+      unlistenError();
       unlisten();
+      waveSurfer.unAll();
       waveSurfer.destroy();
       waveSurferRef.current = null;
     };
@@ -2320,6 +2332,14 @@ function WaveformView({
   }, [currentTimeMs]);
 
   return <div ref={containerRef} className="min-h-[72px] rounded-md border bg-background px-2 py-2" />;
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException
+    ? error.name === "AbortError"
+    : error instanceof Error
+      ? error.name === "AbortError"
+      : false;
 }
 
 function WorkbenchProgressBar({
@@ -3074,6 +3094,67 @@ function RevisionProgressCard({
   );
 }
 
+const revisionErrorCategoryLabels: Record<RevisionErrorCategory, string> = {
+  rate_limit: "限流",
+  timeout: "超时",
+  json_parse: "JSON 格式",
+  context_length: "上下文过长",
+  network: "网络/服务",
+  unknown: "未知",
+  model_refusal: "模型拒绝",
+};
+
+const revisionErrorCategoryClasses: Record<RevisionErrorCategory, string> = {
+  rate_limit: "border-amber-300 bg-amber-100 text-amber-950",
+  timeout: "border-sky-300 bg-sky-100 text-sky-950",
+  json_parse: "border-fuchsia-300 bg-fuchsia-100 text-fuchsia-950",
+  context_length: "border-orange-300 bg-orange-100 text-orange-950",
+  network: "border-slate-300 bg-slate-100 text-slate-950",
+  unknown: "border-zinc-300 bg-zinc-100 text-zinc-950",
+  model_refusal: "border-rose-300 bg-rose-100 text-rose-950",
+};
+
+function RevisionErrorCategoryBadges({ revision }: { revision: TranscriptRevision }) {
+  const stats = getFailedBatchCategoryStats(revision);
+  if (stats.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {stats.map(({ category, count }) => (
+        <Badge key={category} variant="outline" className={cn("rounded-md", revisionErrorCategoryClasses[category])}>
+          {revisionErrorCategoryLabels[category]} × {count}
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
+function getFailedBatchCategoryStats(revision: TranscriptRevision) {
+  const counts = new Map<RevisionErrorCategory, number>();
+  for (const batch of revision.batches ?? []) {
+    if (batch.status !== "failed") {
+      continue;
+    }
+    const category = batch.errorCategory ?? "unknown";
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([category, count]) => ({ category, count }))
+    .sort((left, right) => right.count - left.count || revisionErrorCategoryLabels[left.category].localeCompare(revisionErrorCategoryLabels[right.category]));
+}
+
+function getRevisionFailureSummary(revision: TranscriptRevision, fallback: string) {
+  const stats = getFailedBatchCategoryStats(revision);
+  if (stats.length === 0) {
+    return fallback;
+  }
+  const failedCount = stats.reduce((sum, item) => sum + item.count, 0);
+  const reasons = stats.slice(0, 3).map((item) => `${revisionErrorCategoryLabels[item.category]} ${item.count} 批`).join("、");
+  return `${failedCount} 批失败，主要原因：${reasons}。`;
+}
+
 function PartialRevisionPreview({
   revision,
   segments,
@@ -3186,7 +3267,10 @@ function ContinuousRevisionArticle({
       <div className="p-4">
         <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm">
           <p className="font-medium text-destructive">AI 整理失败</p>
-          <p className="mt-2 break-words leading-6 text-muted-foreground">{revision.errorMessage ?? "AI 整理失败，请稍后重试。"}</p>
+          <p className="mt-2 break-words leading-6 text-muted-foreground">
+            {getRevisionFailureSummary(revision, "AI 整理失败，错误详情已记录，可调整设置后重试。")}
+          </p>
+          <RevisionErrorCategoryBadges revision={revision} />
           <Button type="button" className="mt-3" size="sm" variant="outline" disabled={regenerateBusy} onClick={onRegenerate}>
             {regenerateBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
             重新生成
@@ -3200,7 +3284,10 @@ function ContinuousRevisionArticle({
       <div className="space-y-3 p-4">
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           <p className="font-medium">AI 整理部分完成</p>
-          <p className="mt-1">{revision.errorMessage ?? `${revision.partialFailureCount} 批失败，可重试失败批次。`}</p>
+          <p className="mt-1">
+            {getRevisionFailureSummary(revision, `${revision.partialFailureCount} 批失败，可重试失败批次。`)}
+          </p>
+          <RevisionErrorCategoryBadges revision={revision} />
           <Button type="button" className="mt-3" size="sm" disabled={retryFailedBusy} onClick={onRetryFailed}>
             {retryFailedBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
             重试失败批次
