@@ -2739,7 +2739,7 @@ const articleJsonSchema = {
     type: "object",
     additionalProperties: false,
     properties: {
-      article: { type: "string", minLength: 100 },
+      article: { type: "string" },
       chapters: {
         type: "array",
         items: {

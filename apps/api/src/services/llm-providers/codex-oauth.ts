@@ -59,25 +59,7 @@ export class CodexOAuthProvider implements LLMProvider<OpenAICompatibleCredentia
     }
 
     const jsonObjectBody = withResponsesTextFormat(baseBody, { type: "json_object" });
-    if (!options.jsonSchema) {
-      return this.postResponsesStream(creds, jsonObjectBody, () => {});
-    }
-
-    const schemaBody = withResponsesTextFormat(baseBody, {
-      type: "json_schema",
-      name: options.jsonSchema.name,
-      strict: true,
-      schema: options.jsonSchema.schema,
-    });
-
-    try {
-      return await this.postResponsesStream(creds, schemaBody, () => {});
-    } catch (error) {
-      if (!isSchemaFallbackError(error)) {
-        throw error;
-      }
-      return this.postResponsesStream(creds, jsonObjectBody, () => {});
-    }
+    return this.postResponsesStream(creds, jsonObjectBody, () => {});
   }
 
   async generateStream(
@@ -93,25 +75,7 @@ export class CodexOAuthProvider implements LLMProvider<OpenAICompatibleCredentia
     }
 
     const jsonObjectBody = withResponsesTextFormat(baseBody, { type: "json_object" });
-    if (!options.jsonSchema) {
-      return this.postResponsesStream(creds, jsonObjectBody, onChunk);
-    }
-
-    const schemaBody = withResponsesTextFormat(baseBody, {
-      type: "json_schema",
-      name: options.jsonSchema.name,
-      strict: true,
-      schema: options.jsonSchema.schema,
-    });
-
-    try {
-      return await this.postResponsesStream(creds, schemaBody, onChunk);
-    } catch (error) {
-      if (!isSchemaFallbackError(error)) {
-        throw error;
-      }
-      return this.postResponsesStream(creds, jsonObjectBody, onChunk);
-    }
+    return this.postResponsesStream(creds, jsonObjectBody, onChunk);
   }
 
   async testConnection(creds: OpenAICompatibleCredentials) {
@@ -361,22 +325,6 @@ function throwHttpError(status: number, text: string): never {
     throw new Error("请求过于频繁，请稍后重试");
   }
   throw new LlmHttpError(status, `${status} ${readResponseError(text)}`);
-}
-
-function isSchemaFallbackError(error: unknown) {
-  if (!(error instanceof LlmHttpError)) {
-    return false;
-  }
-
-  const message = error.message.toLowerCase();
-  return (
-    error.status === 422 ||
-    (error.status === 400 &&
-      (message.includes("schema") ||
-        message.includes("strict") ||
-        message.includes("response_format") ||
-        message.includes("unsupported")))
-  );
 }
 
 function readResponseError(text: string) {

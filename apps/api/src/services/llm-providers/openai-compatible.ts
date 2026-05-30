@@ -75,7 +75,7 @@ export class OpenAICompatibleProvider implements LLMProvider<OpenAICompatibleCre
       response_format: { type: "json_object" },
     };
 
-    if (!options.jsonSchema) {
+    if (!this.supportsJsonSchema() || !options.jsonSchema) {
       return this.postChat(creds, jsonObjectBody, options.log);
     }
 
@@ -130,7 +130,7 @@ export class OpenAICompatibleProvider implements LLMProvider<OpenAICompatibleCre
       response_format: { type: "json_object" },
     };
 
-    if (!options.jsonSchema) {
+    if (!this.supportsJsonSchema() || !options.jsonSchema) {
       return this.postChatStream(creds, jsonObjectBody, onChunk);
     }
 
@@ -247,6 +247,10 @@ export class OpenAICompatibleProvider implements LLMProvider<OpenAICompatibleCre
       }
       throw error;
     }
+  }
+
+  private supportsJsonSchema() {
+    return this.kind === "openai";
   }
 }
 

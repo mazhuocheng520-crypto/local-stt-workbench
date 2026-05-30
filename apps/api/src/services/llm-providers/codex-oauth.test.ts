@@ -104,10 +104,7 @@ describe("CodexOAuthProvider", () => {
       stream: true,
       text: {
         format: {
-          type: "json_schema",
-          name: "result",
-          strict: true,
-          schema: { type: "object", properties: { ok: { type: "boolean" } } },
+          type: "json_object",
         },
       },
     });

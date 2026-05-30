@@ -50,7 +50,7 @@ describe("OpenAICompatibleProvider", () => {
     const fetchMock = vi.fn().mockResolvedValue(okChatResponse("[{\"a\":1}]"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     const result = await provider.generate(creds, {
       systemPrompt: "system",
       userMessage: "user",
@@ -97,7 +97,7 @@ describe("OpenAICompatibleProvider", () => {
       .mockResolvedValueOnce(okChatResponse("{\"ok\":true}"));
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     const result = await provider.generate(creds, {
       systemPrompt: "system",
       userMessage: "user",
@@ -114,6 +114,25 @@ describe("OpenAICompatibleProvider", () => {
     expect(bodyAt(fetchMock, 1).response_format).toMatchObject({ type: "json_object" });
   });
 
+  it("非 OpenAI 兼容厂商收到 schema 时直接降级为 json_object", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okChatResponse("{\"ok\":true}"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new OpenAICompatibleProvider("deepseek");
+    await provider.generate(creds, {
+      systemPrompt: "system",
+      userMessage: "user json",
+      jsonMode: true,
+      jsonSchema: {
+        name: "result",
+        schema: { type: "object", properties: { ok: { type: "boolean" } } },
+      },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bodyAt(fetchMock, 0).response_format).toMatchObject({ type: "json_object" });
+  });
+
   it.each([
     [401, "bad key", "auth"],
     [429, "rate limited", "rate_limit"],
@@ -122,7 +141,7 @@ describe("OpenAICompatibleProvider", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message } }), { status }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     await expect(
       provider.generate(creds, {
         systemPrompt: "system",
@@ -137,7 +156,7 @@ describe("OpenAICompatibleProvider", () => {
     const fetchMock = vi.fn().mockRejectedValue(abortError);
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     await expect(
       provider.generate(creds, {
         systemPrompt: "system",
@@ -151,7 +170,7 @@ describe("OpenAICompatibleProvider", () => {
     const fetchMock = vi.fn().mockResolvedValue(okChatResponse(longContent));
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     const result = await provider.generate(creds, {
       systemPrompt: "system",
       userMessage: "user",
@@ -165,7 +184,7 @@ describe("OpenAICompatibleProvider", () => {
     const fetchMock = vi.fn().mockResolvedValue(okStreamResponse(["你", "好"]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const provider = new OpenAICompatibleProvider("test");
+    const provider = new OpenAICompatibleProvider("openai");
     const deltas: string[] = [];
     const result = await provider.generateStream(
       creds,

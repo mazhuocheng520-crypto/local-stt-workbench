@@ -115,30 +115,7 @@ export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentia
       response_format: { type: "json_object" },
     };
 
-    if (!options.jsonSchema) {
-      return this.postChat(creds, jsonObjectBody, options.log);
-    }
-
-    const schemaBody = {
-      ...baseBody,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: options.jsonSchema.name,
-          strict: true,
-          schema: options.jsonSchema.schema,
-        },
-      },
-    };
-
-    try {
-      return await this.postChat(creds, schemaBody, options.log);
-    } catch (error) {
-      if (!isSchemaFallbackError(error)) {
-        throw error;
-      }
-      return this.postChat(creds, jsonObjectBody, options.log);
-    }
+    return this.postChat(creds, jsonObjectBody, options.log);
   }
 
   async generateStream(
@@ -174,30 +151,7 @@ export class VolcengineLLMProvider implements LLMProvider<VolcengineLlmCredentia
       response_format: { type: "json_object" },
     };
 
-    if (!options.jsonSchema) {
-      return this.postChatStream(creds, jsonObjectBody, onChunk);
-    }
-
-    const schemaBody = {
-      ...baseBody,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: options.jsonSchema.name,
-          strict: true,
-          schema: options.jsonSchema.schema,
-        },
-      },
-    };
-
-    try {
-      return await this.postChatStream(creds, schemaBody, onChunk);
-    } catch (error) {
-      if (!isSchemaFallbackError(error)) {
-        throw error;
-      }
-      return this.postChatStream(creds, jsonObjectBody, onChunk);
-    }
+    return this.postChatStream(creds, jsonObjectBody, onChunk);
   }
 
   async testConnection(creds: VolcengineLlmCredentials) {
@@ -324,15 +278,6 @@ export class LlmProviderError extends Error {
     this.retryable = classified.retryable;
     this.status = classified.status;
   }
-}
-
-function isSchemaFallbackError(error: unknown) {
-  if (!(error instanceof LlmHttpError)) {
-    return false;
-  }
-
-  const message = error.message.toLowerCase();
-  return error.status === 422 || (error.status === 400 && (message.includes("schema") || message.includes("response_format")));
 }
 
 function readArkError(text: string) {

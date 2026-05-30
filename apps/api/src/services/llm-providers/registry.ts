@@ -3,7 +3,12 @@ import { CodexOAuthProvider } from "./codex-oauth.js";
 import { OpenAICompatibleProvider } from "./openai-compatible.js";
 import { getProviderPreset, type LlmProviderKind } from "./presets.js";
 
-const openaiCompatibleProvider = new OpenAICompatibleProvider("openai-compatible");
+const openaiCompatibleProviders: Partial<Record<LlmProviderKind, OpenAICompatibleProvider>> = {
+  deepseek: new OpenAICompatibleProvider("deepseek"),
+  kimi: new OpenAICompatibleProvider("kimi"),
+  openai: new OpenAICompatibleProvider("openai"),
+  custom: new OpenAICompatibleProvider("custom"),
+};
 const codexOAuthProvider = new CodexOAuthProvider();
 
 export function resolveLlmProvider(kind: LlmProviderKind): LLMProvider {
@@ -13,7 +18,7 @@ export function resolveLlmProvider(kind: LlmProviderKind): LLMProvider {
   if (kind === "codex-oauth") {
     return codexOAuthProvider;
   }
-  return openaiCompatibleProvider;
+  return openaiCompatibleProviders[kind] ?? openaiCompatibleProviders.custom ?? new OpenAICompatibleProvider("custom");
 }
 
 export { getProviderPreset };
