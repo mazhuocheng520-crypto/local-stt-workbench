@@ -1329,6 +1329,14 @@ export function JobPage() {
   const availableReferenceMaterials = referenceMaterialsQuery.data ?? [];
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
   const selectedRevisionText = selectedRevision ? revisionToPlainText(selectedRevision) : "";
+  const revisionStartBaseDisabled = job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy;
+  const revisionStartNeedsPrecheck = precheckGateActive;
+  const revisionStartDisabled = revisionStartBaseDisabled || revisionStartNeedsPrecheck;
+  const revisionStartTitle = revisionStartNeedsPrecheck
+    ? !precheckReady
+      ? "请先到下方「待确认」区点「开始名词核对」"
+      : `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+    : undefined;
   const addingSummaryTermKey = addSummaryTermMutation.isPending ? addSummaryTermMutation.variables?.key ?? null : null;
   const addSummaryTermToDictionary = (term: TranscriptSummaryResult["terms"][number]) => {
     if (!targetDictionaryId) {
@@ -1974,29 +1982,38 @@ export function JobPage() {
                     void projectReferencesQuery.refetch();
                   }}
                 />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={
-                    job.status !== "succeeded" ||
-                    segments.length === 0 ||
-                    estimateMutation.isPending ||
-                    revisionBusy ||
-                    !precheckSucceeded ||
-                    pendingPrecheckCount > 0
-                  }
-                  title={
-                    !precheckSucceeded
-                      ? "请先到下方「待确认」区点「开始名词核对」"
-                      : pendingPrecheckCount > 0
-                        ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
-                        : undefined
-                  }
-                  onClick={() => beginFullRevision(selectedAiMode)}
+                <span
+                  className="inline-flex"
+                  title={revisionStartTitle}
+                  role={revisionStartNeedsPrecheck && !revisionStartBaseDisabled ? "button" : undefined}
+                  tabIndex={revisionStartNeedsPrecheck && !revisionStartBaseDisabled ? 0 : undefined}
+                  onClick={() => {
+                    if (revisionStartNeedsPrecheck && !revisionStartBaseDisabled) {
+                      beginFullRevision(selectedAiMode);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (!revisionStartNeedsPrecheck || revisionStartBaseDisabled) {
+                      return;
+                    }
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      beginFullRevision(selectedAiMode);
+                    }
+                  }}
                 >
-                  {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                  开始整理
-                </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={revisionStartNeedsPrecheck ? "ghost" : "default"}
+                    className={cn(revisionStartNeedsPrecheck && "pointer-events-none border border-dashed text-muted-foreground")}
+                    disabled={revisionStartDisabled}
+                    onClick={() => beginFullRevision(selectedAiMode)}
+                  >
+                    {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+                    {revisionStartNeedsPrecheck ? "开始整理 (需先核对)" : "开始整理"}
+                  </Button>
+                </span>
               </div>
             </div>
             <TextToolbar text={selectedRevisionText} onMessage={(message, tone = "info") => toast({ tone, message })} />
