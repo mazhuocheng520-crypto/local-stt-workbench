@@ -937,16 +937,18 @@ export function JobPage() {
         .filter((item) => !ignoredPendingKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`))
     : [];
   const pendingPrecheckCount = visiblePrecheckTerms.length + visiblePrecheckDoubts.length;
+  const precheckStatus = doubtRevision?.status ?? null;
   const precheckSucceeded = doubtRevision?.status === "succeeded";
   const precheckBusy = doubtRevision?.status === "pending" || doubtRevision?.status === "running" || precheckRevisionMutation.isPending;
-  const precheckReady = precheckSucceeded && !frequentTermsQuery.isLoading;
+  const precheckCompleted = precheckStatus === "succeeded" || precheckStatus === "partial_failure";
+  const precheckReady = precheckCompleted && !frequentTermsQuery.isLoading;
   const precheckGateActive = !precheckReady || pendingPrecheckCount > 0;
   const precheckGuidance = precheckGuidanceRequest
     ? buildPrecheckGuidance(precheckReady, pendingPrecheckCount)
     : null;
   const workbenchProgress = deriveWorkbenchProgress({
     jobStatus: jobQuery.data?.status ?? "pending",
-    precheckStatus: doubtRevision?.status ?? null,
+    precheckStatus,
     precheckBusy,
     pendingDoubtCount: visiblePrecheckDoubts.length,
     pendingFrequentCount: visiblePrecheckTerms.length,
@@ -1743,9 +1745,17 @@ export function JobPage() {
             loading={frequentTermsQuery.isLoading}
             highlightSeq={frequentPanelHighlightSeq}
             classifiedBy={frequentTermsResult?.classifiedBy ?? null}
-            precheckStatus={doubtRevision?.status ?? null}
+            precheckStatus={precheckStatus}
+            precheckFailureCount={doubtRevision?.partialFailureCount ?? 0}
             precheckBusy={precheckBusy}
             onRunPrecheck={() => precheckRevisionMutation.mutate()}
+            retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
+            onRetryFailedPrecheck={() => {
+              if (doubtRevision) {
+                retryFailedRevisionBatchesMutation.mutate(doubtRevision.id);
+              }
+            }}
+            onContinueWithoutPrecheck={() => beginFullRevision(selectedAiMode, true, undefined, { bypassPrecheck: true })}
             activeTerm={activeFrequentTerm?.term ?? null}
             onLocate={locateFrequentTerm}
             onLocateOccurrence={locateFrequentOccurrence}
@@ -3757,8 +3767,12 @@ function FrequentTermsPanel({
   highlightSeq,
   classifiedBy,
   precheckStatus,
+  precheckFailureCount,
   precheckBusy,
   onRunPrecheck,
+  retryFailedBusy,
+  onRetryFailedPrecheck,
+  onContinueWithoutPrecheck,
   activeTerm,
   onLocate,
   onLocateOccurrence,
@@ -3790,8 +3804,12 @@ function FrequentTermsPanel({
   highlightSeq?: number;
   classifiedBy: "ai" | "fallback" | null;
   precheckStatus: TranscriptRevision["status"] | null;
+  precheckFailureCount: number;
   precheckBusy: boolean;
   onRunPrecheck: () => void;
+  retryFailedBusy: boolean;
+  onRetryFailedPrecheck: () => void;
+  onContinueWithoutPrecheck: () => void;
   activeTerm: string | null;
   onLocate: (term: FrequentTerm) => void;
   onLocateOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
@@ -3989,6 +4007,30 @@ function FrequentTermsPanel({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          {precheckStatus === "partial_failure" && (
+            <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+              <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 font-medium">
+                    <AlertCircle className="h-4 w-4" />
+                    名词核对部分批次失败
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-amber-900">
+                    LLM 在 {precheckFailureCount || "部分"} 个批次中没能成功识别。已识别到的疑点仍然有效，但完整性不能保证。
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" disabled={retryFailedBusy} onClick={onRetryFailedPrecheck}>
+                    {retryFailedBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    重试失败批次
+                  </Button>
+                  <Button type="button" size="sm" onClick={onContinueWithoutPrecheck}>
+                    跳过核对继续
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap gap-2 border-b pb-3">
             {tabs.map((tab) => (
               <button
