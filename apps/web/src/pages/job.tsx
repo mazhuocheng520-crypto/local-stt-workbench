@@ -1321,8 +1321,8 @@ export function JobPage() {
 
   return (
     <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
-      <div className="sticky top-16 z-30 space-y-3 xl:top-4">
-        <header className="rounded-lg border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+      <div className="sticky top-16 z-30 max-h-[25dvh] space-y-2 overflow-y-auto overscroll-contain pr-1 xl:top-4">
+        <header className="rounded-lg border bg-card/95 px-4 py-2 shadow-sm backdrop-blur">
           <div className="flex w-full flex-wrap items-center gap-3">
             <Button asChild variant="outline" size="icon" aria-label="返回项目">
               <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
@@ -1330,9 +1330,9 @@ export function JobPage() {
               </Link>
             </Button>
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-xl font-semibold leading-7 text-foreground">{job.projectName ?? "未命名项目"}</h1>
-              <p className="truncate text-base font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-lg font-semibold leading-6 text-foreground">{job.projectName ?? "未命名项目"}</h1>
+              <p className="truncate text-sm font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <JobStatusBadge status={job.status} />
                 <Badge variant="outline">{formatProviderName(job.provider)}</Badge>
                 <Badge variant={job.transport === "flash" ? "info" : "secondary"}>{formatTransportName(job.transport)}</Badge>
@@ -1441,7 +1441,7 @@ export function JobPage() {
           />
         )}
 
-        <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
+        <section className="rounded-lg border bg-card/95 px-3 py-1.5 shadow-sm backdrop-blur">
           <div className="flex items-center gap-3">
             <Button
               size="icon"
