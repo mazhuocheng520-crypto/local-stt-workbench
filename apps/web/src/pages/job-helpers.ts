@@ -253,6 +253,10 @@ export function findArticleChapterForSummaryChapter(
   return best?.chapter ?? null;
 }
 
+export function normalizeEditableText(value: string) {
+  return value.replace(/\r\n?/g, "\n").replace(/[\u200B-\u200D\uFEFF]/g, "");
+}
+
 function sanitizeSummaryOverview(overview: string) {
   return overview
     .replace(/^\?\s*\d+\s*\?{2,}\s*/gm, "")

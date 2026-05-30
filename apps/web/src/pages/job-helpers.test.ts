@@ -7,6 +7,7 @@ import {
   formatOverviewParagraphs,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  normalizeEditableText,
   shouldScrollToRevisionResult,
 } from "./job-helpers";
 
@@ -241,5 +242,10 @@ describe("job page helpers", () => {
     expect(
       findArticleChapterForSummaryChapter(articleChapters, { startMs: 3000, endMs: 3500 }, segments)
     ).toBeNull();
+  });
+
+  it("normalizes contentEditable text before saving or inserting pasted text", () => {
+    expect(normalizeEditableText("第一行\r\n第二行\r第三行")).toBe("第一行\n第二行\n第三行");
+    expect(normalizeEditableText("A\u200BB\u200CC\uFEFFD")).toBe("ABCD");
   });
 });
