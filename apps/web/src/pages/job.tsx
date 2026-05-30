@@ -187,11 +187,23 @@ type BatchReplacePrompt = {
 
 type FrequentTermOccurrence = FrequentTerm["occurrences"][number];
 
-type FrequentTermEditPrompt = {
-  term: FrequentTerm;
-  occurrence: FrequentTermOccurrence;
-  replacement: string;
-} | null;
+type FrequentTermEditPrompt =
+  | {
+      source: "frequent_term";
+      term: FrequentTerm;
+      occurrence: FrequentTermOccurrence;
+      replacement: string;
+    }
+  | {
+      source: "doubt";
+      term: string;
+      segmentId: string;
+      termStart: number;
+      termEnd: number;
+      context: string;
+      replacement: string;
+    }
+  | null;
 
 type PendingTermInput = {
   term: string;
@@ -590,35 +602,40 @@ export function JobPage() {
 
   const singleTermReplaceMutation = useMutation({
     mutationFn: async (prompt: NonNullable<FrequentTermEditPrompt>) => {
-      const segment = segments.find((item) => item.id === prompt.occurrence.segmentId);
+      const segmentId = prompt.source === "frequent_term" ? prompt.occurrence.segmentId : prompt.segmentId;
+      const segment = segments.find((item) => item.id === segmentId);
       if (!segment) {
         throw new Error("找不到对应分段");
       }
       const current = segmentText(segment);
-      const before = current.slice(0, prompt.occurrence.termStart);
-      const after = current.slice(prompt.occurrence.termEnd);
+      const termStart = prompt.source === "frequent_term" ? prompt.occurrence.termStart : prompt.termStart;
+      const termEnd = prompt.source === "frequent_term" ? prompt.occurrence.termEnd : prompt.termEnd;
+      const before = current.slice(0, termStart);
+      const after = current.slice(termEnd);
       const nextText = `${before}${prompt.replacement}${after}`;
       return {
         updated: await updateSegment(segment.id, nextText),
         beforeText: current,
         afterText: nextText,
-        term: prompt.term,
+        prompt,
         replacement: prompt.replacement,
       };
     },
-    onSuccess: async ({ updated, beforeText, term, replacement }) => {
+    onSuccess: async ({ updated, beforeText, prompt, replacement }) => {
       updateSegmentCache(updated);
       setFrequentTermEditPrompt(null);
-      setActiveFrequentTerm(term);
+      if (prompt.source === "frequent_term") {
+        setActiveFrequentTerm(prompt.term);
+      }
       await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
-      if (beforeText.includes(term.term) && replacement && replacement !== term.term) {
-        const remainingCount = Math.max(0, term.count - 1);
+      if (prompt.source === "frequent_term" && beforeText.includes(prompt.term.term) && replacement && replacement !== prompt.term.term) {
+        const remainingCount = Math.max(0, prompt.term.count - 1);
         if (remainingCount > 0) {
-          setBatchReplacePrompt({ from: term.term, to: replacement, remainingCount });
+          setBatchReplacePrompt({ from: prompt.term.term, to: replacement, remainingCount });
         }
       }
     },
-    onError: (error) => toast(toErrorToast(error, "修改高频词失败")),
+    onError: (error) => toast(toErrorToast(error, "修改待确认项失败")),
   });
 
   const addPendingTermMutation = useMutation({
@@ -1131,6 +1148,35 @@ export function JobPage() {
       window.setTimeout(scrollToAnchor, selectedAiMode === "polished" ? 0 : 80);
     },
     [deferredSegments, latestPolishedRevision, selectedAiMode, toast]
+  );
+
+  const handleEditDoubt = useCallback(
+    (item: TranscriptRevisionDiffItem) => {
+      const segment = segments.find((candidate) => candidate.id === item.segmentId);
+      if (!segment) {
+        toast({ tone: "error", message: "找不到对应分段" });
+        return;
+      }
+      const current = segmentText(segment);
+      const term = (item.revisedText || item.originalText).trim();
+      if (!term) {
+        toast({ tone: "error", message: "这个疑点没有可修改的文本" });
+        return;
+      }
+      const termStart = current.indexOf(term);
+      const start = termStart >= 0 ? termStart : 0;
+      const end = termStart >= 0 ? termStart + term.length : current.length;
+      setFrequentTermEditPrompt({
+        source: "doubt",
+        term,
+        segmentId: item.segmentId,
+        termStart: start,
+        termEnd: end,
+        context: buildInlineEditContext(current, start, end),
+        replacement: term,
+      });
+    },
+    [segments, toast]
   );
 
   const ignorePendingItem = useCallback(
@@ -1704,8 +1750,9 @@ export function JobPage() {
             onLocate={locateFrequentTerm}
             onLocateOccurrence={locateFrequentOccurrence}
             onEditOccurrence={(term, occurrence) =>
-              setFrequentTermEditPrompt({ term, occurrence, replacement: term.term })
+              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, replacement: term.term })
             }
+            onEditDoubt={handleEditDoubt}
             doubtRevision={doubtRevision}
             postCheckRevision={postCheckRevision}
             postCheckActionBusy={hallucinationActionMutation.isPending}
@@ -3689,6 +3736,17 @@ function renderTermContext(context: string) {
   );
 }
 
+function buildInlineEditContext(text: string, start: number, end: number) {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  const prefixStart = Math.max(0, safeStart - 36);
+  const suffixEnd = Math.min(text.length, safeEnd + 36);
+  const prefix = `${prefixStart > 0 ? "..." : ""}${text.slice(prefixStart, safeStart)}`;
+  const target = text.slice(safeStart, safeEnd) || text;
+  const suffix = `${text.slice(safeEnd, suffixEnd)}${suffixEnd < text.length ? "..." : ""}`;
+  return `${prefix}[${target}]${suffix}`;
+}
+
 function FrequentTermsPanel({
   open,
   onToggle,
@@ -3705,6 +3763,7 @@ function FrequentTermsPanel({
   onLocate,
   onLocateOccurrence,
   onEditOccurrence,
+  onEditDoubt,
   doubtRevision,
   postCheckRevision,
   postCheckActionBusy,
@@ -3737,6 +3796,7 @@ function FrequentTermsPanel({
   onLocate: (term: FrequentTerm) => void;
   onLocateOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
   onEditOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
+  onEditDoubt: (item: TranscriptRevisionDiffItem) => void;
   doubtRevision: TranscriptRevision | null;
   postCheckRevision: TranscriptRevision | null;
   postCheckActionBusy: boolean;
@@ -3991,6 +4051,9 @@ function FrequentTermsPanel({
                           {item.note ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.note}</p> : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                          <Button type="button" size="sm" onClick={() => onEditDoubt(item)}>
+                            修改
+                          </Button>
                           <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", item.revisedText)}>
                             跳到那段
                           </Button>
@@ -4180,15 +4243,19 @@ function FrequentTermEditDialog({
   onCancel: () => void;
   onSubmit: () => void;
 }) {
+  const isDoubt = prompt.source === "doubt";
+  const term = prompt.source === "frequent_term" ? prompt.term.term : prompt.term;
+  const context = prompt.source === "frequent_term" ? prompt.occurrence.context : prompt.context;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
-        <h2 className="text-lg font-semibold">修改高频词</h2>
+        <h2 className="text-lg font-semibold">{isDoubt ? "修改名词疑点" : "修改高频词"}</h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          当前要处理「{prompt.term.term}」。先改这一处，保存后可选择是否批量替换剩余位置。
+          当前要处理「{term}」。{isDoubt ? "这里会只修改当前这一段。" : "先改这一处，保存后可选择是否批量替换剩余位置。"}
         </p>
         <div className="mt-4 rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
-          {renderTermContext(prompt.occurrence.context)}
+          {renderTermContext(context)}
         </div>
         <label className="mt-4 block">
           <span className="text-sm font-medium">改成</span>
