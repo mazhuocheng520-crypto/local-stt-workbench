@@ -294,6 +294,7 @@ export function JobPage() {
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
+  const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
   const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
   const [addedTermSet, setAddedTermSet] = useState<Set<string>>(() => new Set());
@@ -944,6 +945,7 @@ export function JobPage() {
   const revealFrequentPanel = useCallback(() => {
     setFrequentPanelOpen(true);
     setMobilePane("pending");
+    setFrequentPanelHighlightSeq((current) => current + 1);
     window.setTimeout(() => {
       frequentPanelContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 0);
@@ -1693,6 +1695,7 @@ export function JobPage() {
             onThresholdChange={setFrequentThreshold}
             terms={frequentTerms}
             loading={frequentTermsQuery.isLoading}
+            highlightSeq={frequentPanelHighlightSeq}
             classifiedBy={frequentTermsResult?.classifiedBy ?? null}
             precheckStatus={doubtRevision?.status ?? null}
             precheckBusy={precheckBusy}
@@ -3693,6 +3696,7 @@ function FrequentTermsPanel({
   onThresholdChange,
   terms,
   loading,
+  highlightSeq,
   classifiedBy,
   precheckStatus,
   precheckBusy,
@@ -3724,6 +3728,7 @@ function FrequentTermsPanel({
   onThresholdChange: (value: number) => void;
   terms: FrequentTerm[];
   loading: boolean;
+  highlightSeq?: number;
   classifiedBy: "ai" | "fallback" | null;
   precheckStatus: TranscriptRevision["status"] | null;
   precheckBusy: boolean;
@@ -3753,6 +3758,7 @@ function FrequentTermsPanel({
   const [activeTab, setActiveTab] = useState<"doubts" | "terms" | "postcheck">("doubts");
   const [confirmAction, setConfirmAction] = useState<PendingBulkAction | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [highlightActive, setHighlightActive] = useState(false);
   const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
   const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
   const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
@@ -3803,6 +3809,15 @@ function FrequentTermsPanel({
       ? "正在加入..."
       : undefined;
 
+  useEffect(() => {
+    if (!highlightSeq) {
+      return;
+    }
+    setHighlightActive(true);
+    const timer = window.setTimeout(() => setHighlightActive(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [highlightSeq]);
+
   const requestIgnoreCurrentTab = () => {
     if (activeTab === "postcheck") {
       setConfirmAction({ kind: "postcheck-ignore", label: currentTabLabel, items: postCheckIgnoreItems });
@@ -3842,7 +3857,12 @@ function FrequentTermsPanel({
     }
   };
   return (
-    <section className="rounded-lg border bg-card">
+    <section
+      className={cn(
+        "rounded-lg border bg-card transition-shadow duration-300",
+        highlightActive && "animate-pulse ring-2 ring-primary/60"
+      )}
+    >
       <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
         <div>
           <p className="font-medium">待确认</p>
