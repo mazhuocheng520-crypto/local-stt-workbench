@@ -2538,7 +2538,7 @@ const revisionPromptTemplates = {
     "- 无法确认含义的词汇或缩写",
     "- 你认为可能有误、听错或表达奇怪的词组",
     "不要直接修改原稿，不要自行假设正确写法；只输出需要人工确认的原词、上下文和原因。",
-    "没有疑点时输出空数组。",
+    "没有疑点时 items 输出空数组。",
   ].join("\n"),
 } as const;
 
@@ -2642,8 +2642,9 @@ function buildSystemPrompt(
       customPromptBlock,
       "模式：疑点标注。",
       revisionPromptTemplates.mark_doubts,
-      "不要直接修改原稿。没有疑点时输出空数组。",
-      "输出格式：输出严格的 JSON 数组，每个元素必须是 {\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}。",
+      "不要直接修改原稿。没有疑点时 items 输出空数组。",
+      "输出格式：输出严格的 JSON object：{\"items\":[{\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}],\"metadata\":{\"completeCheck\":true,\"uncoveredReason\":null}}。",
+      "metadata.completeCheck 表示本批是否已完整核对；如果某些段落信息太短、格式破碎或无法判断，completeCheck=false，并在 uncoveredReason 里说明未覆盖原因。",
       absoluteForbiddenBlock,
     ].filter(Boolean).join("\n\n");
   }
@@ -2654,7 +2655,8 @@ function buildSystemPrompt(
     customPromptBlock,
     revisionPromptTemplates.summary_outline,
     "调用此模式时输入包含每段的 segmentId、startMs、endMs、text。",
-    "只输出 JSON：{\"overview\":\"200-400字、2-4个自然段的全文概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+    "只输出 JSON：{\"overview\":\"80字以内的本批概要\",\"chapters\":[{\"title\":\"## 标题\",\"startMs\":0,\"endMs\":0,\"points\":[\"- 要点\"]}],\"keyPoints\":[\"...\"],\"actionItems\":[\"...\"],\"terms\":[{\"term\":\"...\",\"explanation\":\"...\"}]}。",
+    "overview 必须精简，不允许用“本段主要”“本批主要”“本章节主要”这类模板开头。",
     "不要输出 markdown 代码块，不要输出解释文字。",
     "【绝对禁止】",
     "- 不要编造原文没有的内容",
@@ -2709,15 +2711,46 @@ function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">, outputFormat
     return articleJsonSchema;
   }
 
+  if (mode === "doubts") {
+    return {
+      name: "transcript_doubts",
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                segmentId: { type: "string" },
+                revisedText: { type: "string" },
+                note: { type: "string" },
+              },
+              required: ["segmentId", "revisedText", "note"],
+            },
+          },
+          metadata: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              completeCheck: { type: "boolean" },
+              uncoveredReason: { type: ["string", "null"] },
+            },
+            required: ["completeCheck", "uncoveredReason"],
+          },
+        },
+        required: ["items", "metadata"],
+      },
+    };
+  }
+
   const properties: Record<string, unknown> = {
     segmentId: { type: "string" },
     revisedText: { type: "string" },
   };
   const required = ["segmentId", "revisedText"];
-  if (mode === "doubts") {
-    properties.note = { type: "string" };
-    required.push("note");
-  }
 
   return {
     name: "transcript_revision",
@@ -2799,6 +2832,9 @@ const summaryJsonSchema = {
 
 function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "summary">, logger?: RevisionRetryLogger) {
   const parsed = parseJsonValue(content, logger);
+  if (mode === "doubts") {
+    logDoubtsMetadata(parsed, logger);
+  }
   const items: unknown[] = Array.isArray(parsed)
     ? parsed
     : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).items)
@@ -2827,6 +2863,24 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       (item): item is { segmentId: string; revisedText: string; kind: "revision" | "question"; note: string | null } =>
         Boolean(item)
     );
+}
+
+function logDoubtsMetadata(parsed: unknown, logger?: RevisionRetryLogger) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return;
+  }
+  const metadata = (parsed as Record<string, unknown>).metadata;
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return;
+  }
+  const record = metadata as Record<string, unknown>;
+  logger?.info?.(
+    {
+      completeCheck: record.completeCheck === true,
+      uncoveredReason: typeof record.uncoveredReason === "string" ? record.uncoveredReason : null,
+    },
+    "疑点标注批次完整性反馈"
+  );
 }
 
 function parseArticleRevisionResponse(content: string, segments: RevisionSegment[], logger?: RevisionRetryLogger): RevisionArticleResult {

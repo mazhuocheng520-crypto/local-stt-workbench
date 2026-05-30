@@ -61,6 +61,11 @@ describe("revision prompt construction", () => {
     expect(doubts).toContain("地址：街道、城市、邮编");
     expect(doubts).toContain("产品名称 / 品牌名称");
     expect(doubts).toContain("不要自行假设正确写法");
+    expect(doubts).toContain("metadata.completeCheck");
+
+    const summary = revisionPromptTestUtils.buildSystemPrompt("summary", "openai", null, "segments");
+    expect(summary).toContain("80字以内");
+    expect(summary).toContain("不允许用“本段主要”");
   });
 
   it("passes selected hotwords into user messages", () => {
@@ -72,7 +77,19 @@ describe("revision prompt construction", () => {
     );
 
     expect(message).toContain("专业词列表");
+    expect(message).toContain("只返回 JSON");
     expect(message).toContain("蔡老师、太子老师、状元 398");
+  });
+
+  it("builds doubts schema with backend-only metadata", () => {
+    const schema = revisionPromptTestUtils.revisionJsonSchema("doubts", "segments");
+    expect(schema).toMatchObject({
+      name: "transcript_doubts",
+      schema: {
+        type: "object",
+        required: ["items", "metadata"],
+      },
+    });
   });
 
   it("merges summaries without corrupted prefix text", () => {
