@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   Suspense,
+  type ClipboardEvent as ReactClipboardEvent,
   type CSSProperties,
   type FocusEvent as ReactFocusEvent,
   type MouseEvent as ReactMouseEvent,
@@ -52,8 +53,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { QueryErrorState } from "@/components/query-error-state";
 import { useToast } from "@/lib/toast";
 import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
+import { useStoredState } from "@/lib/use-stored-state";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -79,6 +82,7 @@ import {
   formatOverviewParagraphs,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  normalizeEditableText,
   OVERVIEW_VISIBLE_THRESHOLD,
   shouldScrollToRevisionResult,
   type PrecheckGuidance,
@@ -172,6 +176,12 @@ const fallbackPromptTemplates: PromptTemplate[] = fullRevisionModes.map((mode, i
   createdAt: "",
   updatedAt: "",
 }));
+
+const parseStoredString = (raw: string) => raw;
+const parseStoredBooleanDefaultTrue = (raw: string) => raw !== "false";
+const serializeStoredBoolean = (value: boolean) => (value ? "true" : "false");
+const parseTranscriptViewMode = (raw: string): "segments" | "continuous" =>
+  raw === "continuous" ? "continuous" : "segments";
 
 type ContextMenuState = {
   x: number;
@@ -272,6 +282,11 @@ function getRevisionDiffItems(revision: TranscriptRevision): TranscriptRevisionD
   return Array.isArray(revision.diff) ? revision.diff : [];
 }
 
+function getRevisionCreatedAtValue(revision: TranscriptRevision) {
+  const value = Date.parse(revision.createdAt);
+  return Number.isFinite(value) ? value : 0;
+}
+
 export function JobPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
@@ -285,6 +300,9 @@ export function JobPage() {
   const autoScrollPausedUntil = useRef(0);
   const previousRevisionStatusesRef = useRef<RevisionStatusSnapshot[]>([]);
   const handledRevisionDoneIdRef = useRef<string | null>(null);
+  const sseActiveRevisionIdRef = useRef<string | null>(null);
+  const sseRetryCountRef = useRef(0);
+  const jobNameRef = useRef("AI 整理任务");
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
@@ -298,9 +316,18 @@ export function JobPage() {
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
-  const [selectedLlmProfileId, setSelectedLlmProfileId] = useState(() => safeReadStorage("workbench.lastUsedProfileId") ?? "");
+  const [selectedLlmProfileId, setSelectedLlmProfileId] = useStoredState(
+    "workbench.lastUsedProfileId",
+    "",
+    parseStoredString
+  );
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
-  const [frequentPanelOpen, setFrequentPanelOpen] = useState(() => safeReadStorage("workbench.frequentPanelOpen") !== "false");
+  const [frequentPanelOpen, setFrequentPanelOpen] = useStoredState(
+    "workbench.frequentPanelOpen",
+    true,
+    parseStoredBooleanDefaultTrue,
+    serializeStoredBoolean
+  );
   const [frequentThreshold, setFrequentThreshold] = useState(8);
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
@@ -313,11 +340,16 @@ export function JobPage() {
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
   const [selectedReferenceDictionaryIds, setSelectedReferenceDictionaryIds] = useState<string[]>([]);
   const [selectedReferenceMaterialIds, setSelectedReferenceMaterialIds] = useState<string[]>([]);
-  const [transcriptViewMode, setTranscriptViewMode] = useState<"segments" | "continuous">(
-    () => (safeReadStorage("workbench.transcriptViewMode") === "continuous" ? "continuous" : "segments")
+  const [transcriptViewMode, setTranscriptViewMode] = useStoredState<"segments" | "continuous">(
+    "workbench.transcriptViewMode",
+    "segments",
+    parseTranscriptViewMode
   );
-  const [showProjectTermMarks, setShowProjectTermMarks] = useState(
-    () => safeReadStorage("workbench.showProjectTermMarks") !== "false"
+  const [showProjectTermMarks, setShowProjectTermMarks] = useStoredState(
+    "workbench.showProjectTermMarks",
+    true,
+    parseStoredBooleanDefaultTrue,
+    serializeStoredBoolean
   );
   const [exportPreference, setExportPreference] = useState<ExportPreference>(() => readExportPreference());
 
@@ -338,7 +370,11 @@ export function JobPage() {
     queryFn: () => listJobRevisions(id!),
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      query.state.data?.some((revision) => revision.status === "pending" || revision.status === "running") ? 2000 : false,
+      sseActiveRevisionIdRef.current
+        ? false
+        : query.state.data?.some((revision) => revision.status === "pending" || revision.status === "running")
+          ? 2000
+          : false,
   });
   const frequentTermsQuery = useQuery({
     queryKey: ["job", id, "frequent-terms", frequentThreshold],
@@ -395,6 +431,9 @@ export function JobPage() {
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
   const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
   const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
+  useEffect(() => {
+    jobNameRef.current = jobQuery.data?.mediaName ?? "AI 整理任务";
+  }, [jobQuery.data?.mediaName]);
   const defaultLlmProfile = llmProfiles.find((profile) => profile.isDefault) ?? null;
   const selectedLlmProfile = llmProfiles.find((profile) => profile.id === selectedLlmProfileId) ?? null;
   const selectedLlmProfileLabel = selectedLlmProfile
@@ -403,7 +442,8 @@ export function JobPage() {
   const revisionsByMode = useMemo(() => {
     const map = new Map<TranscriptRevisionMode, TranscriptRevision>();
     for (const revision of revisions) {
-      if (!map.has(revision.mode)) {
+      const current = map.get(revision.mode);
+      if (!current || getRevisionCreatedAtValue(revision) > getRevisionCreatedAtValue(current)) {
         map.set(revision.mode, revision);
       }
     }
@@ -447,12 +487,17 @@ export function JobPage() {
       return;
     }
 
+    let cancelled = false;
     let source: EventSource | null = null;
-    let retryCount = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     const revisionId = selectedRevisionId;
+    sseActiveRevisionIdRef.current = revisionId;
+    sseRetryCountRef.current = 0;
 
     const upsertRevision = (revision: TranscriptRevision) => {
+      if (cancelled) {
+        return;
+      }
       queryClient.setQueryData<TranscriptRevision[]>(["job", id, "revisions"], (current) => {
         const rows = current ?? [];
         if (rows.some((item) => item.id === revision.id)) {
@@ -463,32 +508,50 @@ export function JobPage() {
     };
 
     const connect = () => {
+      if (cancelled) {
+        return;
+      }
       source?.close();
       source = new EventSource(`/api/revisions/${revisionId}/events`);
       source.addEventListener("revision", (event) => {
-        retryCount = 0;
+        if (cancelled) {
+          return;
+        }
+        sseRetryCountRef.current = 0;
         upsertRevision(JSON.parse(event.data) as TranscriptRevision);
       });
       source.addEventListener("done", (event) => {
+        if (cancelled) {
+          return;
+        }
         const revision = JSON.parse(event.data) as TranscriptRevision;
         upsertRevision(revision);
         if (revision.status === "succeeded" || revision.status === "partial_failure" || revision.status === "failed") {
           notifyRevisionDone({
-            jobName: jobQuery.data?.mediaName ?? "AI 整理任务",
+            jobName: jobNameRef.current,
             status: revision.status,
             jobUrl: window.location.href,
           });
+        }
+        if (sseActiveRevisionIdRef.current === revisionId) {
+          sseActiveRevisionIdRef.current = null;
         }
         source?.close();
         void queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
       });
       source.onerror = () => {
+        if (cancelled) {
+          return;
+        }
         source?.close();
-        if (retryCount >= 1) {
+        if (sseRetryCountRef.current >= 1) {
+          if (sseActiveRevisionIdRef.current === revisionId) {
+            sseActiveRevisionIdRef.current = null;
+          }
           void queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
           return;
         }
-        retryCount += 1;
+        sseRetryCountRef.current += 1;
         reconnectTimer = setTimeout(connect, 1_000);
       };
     };
@@ -496,12 +559,16 @@ export function JobPage() {
     connect();
 
     return () => {
+      cancelled = true;
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
       }
+      if (sseActiveRevisionIdRef.current === revisionId) {
+        sseActiveRevisionIdRef.current = null;
+      }
       source?.close();
     };
-  }, [id, jobQuery.data?.mediaName, queryClient, selectedRevisionId, selectedRevisionStatus]);
+  }, [id, queryClient, selectedRevisionId, selectedRevisionStatus]);
 
   useEffect(() => {
     const currentRevisions = revisionsQuery.data ?? [];
@@ -913,13 +980,21 @@ export function JobPage() {
   });
 
   const selectedRevisionMode = selectedRevision?.mode as string | undefined;
-  const selectedRevisionDiffItems = selectedRevision ? getRevisionDiffItems(selectedRevision) : [];
+  const selectedRevisionDiffItems = useMemo(
+    () => (selectedRevision ? getRevisionDiffItems(selectedRevision) : []),
+    [selectedRevision]
+  );
   const selectedRevisionCanApply =
     (selectedRevisionMode === "verbatim" || selectedRevisionMode === "polished" || selectedRevisionMode === "fluent") &&
     selectedRevisionDiffItems.length > 0;
-  const selectedRevisionChangedCount =
-    selectedRevisionDiffItems.filter((item) => item.originalText !== item.revisedText).length;
-  const selectedRevisionAcceptedCount = selectedRevisionDiffItems.filter((item) => item.accepted === true).length;
+  const selectedRevisionChangedCount = useMemo(
+    () => selectedRevisionDiffItems.filter((item) => item.originalText !== item.revisedText).length,
+    [selectedRevisionDiffItems]
+  );
+  const selectedRevisionAcceptedCount = useMemo(
+    () => selectedRevisionDiffItems.filter((item) => item.accepted === true).length,
+    [selectedRevisionDiffItems]
+  );
   const selectedRevisionApplyLabel = selectedRevisionAcceptedCount > 0 ? "应用修订" : "应用全部修订";
   const selectedRevisionApplyTitle =
     selectedRevisionAcceptedCount > 0
@@ -928,14 +1003,20 @@ export function JobPage() {
   const anyRevisionBusy = revisions.some(
     (revision) => revision.status === "pending" || revision.status === "running"
   );
-  const visiblePrecheckTerms = frequentTerms.filter(
-    (term) => !ignoredPendingKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  const ignoredPendingKeySet = useMemo(() => new Set(ignoredPendingKeys), [ignoredPendingKeys]);
+  const visiblePrecheckTerms = useMemo(
+    () => frequentTerms.filter((term) => !ignoredPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
+    [frequentTerms, ignoredPendingKeySet]
   );
-  const visiblePrecheckDoubts = doubtRevision
-    ? getRevisionDiffItems(doubtRevision)
-        .filter((item) => item.kind === "question")
-        .filter((item) => !ignoredPendingKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`))
-    : [];
+  const visiblePrecheckDoubts = useMemo(
+    () =>
+      doubtRevision
+        ? getRevisionDiffItems(doubtRevision)
+            .filter((item) => item.kind === "question")
+            .filter((item) => !ignoredPendingKeySet.has(`doubt:${item.revisedText}:${item.segmentId}`))
+        : [],
+    [doubtRevision, ignoredPendingKeySet]
+  );
   const pendingPrecheckCount = visiblePrecheckTerms.length + visiblePrecheckDoubts.length;
   const precheckStatus = doubtRevision?.status ?? null;
   const precheckSucceeded = doubtRevision?.status === "succeeded";
@@ -968,7 +1049,7 @@ export function JobPage() {
     window.setTimeout(() => {
       frequentPanelContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 0);
-  }, []);
+  }, [setFrequentPanelOpen]);
   const beginFullRevision = useCallback(
     (mode: TranscriptRevisionMode, confirm = true, templateId?: string, options: { bypassPrecheck?: boolean } = {}) => {
       if (!options.bypassPrecheck && mode !== "doubts" && precheckGateActive) {
@@ -1089,7 +1170,6 @@ export function JobPage() {
   const locateFrequentOccurrence = useCallback(
     (term: FrequentTerm, occurrence: FrequentTermOccurrence) => {
       setTranscriptViewMode("segments");
-      safeWriteStorage("workbench.transcriptViewMode", "segments");
       setActiveFrequentTerm(term);
       const index = deferredSegments.findIndex((segment) => segment.id === occurrence.segmentId);
       if (index >= 0) {
@@ -1098,7 +1178,7 @@ export function JobPage() {
         window.setTimeout(() => textareaRefs.current.get(occurrence.segmentId)?.focus(), 80);
       }
     },
-    [deferredSegments, rowVirtualizer, seekToMs]
+    [deferredSegments, rowVirtualizer, seekToMs, setTranscriptViewMode]
   );
 
   const jumpToSegment = useCallback(
@@ -1242,29 +1322,13 @@ export function JobPage() {
   }, [volume]);
 
   useEffect(() => {
-    safeWriteStorage("workbench.frequentPanelOpen", frequentPanelOpen ? "true" : "false");
-  }, [frequentPanelOpen]);
-
-  useEffect(() => {
-    safeWriteStorage("workbench.transcriptViewMode", transcriptViewMode);
-  }, [transcriptViewMode]);
-
-  useEffect(() => {
-    safeWriteStorage("workbench.showProjectTermMarks", showProjectTermMarks ? "true" : "false");
-  }, [showProjectTermMarks]);
-
-  useEffect(() => {
-    safeWriteStorage("workbench.lastUsedProfileId", selectedLlmProfileId);
-  }, [selectedLlmProfileId]);
-
-  useEffect(() => {
     if (!selectedLlmProfileId || llmProfiles.length === 0) {
       return;
     }
     if (!llmProfiles.some((profile) => profile.id === selectedLlmProfileId)) {
       setSelectedLlmProfileId("");
     }
-  }, [llmProfiles, selectedLlmProfileId]);
+  }, [llmProfiles, selectedLlmProfileId, setSelectedLlmProfileId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1358,7 +1422,13 @@ export function JobPage() {
   }
 
   if (jobQuery.isError || !jobQuery.data) {
-    return <p className="rounded-xl border border-destructive/30 bg-destructive/5 p-5 text-sm text-destructive">任务加载失败</p>;
+    return (
+      <QueryErrorState
+        query={jobQuery}
+        title="任务加载失败"
+        description="请检查后端服务是否可用，或点击重试重新加载工作台。"
+      />
+    );
   }
 
   const job = jobQuery.data;
@@ -1381,7 +1451,7 @@ export function JobPage() {
   const selectedRevisionText = selectedRevision ? revisionToPlainText(selectedRevision) : "";
   const revisionStartBaseDisabled = job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy;
   const revisionStartNeedsPrecheck = precheckGateActive;
-  const revisionStartDisabled = revisionStartBaseDisabled || revisionStartNeedsPrecheck;
+  const revisionStartDisabled = revisionStartBaseDisabled;
   const revisionStartTitle = revisionStartNeedsPrecheck
     ? !precheckReady
       ? "请先到下方「待确认」区点「开始名词核对」"
@@ -1446,7 +1516,7 @@ export function JobPage() {
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" disabled={exportSelectedMutation.isPending || segments.length === 0}>
+                <Button type="button" variant="outline" disabled={exportSelectedMutation.isPending || segments.length === 0}>
                   {exportSelectedMutation.isPending ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
@@ -1517,7 +1587,7 @@ export function JobPage() {
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
+            <Button type="button" variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
               <Keyboard className="h-4 w-4" />
             </Button>
           </div>
@@ -1537,6 +1607,7 @@ export function JobPage() {
         <section className="rounded-lg border bg-card/95 px-3 py-1.5 shadow-sm backdrop-blur">
           <div className="flex items-center gap-3">
             <Button
+              type="button"
               size="icon"
               className="h-9 w-9 shrink-0"
               onClick={togglePlayback}
@@ -1797,6 +1868,7 @@ export function JobPage() {
             </div>
             <div className="flex rounded-md border bg-background p-1">
               <button
+                type="button"
                 className={cn(
                   "rounded px-3 py-1 text-sm",
                   transcriptViewMode === "segments" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
@@ -1806,6 +1878,7 @@ export function JobPage() {
                 分段模式
               </button>
               <button
+                type="button"
                 className={cn(
                   "rounded px-3 py-1 text-sm",
                   transcriptViewMode === "continuous" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
@@ -1825,7 +1898,14 @@ export function JobPage() {
             </label>
           </div>
           <TextToolbar text={originalTranscriptText} onMessage={(message, tone = "info") => toast({ tone, message })} />
-          {segmentsQuery.isError && <p className="p-4 text-sm text-destructive">分段加载失败</p>}
+          {segmentsQuery.isError && (
+            <QueryErrorState
+              query={segmentsQuery}
+              title="分段加载失败"
+              description="点击重试重新拉取原始转写分段。"
+              className="m-4"
+            />
+          )}
           {!segmentsQuery.isLoading && deferredSegments.length === 0 && (
             <p className="p-4 text-sm text-muted-foreground">暂无分段</p>
           )}
@@ -2042,38 +2122,18 @@ export function JobPage() {
                     void projectReferencesQuery.refetch();
                   }}
                 />
-                <span
-                  className="inline-flex"
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={revisionStartNeedsPrecheck ? "ghost" : "default"}
+                  className={cn(revisionStartNeedsPrecheck && "border border-dashed text-muted-foreground")}
                   title={revisionStartTitle}
-                  role={revisionStartNeedsPrecheck && !revisionStartBaseDisabled ? "button" : undefined}
-                  tabIndex={revisionStartNeedsPrecheck && !revisionStartBaseDisabled ? 0 : undefined}
-                  onClick={() => {
-                    if (revisionStartNeedsPrecheck && !revisionStartBaseDisabled) {
-                      beginFullRevision(selectedAiMode);
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (!revisionStartNeedsPrecheck || revisionStartBaseDisabled) {
-                      return;
-                    }
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      beginFullRevision(selectedAiMode);
-                    }
-                  }}
+                  disabled={revisionStartDisabled}
+                  onClick={() => beginFullRevision(selectedAiMode)}
                 >
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={revisionStartNeedsPrecheck ? "ghost" : "default"}
-                    className={cn(revisionStartNeedsPrecheck && "pointer-events-none border border-dashed text-muted-foreground")}
-                    disabled={revisionStartDisabled}
-                    onClick={() => beginFullRevision(selectedAiMode)}
-                  >
-                    {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                    {revisionStartNeedsPrecheck ? "开始整理 (需先核对)" : "开始整理"}
-                  </Button>
-                </span>
+                  {estimateMutation.isPending || revisionBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+                  {revisionStartNeedsPrecheck ? "开始整理 (需先核对)" : "开始整理"}
+                </Button>
               </div>
             </div>
             <TextToolbar text={selectedRevisionText} onMessage={(message, tone = "info") => toast({ tone, message })} />
@@ -2086,6 +2146,8 @@ export function JobPage() {
                 loading={revisionsQuery.isLoading}
                 cancelBusy={cancelRevisionMutation.isPending}
                 onCancel={() => cancelRevisionMutation.mutate(selectedRevision.id)}
+                regenerateBusy={fullRevisionMutation.isPending || estimateMutation.isPending}
+                onRegenerate={() => beginFullRevision(selectedRevision.mode, true, undefined, { bypassPrecheck: true })}
                 retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
                 onRetryFailed={() => retryFailedRevisionBatchesMutation.mutate(selectedRevision.id)}
                 onJumpToSegment={jumpToSegment}
@@ -2106,6 +2168,7 @@ export function JobPage() {
           onClick={(event) => event.stopPropagation()}
         >
           <button
+            type="button"
             className="flex w-full items-center rounded px-2 py-2 text-left text-sm hover:bg-accent"
             onClick={() => {
               resetMutation.mutate(contextMenu.segment);
@@ -2274,6 +2337,9 @@ function WorkbenchProgressBar({
   onOpenPending: () => void;
   onStartRevision: () => void;
 }) {
+  const precheckStep = steps.find((step) => step.id === "precheck");
+  const revisionStep = steps.find((step) => step.id === "revision");
+
   return (
     <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -2298,19 +2364,19 @@ function WorkbenchProgressBar({
           {pendingPrecheckCount > 0 ? (
             <span className="text-xs text-muted-foreground">{pendingPrecheckCount} 项待处理</span>
           ) : null}
-          {steps[1]?.status === "current" ? (
+          {precheckStep?.status === "current" ? (
             <Button
               type="button"
               size="sm"
-              variant={steps[1]?.action === "open_pending" ? "outline" : "default"}
-              disabled={precheckBusy && steps[1]?.action === "run_precheck"}
-              onClick={steps[1]?.action === "open_pending" ? onOpenPending : onRunPrecheck}
+              variant={precheckStep.action === "open_pending" ? "outline" : "default"}
+              disabled={precheckBusy && precheckStep.action === "run_precheck"}
+              onClick={precheckStep.action === "open_pending" ? onOpenPending : onRunPrecheck}
             >
               {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {steps[1]?.action === "open_pending" ? "处理疑点" : "开始名词核对"}
+              {precheckStep.action === "open_pending" ? "处理疑点" : "开始名词核对"}
             </Button>
           ) : null}
-          {steps[2]?.status === "current" ? (
+          {revisionStep?.status === "current" ? (
             <Button type="button" size="sm" onClick={onStartRevision}>
               开始整理
             </Button>
@@ -3087,6 +3153,8 @@ function ContinuousRevisionArticle({
   loading,
   cancelBusy,
   onCancel,
+  regenerateBusy,
+  onRegenerate,
   retryFailedBusy,
   onRetryFailed,
   onJumpToSegment,
@@ -3097,6 +3165,8 @@ function ContinuousRevisionArticle({
   loading: boolean;
   cancelBusy: boolean;
   onCancel: () => void;
+  regenerateBusy: boolean;
+  onRegenerate: () => void;
   retryFailedBusy: boolean;
   onRetryFailed: () => void;
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
@@ -3112,7 +3182,18 @@ function ContinuousRevisionArticle({
     return <p className="p-4 text-sm text-muted-foreground">AI 整理已取消。</p>;
   }
   if (revision.status === "failed") {
-    return <p className="p-4 text-sm text-destructive">{revision.errorMessage ?? "AI 整理失败"}</p>;
+    return (
+      <div className="p-4">
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <p className="font-medium text-destructive">AI 整理失败</p>
+          <p className="mt-2 break-words leading-6 text-muted-foreground">{revision.errorMessage ?? "AI 整理失败，请稍后重试。"}</p>
+          <Button type="button" className="mt-3" size="sm" variant="outline" disabled={regenerateBusy} onClick={onRegenerate}>
+            {regenerateBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
+            重新生成
+          </Button>
+        </div>
+      </div>
+    );
   }
   if (revision.status === "partial_failure") {
     return (
@@ -3463,6 +3544,7 @@ function SegmentRow({
         )}
       >
         <button
+          type="button"
           className="relative pt-2 text-left text-sm font-medium text-primary hover:underline"
           title={formatTimestamp(segment.startMs, true)}
           onClick={() => onJump(segment.startMs)}
@@ -3652,10 +3734,15 @@ function ContinuousSegmentChunk({
   }, [text]);
 
   const save = () => {
-    const value = spanRef.current?.textContent?.trim() ?? "";
+    const value = normalizeEditableText(spanRef.current?.textContent ?? "").trim();
     if (value && value !== text) {
       saveMutation.mutate(value);
     }
+  };
+
+  const handlePaste = (event: ReactClipboardEvent<HTMLSpanElement>) => {
+    event.preventDefault();
+    insertPlainTextAtSelection(normalizeEditableText(event.clipboardData.getData("text/plain")));
   };
 
   return (
@@ -3670,6 +3757,7 @@ function ContinuousSegmentChunk({
         activeTerm && text.includes(activeTerm) && "ring-1 ring-yellow-300"
       )}
       onClick={() => onJump(segment.startMs)}
+      onPaste={handlePaste}
       onBlur={save}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.ctrlKey) {
@@ -4490,7 +4578,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">快捷键</h2>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
             关闭
           </Button>
         </div>
@@ -4722,26 +4810,50 @@ function formatExportName(format: TranscriptExportFormat) {
 }
 
 function findActiveSegmentIndex(segments: TranscriptSegment[], currentTimeMs: number) {
-  if (segments.length === 0 || currentTimeMs < segments[0].startMs) {
+  if (segments.length === 0) {
+    return -1;
+  }
+  const timeline = segments
+    .map((segment, index) => ({ segment, index }))
+    .sort((a, b) => a.segment.startMs - b.segment.startMs || a.index - b.index);
+
+  if (currentTimeMs < timeline[0]!.segment.startMs) {
     return -1;
   }
 
   let low = 0;
-  let high = segments.length - 1;
+  let high = timeline.length - 1;
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
-    const segment = segments[mid];
-    const next = segments[mid + 1];
-    const end = next ? next.startMs : segment.endMs;
-    if (currentTimeMs < segment.startMs) {
+    const item = timeline[mid]!;
+    const next = timeline[mid + 1];
+    const end = Math.max(item.segment.startMs + 1, next?.segment.startMs ?? item.segment.endMs);
+    if (currentTimeMs < item.segment.startMs) {
       high = mid - 1;
     } else if (currentTimeMs >= end) {
       low = mid + 1;
     } else {
-      return mid;
+      return item.index;
     }
   }
-  return Math.max(0, Math.min(low - 1, segments.length - 1));
+  return timeline[Math.max(0, Math.min(low - 1, timeline.length - 1))]!.index;
+}
+
+function insertPlainTextAtSelection(text: string) {
+  if (typeof document.execCommand === "function" && document.execCommand("insertText", false, text)) {
+    return;
+  }
+
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) {
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  range.insertNode(document.createTextNode(text));
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 function isEditableShortcutTarget(target: EventTarget | null) {
