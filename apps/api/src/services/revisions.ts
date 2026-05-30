@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
-import { timeouts } from "../config/timeouts.js";
 import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisionBatches, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
@@ -9,6 +8,8 @@ import {
   appendPersonalMemoryToSystemPrompt,
   normalizeLlmError,
   classifyLlmError,
+  LlmHttpError,
+  LlmProviderError,
   type LLMProvider,
   type LlmGenerateOptions,
 } from "./llm-provider.js";
@@ -84,6 +85,16 @@ type SummaryResult = {
   keyPoints: string[];
   actionItems: string[];
   terms: Array<{ term: string; explanation: string }>;
+};
+
+export type RevisionErrorCategory = "rate_limit" | "timeout" | "json_parse" | "context_length" | "network" | "unknown" | "model_refusal";
+
+export type RevisionErrorClassification = {
+  errorCode: string;
+  errorCategory: RevisionErrorCategory;
+  httpStatus: number | null;
+  message: string;
+  retryable: boolean;
 };
 
 // 单批小，单次请求快，容错好。
@@ -328,9 +339,12 @@ export function retryFailedRevisionBatches(revisionId: string, logger?: Revision
         status: "pending",
         partialContent: null,
         errorMessage: null,
+        errorCode: null,
+        errorCategory: null,
+        httpStatus: null,
         startedAt: null,
         finishedAt: null,
-        retryCount: batch.retryCount + 1,
+        retryCount: 0,
       })
       .where(eq(transcriptRevisionBatches.id, batch.id))
       .run();
@@ -478,7 +492,8 @@ async function runTextRevision(
     getBatchLimits(activeLlm.kind, activeLlm.creds.model, mode),
     activeLlm.kind,
     customPrompt,
-    outputFormat
+    outputFormat,
+    logger
   );
   const storedBatches = ensureRevisionBatchRows(revisionId, batches);
   const diffItems: RevisionDiffItem[] = [];
@@ -519,6 +534,11 @@ async function runTextRevision(
     updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
     markRevisionBatchRunning(storedBatch.id);
     try {
+      let retryCount = storedBatch.retryCount ?? 0;
+      const recordBatchRetry = (classification: RevisionErrorClassification) => {
+        retryCount += 1;
+        markRevisionBatchRetry(storedBatch.id, retryCount, classification);
+      };
       const partialUpdater = createRevisionPartialUpdater(
         revisionId,
         batchPercent,
@@ -530,6 +550,7 @@ async function runTextRevision(
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
         logger,
+        onRetry: recordBatchRetry,
         run: () =>
           reviseBatch({
             llm: activeLlm,
@@ -545,6 +566,7 @@ async function runTextRevision(
             batchIndex: index + 1,
             batchCount: batches.length,
             logger,
+            onRetry: recordBatchRetry,
             onPartialContent: partialUpdater,
           }),
       });
@@ -555,9 +577,9 @@ async function runTextRevision(
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
       markRevisionBatchSucceeded(storedBatch.id, result.diff, result.tokensUsed, result.promptTokens, result.completionTokens);
     } catch (error) {
-      markRevisionBatchFailed(storedBatch.id, normalizeLlmError(error));
+      markRevisionBatchFailed(storedBatch.id, classifyRevisionError(error));
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
-      logger?.warn({ revisionId, batchIndex: index + 1, message: normalizeLlmError(error) }, "AI 整理批次失败，保留其他批次结果");
+      logger?.warn({ revisionId, batchIndex: index + 1, ...classifyRevisionError(error) }, "AI 整理批次失败，保留其他批次结果");
     }
   }
 
@@ -631,7 +653,8 @@ async function runSummaryRevision(
     getBatchLimits(activeLlm.kind, activeLlm.creds.model, "summary"),
     activeLlm.kind,
     customPrompt,
-    "segments"
+    "segments",
+    logger
   );
   const storedBatches = ensureRevisionBatchRows(revisionId, batches);
   const summaries: SummaryResult[] = [];
@@ -668,6 +691,11 @@ async function runSummaryRevision(
     updateRevisionProgress(revisionId, batchPercent, batchStep, batchDetail, batchRemainingSeconds);
     markRevisionBatchRunning(storedBatch.id);
     try {
+      let retryCount = storedBatch.retryCount ?? 0;
+      const recordBatchRetry = (classification: RevisionErrorClassification) => {
+        retryCount += 1;
+        markRevisionBatchRetry(storedBatch.id, retryCount, classification);
+      };
       const partialUpdater = createRevisionPartialUpdater(
         revisionId,
         batchPercent,
@@ -679,6 +707,7 @@ async function runSummaryRevision(
       const result = await runRevisionBatchWithRetry({
         batchIndex: index + 1,
         logger,
+        onRetry: recordBatchRetry,
         run: () =>
           summarizeBatch({
             llm: activeLlm,
@@ -692,6 +721,7 @@ async function runSummaryRevision(
             revisionId,
             templateId,
             logger,
+            onRetry: recordBatchRetry,
             onPartialContent: partialUpdater,
           }),
       });
@@ -702,9 +732,9 @@ async function runSummaryRevision(
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
       markRevisionBatchSucceeded(storedBatch.id, result.summary, result.tokensUsed, result.promptTokens, result.completionTokens);
     } catch (error) {
-      markRevisionBatchFailed(storedBatch.id, normalizeLlmError(error));
+      markRevisionBatchFailed(storedBatch.id, classifyRevisionError(error));
       batchDurationsSec.push(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
-      logger?.warn({ revisionId, batchIndex: index + 1, message: normalizeLlmError(error) }, "总结归纳批次失败，保留其他批次结果");
+      logger?.warn({ revisionId, batchIndex: index + 1, ...classifyRevisionError(error) }, "总结归纳批次失败，保留其他批次结果");
     }
   }
 
@@ -914,26 +944,33 @@ export async function runRevisionBatchWithRetry<T>(input: {
   run: () => Promise<T>;
   logger?: RevisionRetryLogger;
   sleep?: (ms: number) => Promise<void>;
+  onRetry?: (classification: RevisionErrorClassification) => void;
 }) {
   const sleep = input.sleep ?? delay;
+  const attemptsByCategory = new Map<RevisionErrorCategory, number>();
   for (let attemptIndex = 0; ; attemptIndex += 1) {
     try {
       return await input.run();
     } catch (error) {
-      const classified = classifyLlmError(error);
-      const retryDelaysMs = classified.kind === "rate_limit" ? timeouts.llmRetryDelaysRateLimit : timeouts.llmRetryDelays;
-      const delayMs = retryDelaysMs[attemptIndex];
-      if (delayMs === undefined || !isRetryableRevisionError(error)) {
+      const classified = classifyRevisionError(error);
+      const categoryAttempt = attemptsByCategory.get(classified.errorCategory) ?? 0;
+      const delayMs = getRevisionRetryDelayMs(classified.errorCategory, categoryAttempt);
+      if (delayMs === undefined || !classified.retryable) {
         throw error;
       }
+      attemptsByCategory.set(classified.errorCategory, categoryAttempt + 1);
 
       const retryAttempt = attemptIndex + 1;
+      input.onRetry?.(classified);
       input.logger?.warn(
         {
           batchIndex: input.batchIndex,
           retryAttempt,
           delayMs,
-          message: normalizeLlmError(error),
+          errorCategory: classified.errorCategory,
+          errorCode: classified.errorCode,
+          httpStatus: classified.httpStatus,
+          message: classified.message,
         },
         `第 ${input.batchIndex} 批第 ${retryAttempt} 次重试`
       );
@@ -943,7 +980,141 @@ export async function runRevisionBatchWithRetry<T>(input: {
 }
 
 export function isRetryableRevisionError(error: unknown) {
-  return classifyLlmError(error).retryable;
+  return classifyRevisionError(error).retryable;
+}
+
+export function calculateRevisionBackoffMs(attemptIndex: number) {
+  return Math.min(60_000, 5_000 * 2 ** Math.max(0, attemptIndex));
+}
+
+export function getRevisionRetryDelayMs(category: RevisionErrorCategory, attemptIndex: number) {
+  if (category === "rate_limit") {
+    return attemptIndex < 3 ? calculateRevisionBackoffMs(attemptIndex) : undefined;
+  }
+  if (category === "timeout") {
+    return attemptIndex < 1 ? 0 : undefined;
+  }
+  if (category === "network") {
+    return attemptIndex < 2 ? calculateRevisionBackoffMs(attemptIndex) : undefined;
+  }
+  if (category === "json_parse") {
+    return attemptIndex < 1 ? 0 : undefined;
+  }
+  return undefined;
+}
+
+export function classifyRevisionError(error: unknown): RevisionErrorClassification {
+  const httpStatus = readHttpStatus(error);
+  const message = normalizeLlmError(error);
+  const technicalDetail = readTechnicalDetail(error);
+  const haystack = `${message}\n${technicalDetail}`.toLowerCase();
+
+  if (isLlmJsonRecoveryError(error)) {
+    return toRevisionError("json_parse", "revision_json_parse", httpStatus, message, true);
+  }
+
+  if (error instanceof RevisionBatchBudgetError) {
+    return toRevisionError("context_length", "revision_batch_budget", httpStatus, message, false);
+  }
+
+  if (isContextLengthMessage(haystack)) {
+    return toRevisionError("context_length", "revision_context_length", httpStatus, message, false);
+  }
+
+  if (isModelRefusalMessage(haystack)) {
+    return toRevisionError("model_refusal", "revision_model_refusal", httpStatus, message, false);
+  }
+
+  const classified = classifyLlmError(error);
+  if (classified.kind === "rate_limit") {
+    return toRevisionError("rate_limit", "revision_rate_limit", httpStatus, message, true);
+  }
+  if (classified.kind === "timeout") {
+    return toRevisionError("timeout", "revision_timeout", httpStatus, message, true);
+  }
+  if (classified.kind === "server" || isNetworkMessage(haystack)) {
+    return toRevisionError("network", "revision_network", httpStatus, message, true);
+  }
+
+  const code = classified.kind === "auth" || classified.kind === "quota" ? `revision_${classified.kind}` : "revision_unknown";
+  return toRevisionError("unknown", code, httpStatus, message, false);
+}
+
+function toRevisionError(
+  errorCategory: RevisionErrorCategory,
+  errorCode: string,
+  httpStatus: number | null,
+  message: string,
+  retryable: boolean
+): RevisionErrorClassification {
+  return {
+    errorCategory,
+    errorCode,
+    httpStatus,
+    message,
+    retryable,
+  };
+}
+
+function readHttpStatus(error: unknown) {
+  if (error instanceof LlmHttpError || error instanceof LlmProviderError) {
+    return error.status ?? null;
+  }
+  if (error instanceof Error) {
+    const match = error.message.match(/\b([45]\d{2})\b/);
+    return match ? Number(match[1]) : null;
+  }
+  return null;
+}
+
+function readTechnicalDetail(error: unknown) {
+  if (error instanceof LlmProviderError) {
+    return error.technicalDetail;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function isContextLengthMessage(message: string) {
+  return (
+    message.includes("context length") ||
+    message.includes("context_length") ||
+    message.includes("maximum context") ||
+    message.includes("prompt too long") ||
+    message.includes("too many tokens") ||
+    message.includes("input is too long") ||
+    message.includes("maximum length") ||
+    message.includes("超过上下文") ||
+    message.includes("上下文长度") ||
+    message.includes("令牌过长")
+  );
+}
+
+function isModelRefusalMessage(message: string) {
+  return (
+    message.includes("refusal") ||
+    message.includes("content policy") ||
+    message.includes("safety") ||
+    message.includes("unsafe") ||
+    message.includes("无法协助") ||
+    message.includes("不能协助") ||
+    message.includes("拒绝")
+  );
+}
+
+function isNetworkMessage(message: string) {
+  return (
+    message.includes("fetch failed") ||
+    message.includes("network") ||
+    message.includes("econnreset") ||
+    message.includes("etimedout") ||
+    message.includes("enotfound") ||
+    message.includes("socket hang up") ||
+    message.includes("连接失败") ||
+    message.includes("网络")
+  );
 }
 
 function delay(ms: number) {
@@ -1235,6 +1406,7 @@ type ReviseBatchInput = {
   batchIndex: number;
   batchCount: number;
   logger?: RevisionRetryLogger;
+  onRetry?: (classification: RevisionErrorClassification) => void;
   onPartialContent?: (content: string) => void;
 };
 
@@ -1250,6 +1422,7 @@ type SummaryBatchInput = {
   revisionId: string;
   templateId?: string | null;
   logger?: RevisionRetryLogger;
+  onRetry?: (classification: RevisionErrorClassification) => void;
   onPartialContent?: (content: string) => void;
 };
 
@@ -1331,8 +1504,18 @@ async function executeReviseBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
+    input.onRetry?.(classifyRevisionError(error));
     input.onPartialContent?.("");
-    response = await generateWithStream(input.provider, input.llm.creds, baseOptions, input.onPartialContent);
+    response = await generateWithStream(
+      input.provider,
+      input.llm.creds,
+      {
+        ...baseOptions,
+        userMessage: buildJsonRetryUserMessage(userMessage, error),
+        jsonSchema: revisionJsonSchema(input.mode, input.outputFormat),
+      },
+      input.onPartialContent
+    );
     const diff = parseTextRevisionResponse(response.content, input);
     return {
       diff,
@@ -1390,6 +1573,7 @@ async function retryReviseBatchAfterJsonError(
   }
 
   const increasedMaxTokens = increaseMaxTokens(maxTokens);
+  input.onRetry?.(classifyRevisionError(error));
   input.logger?.warn(
     {
       batchIndex: input.batchIndex,
@@ -1510,8 +1694,18 @@ async function executeSummarizeBatch(
     if (!isLlmJsonRecoveryError(error)) {
       throw error;
     }
+    input.onRetry?.(classifyRevisionError(error));
     input.onPartialContent?.("");
-    response = await generateWithStream(input.provider, input.llm.creds, baseOptions, input.onPartialContent);
+    response = await generateWithStream(
+      input.provider,
+      input.llm.creds,
+      {
+        ...baseOptions,
+        userMessage: buildJsonRetryUserMessage(userMessage, error),
+        jsonSchema: summaryJsonSchema,
+      },
+      input.onPartialContent
+    );
     summary = parseSummaryResponse(response.content, input.logger);
   }
 
@@ -1533,6 +1727,7 @@ async function retrySummarizeBatchAfterJsonError(
   }
 
   const increasedMaxTokens = increaseMaxTokens(maxTokens);
+  input.onRetry?.(classifyRevisionError(error));
   input.logger?.warn(
     {
       batchIndex: input.batchIndex,
@@ -1667,6 +1862,9 @@ function ensureRevisionBatchRows(revisionId: string, batches: RevisionSegment[][
         startedAt: null,
         finishedAt: null,
         errorMessage: null,
+        errorCode: null,
+        errorCategory: null,
+        httpStatus: null,
         retryCount: 0,
         createdAt: timestamp,
       })
@@ -1690,6 +1888,9 @@ function markRevisionBatchRunning(batchId: string) {
       status: "running",
       partialContent: null,
       errorMessage: null,
+      errorCode: null,
+      errorCategory: null,
+      httpStatus: null,
       startedAt: nowIso(),
       finishedAt: null,
     })
@@ -1713,17 +1914,36 @@ function markRevisionBatchSucceeded(
       promptTokens: promptTokens ?? null,
       completionTokens: completionTokens ?? null,
       errorMessage: null,
+      errorCode: null,
+      errorCategory: null,
+      httpStatus: null,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisionBatches.id, batchId))
     .run();
 }
 
-function markRevisionBatchFailed(batchId: string, errorMessage: string) {
+function markRevisionBatchRetry(batchId: string, retryCount: number, classification: RevisionErrorClassification) {
+  db.update(transcriptRevisionBatches)
+    .set({
+      retryCount,
+      errorMessage: classification.message,
+      errorCode: classification.errorCode,
+      errorCategory: classification.errorCategory,
+      httpStatus: classification.httpStatus,
+    })
+    .where(eq(transcriptRevisionBatches.id, batchId))
+    .run();
+}
+
+function markRevisionBatchFailed(batchId: string, classification: RevisionErrorClassification) {
   db.update(transcriptRevisionBatches)
     .set({
       status: "failed",
-      errorMessage,
+      errorMessage: classification.message,
+      errorCode: classification.errorCode,
+      errorCategory: classification.errorCategory,
+      httpStatus: classification.httpStatus,
       finishedAt: nowIso(),
     })
     .where(eq(transcriptRevisionBatches.id, batchId))
@@ -1838,30 +2058,53 @@ function makeBatches(
   limits: RevisionBatchLimits,
   providerKind: LlmProviderKind = "custom",
   customPrompt: string | null = null,
-  outputFormat: RevisionOutputFormat = "segments"
+  outputFormat: RevisionOutputFormat = "segments",
+  logger?: RevisionRetryLogger
 ) {
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, providerKind, customPrompt, outputFormat);
-  if (inputTokens <= limits.threshold) {
-    return [segments];
-  }
-
   const basePromptText = `${appendPersonalMemoryToSystemPrompt(buildSystemPrompt(mode, providerKind, customPrompt, outputFormat), memory)}\n${buildHotwordText(hotwords)}`;
   const basePromptTokens = estimateTokenCount(basePromptText);
+  if (limits.budget <= basePromptTokens + 2_000) {
+    throw new RevisionBatchBudgetError(limits.budget, basePromptTokens);
+  }
 
-  // 保护：base prompt（system + memory + hotwords）已经接近或超过 budget 时，
-  // 防止退化成「每段一批」。至少保留 budget 一半给 segments，否则强制扩大 budget。
-  const minSegmentSpace = Math.max(Math.floor(limits.budget * 0.5), 2_000);
-  const effectiveBudget = basePromptTokens + minSegmentSpace > limits.budget
-    ? basePromptTokens + minSegmentSpace
-    : limits.budget;
+  if (inputTokens <= limits.threshold) {
+    logger?.info?.(
+      {
+        batchIdx: 1,
+        totalEstimated: inputTokens,
+        inputTokens,
+        segmentsInBatch: segments.length,
+      },
+      "AI 整理分批：单批命中阈值"
+    );
+    logger?.info?.(
+      {
+        totalBatches: 1,
+        totalTokens: inputTokens,
+        avgTokensPerBatch: inputTokens,
+      },
+      "AI 整理分批完成"
+    );
+    return [segments];
+  }
 
   const batches: RevisionSegment[][] = [];
   let current: RevisionSegment[] = [];
   let currentTokens = basePromptTokens;
   for (const segment of segments) {
     const segmentTokens = estimateTokenCount(formatSegmentForPrompt(segment));
-    if (current.length > 0 && currentTokens + segmentTokens > effectiveBudget) {
+    if (current.length > 0 && currentTokens + segmentTokens > limits.budget) {
       batches.push(current);
+      logger?.info?.(
+        {
+          batchIdx: batches.length,
+          totalEstimated: inputTokens,
+          inputTokens: currentTokens,
+          segmentsInBatch: current.length,
+        },
+        "AI 整理分批"
+      );
       current = [];
       currentTokens = basePromptTokens;
     }
@@ -1871,9 +2114,37 @@ function makeBatches(
 
   if (current.length > 0) {
     batches.push(current);
+    logger?.info?.(
+      {
+        batchIdx: batches.length,
+        totalEstimated: inputTokens,
+        inputTokens: currentTokens,
+        segmentsInBatch: current.length,
+      },
+      "AI 整理分批"
+    );
   }
 
+  logger?.info?.(
+    {
+      totalBatches: batches.length,
+      totalTokens: inputTokens,
+      avgTokensPerBatch: Math.round(inputTokens / Math.max(1, batches.length)),
+    },
+    "AI 整理分批完成"
+  );
+
   return batches;
+}
+
+class RevisionBatchBudgetError extends Error {
+  constructor(
+    readonly budget: number,
+    readonly basePromptTokens: number
+  ) {
+    super(`批次预算不足：basePromptTokens=${basePromptTokens}，budget=${budget}，需要缩小 prompt、专业词或个人记忆后再整理`);
+    this.name = "RevisionBatchBudgetError";
+  }
 }
 
 function estimateAdaptiveMaxTokens(
@@ -2395,11 +2666,23 @@ function buildSystemPrompt(
 function buildUserMessage(hotwords: string[], segments: RevisionSegment[], batchIndex: number, batchCount: number) {
   return [
     `批次：${batchIndex}/${batchCount}`,
+    "输出要求：只返回 JSON，不要返回解释文字。",
     "专业词列表：",
     buildHotwordText(hotwords) || "（无）",
     "",
     "待处理内容：",
     segments.map(formatSegmentForPrompt).join("\n"),
+  ].join("\n");
+}
+
+function buildJsonRetryUserMessage(userMessage: string, error: unknown) {
+  const rawPreview = error instanceof LlmJsonRecoveryError ? error.rawPreview : normalizeLlmError(error);
+  return [
+    userMessage,
+    "",
+    "上次模型输出不是合法 JSON，必须重新输出。",
+    "不要解释原因，不要使用 markdown 代码块，只返回符合 schema 的 JSON。",
+    `上次输出预览：${rawPreview}`,
   ].join("\n");
 }
 
@@ -3024,6 +3307,9 @@ function serializeRevisionBatch(batch: typeof transcriptRevisionBatches.$inferSe
     startedAt: batch.startedAt ?? null,
     finishedAt: batch.finishedAt ?? null,
     errorMessage: batch.errorMessage ?? null,
+    errorCode: batch.errorCode ?? null,
+    errorCategory: batch.errorCategory ?? null,
+    httpStatus: batch.httpStatus ?? null,
     retryCount: batch.retryCount,
     createdAt: batch.createdAt,
   };

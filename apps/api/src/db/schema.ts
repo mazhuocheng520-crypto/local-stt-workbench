@@ -314,6 +314,11 @@ export const transcriptRevisionBatches = sqliteTable(
     startedAt: text("started_at"),
     finishedAt: text("finished_at"),
     errorMessage: text("error_message"),
+    errorCode: text("error_code"),
+    errorCategory: text("error_category", {
+      enum: ["rate_limit", "timeout", "json_parse", "context_length", "network", "unknown", "model_refusal"],
+    }),
+    httpStatus: integer("http_status"),
     retryCount: integer("retry_count").notNull().default(0),
     createdAt: text("created_at").notNull(),
   },

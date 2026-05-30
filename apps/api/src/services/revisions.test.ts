@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { classifyLlmError, LlmHttpError } from "./llm-provider.js";
-import { estimateCost, estimateTokenCount, getBatchLimits, isRetryableRevisionError, runRevisionBatchWithRetry } from "./revisions.js";
+import { LlmHttpError } from "./llm-provider.js";
+import { LlmJsonRecoveryError } from "./llm-json-recovery.js";
+import {
+  calculateRevisionBackoffMs,
+  classifyRevisionError,
+  estimateCost,
+  estimateTokenCount,
+  getBatchLimits,
+  isRetryableRevisionError,
+  runRevisionBatchWithRetry,
+} from "./revisions.js";
 
 describe("revisions pricing helpers", () => {
   it("估算中文和英文 token 时保持正数", () => {
@@ -15,9 +24,10 @@ describe("revisions pricing helpers", () => {
     expect(estimateCost("doubao", 200_000, 10_000)).toBe(0.72);
   });
 
-  it("AI 整理批次遇到超时和 5xx 时按 5 秒、15 秒重试", async () => {
+  it("AI 整理批次遇到超时和 5xx 时按分类策略重试", async () => {
     const logger = { warn: vi.fn() };
     const sleeps: number[] = [];
+    const retries: string[] = [];
     let calls = 0;
 
     const result = await runRevisionBatchWithRetry({
@@ -36,11 +46,15 @@ describe("revisions pricing helpers", () => {
         }
         return "ok";
       },
+      onRetry: (classification) => {
+        retries.push(classification.errorCategory);
+      },
     });
 
     expect(result).toBe("ok");
     expect(calls).toBe(3);
-    expect(sleeps).toEqual([5_000, 15_000]);
+    expect(sleeps).toEqual([0, 5_000]);
+    expect(retries).toEqual(["timeout", "network"]);
     expect(logger.warn).toHaveBeenCalledTimes(2);
     expect(logger.warn.mock.calls[0]?.[1]).toBe("第 2 批第 1 次重试");
     expect(logger.warn.mock.calls[1]?.[1]).toBe("第 2 批第 2 次重试");
@@ -100,16 +114,52 @@ describe("revisions pricing helpers", () => {
     expect(isRetryableRevisionError(new LlmHttpError(400, "400 Bad Request"))).toBe(false);
   });
 
-  it("LLM 错误分类输出友好文案和重试标记", () => {
-    expect(classifyLlmError(new LlmHttpError(401, "401 Unauthorized"))).toMatchObject({
-      kind: "auth",
-      friendlyMessage: "AI 密钥不正确，请到设置页检查",
-      retryable: false,
-    });
-    expect(classifyLlmError(new LlmHttpError(429, "429 rate limited"))).toMatchObject({
-      kind: "rate_limit",
+  it("Revision 错误分类覆盖主要失败类型", () => {
+    expect(classifyRevisionError(new LlmHttpError(429, "429 rate limited"))).toMatchObject({
+      errorCategory: "rate_limit",
+      errorCode: "revision_rate_limit",
+      httpStatus: 429,
       retryable: true,
     });
+
+    const abortError = new Error("aborted");
+    abortError.name = "AbortError";
+    expect(classifyRevisionError(abortError)).toMatchObject({
+      errorCategory: "timeout",
+      retryable: true,
+    });
+
+    expect(classifyRevisionError(new LlmJsonRecoveryError("{bad"))).toMatchObject({
+      errorCategory: "json_parse",
+      retryable: true,
+    });
+
+    expect(classifyRevisionError(new LlmHttpError(400, "context length exceeded"))).toMatchObject({
+      errorCategory: "context_length",
+      retryable: false,
+    });
+
+    expect(classifyRevisionError(new Error("fetch failed"))).toMatchObject({
+      errorCategory: "network",
+      retryable: true,
+    });
+
+    expect(classifyRevisionError(new Error("model refusal: content policy"))).toMatchObject({
+      errorCategory: "model_refusal",
+      retryable: false,
+    });
+
+    expect(classifyRevisionError(new Error("bad prompt"))).toMatchObject({
+      errorCategory: "unknown",
+      retryable: false,
+    });
+  });
+
+  it("指数退避 helper 覆盖 attempt 边界", () => {
+    expect(calculateRevisionBackoffMs(0)).toBe(5_000);
+    expect(calculateRevisionBackoffMs(1)).toBe(10_000);
+    expect(calculateRevisionBackoffMs(2)).toBe(20_000);
+    expect(calculateRevisionBackoffMs(3)).toBe(40_000);
   });
 
   it("按 active provider 的上下文长度计算分批阈值", () => {

@@ -343,6 +343,9 @@ function applyCompatMigrations() {
       started_at text,
       finished_at text,
       error_message text,
+      error_code text,
+      error_category text,
+      http_status integer,
       retry_count integer NOT NULL DEFAULT 0,
       created_at text NOT NULL
     );
@@ -445,6 +448,10 @@ function applyCompatMigrations() {
     CREATE INDEX IF NOT EXISTS frequent_term_classifications_job_id_idx
       ON frequent_term_classifications(job_id);
   `);
+
+  addColumnIfMissing("transcript_revision_batches", "error_code", "text");
+  addColumnIfMissing("transcript_revision_batches", "error_category", "text");
+  addColumnIfMissing("transcript_revision_batches", "http_status", "integer");
 }
 
 function addColumnIfMissing(tableName: string, columnName: string, definition: string) {

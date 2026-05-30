@@ -28,6 +28,7 @@ export const transcriptRevisionScopeSchema = z.enum(["full", "segment"]);
 export const transcriptRevisionModeSchema = z.enum(["verbatim", "polished", "summary", "doubts"]);
 export const transcriptRevisionStatusSchema = z.enum(["pending", "running", "succeeded", "partial_failure", "failed", "cancelled"]);
 export const transcriptRevisionBatchStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
+export const revisionErrorCategorySchema = z.enum(["rate_limit", "timeout", "json_parse", "context_length", "network", "unknown", "model_refusal"]);
 export const llmProviderKindSchema = z.enum(["volcengine", "deepseek", "kimi", "openai", "codex-oauth", "custom"]);
 export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed", "failed"]);
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
@@ -186,6 +187,9 @@ export const transcriptRevisionBatchSchema = z.object({
   startedAt: z.string().nullable().optional().default(null),
   finishedAt: z.string().nullable().optional().default(null),
   errorMessage: z.string().nullable().optional().default(null),
+  errorCode: z.string().nullable().optional().default(null),
+  errorCategory: revisionErrorCategorySchema.nullable().optional().default(null),
+  httpStatus: z.number().int().positive().nullable().optional().default(null),
   retryCount: z.number().int().nonnegative().optional().default(0),
   createdAt: z.string(),
 });
@@ -600,6 +604,7 @@ export type TranscriptRevisionScope = z.infer<typeof transcriptRevisionScopeSche
 export type TranscriptRevisionMode = z.infer<typeof transcriptRevisionModeSchema>;
 export type TranscriptRevisionStatus = z.infer<typeof transcriptRevisionStatusSchema>;
 export type TranscriptRevisionBatchStatus = z.infer<typeof transcriptRevisionBatchStatusSchema>;
+export type RevisionErrorCategory = z.infer<typeof revisionErrorCategorySchema>;
 export type LlmProviderKind = z.infer<typeof llmProviderKindSchema>;
 export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
