@@ -74,6 +74,7 @@ import {
 import {
   cleanChapterTitle,
   deriveWorkbenchProgress,
+  findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
@@ -197,6 +198,13 @@ type PendingTermInput = {
   source: "frequent_term" | "doubt";
 };
 
+type SummaryTermInput = {
+  dictionaryId: string;
+  term: string;
+  explanation: string;
+  key: string;
+};
+
 type PendingIgnoreInput = {
   key: string;
   input: {
@@ -278,6 +286,7 @@ export function JobPage() {
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
+  const [addedTermSet, setAddedTermSet] = useState<Set<string>>(() => new Set());
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
   const [selectedReferenceDictionaryIds, setSelectedReferenceDictionaryIds] = useState<string[]>([]);
   const [selectedReferenceMaterialIds, setSelectedReferenceMaterialIds] = useState<string[]>([]);
@@ -397,6 +406,15 @@ export function JobPage() {
       null,
     [revisions]
   );
+  const latestPolishedRevision = useMemo(
+    () =>
+      [...revisions]
+        .filter((revision) => revision.mode === "polished" && revision.status === "succeeded")
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null,
+    [revisions]
+  );
+  const latestPolishedArticleDiff =
+    latestPolishedRevision && isRevisionArticleDiff(latestPolishedRevision.diff) ? latestPolishedRevision.diff : null;
   const hasSucceededContentRevision = revisions.some(
     (revision) => revision.mode !== "doubts" && revision.status === "succeeded"
   );
@@ -616,6 +634,29 @@ export function JobPage() {
       void queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
     },
     onError: (error) => toast(toErrorToast(error, "加入词典失败")),
+  });
+
+  const addSummaryTermMutation = useMutation({
+    mutationFn: async (input: SummaryTermInput) => {
+      await createDictionaryEntry(input.dictionaryId, {
+        pattern: input.term,
+        replacement: input.term,
+        matchType: "exact",
+        enabled: true,
+        note: input.explanation,
+      });
+      return input;
+    },
+    onSuccess: async (input) => {
+      setAddedTermSet((current) => {
+        const next = new Set(current);
+        next.add(input.key);
+        return next;
+      });
+      toast({ tone: "success", message: "已入库" });
+      await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "术语入库失败")),
   });
 
   const addPendingTermsInBatch = useCallback(
@@ -1022,6 +1063,39 @@ export function JobPage() {
     [deferredSegments, id, rowVirtualizer, seekToMs]
   );
 
+  const jumpToPolishedArticleChapter = useCallback(
+    (chapter: TranscriptChapter) => {
+      if (!latestPolishedRevision) {
+        toast({ tone: "error", message: "先生成通顺流畅整理稿" });
+        return;
+      }
+      const articleDiff = isRevisionArticleDiff(latestPolishedRevision.diff) ? latestPolishedRevision.diff : null;
+      if (!articleDiff) {
+        toast({ tone: "error", message: "当前整理稿没有章节锚点" });
+        return;
+      }
+      const articleChapter = findArticleChapterForSummaryChapter(articleDiff.chapters, chapter, deferredSegments);
+      if (!articleChapter) {
+        toast({ tone: "error", message: "找不到整理稿对应章节" });
+        return;
+      }
+
+      setSelectedAiMode("polished");
+      const scrollToAnchor = () => {
+        const anchor = aiRevisionSectionRef.current?.querySelector<HTMLElement>(
+          `[data-article-chapter-anchor="${articleChapter.anchorSegmentId}"]`
+        );
+        if (!anchor) {
+          toast({ tone: "error", message: "找不到整理稿对应章节" });
+          return;
+        }
+        anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      window.setTimeout(scrollToAnchor, selectedAiMode === "polished" ? 0 : 80);
+    },
+    [deferredSegments, latestPolishedRevision, selectedAiMode, toast]
+  );
+
   const ignorePendingItem = useCallback(
     (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
       setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
@@ -1220,6 +1294,23 @@ export function JobPage() {
   const availableReferenceMaterials = referenceMaterialsQuery.data ?? [];
   const canSyncToObsidian = Boolean(obsidianConfigQuery.data?.vaultPath?.trim());
   const selectedRevisionText = selectedRevision ? revisionToPlainText(selectedRevision) : "";
+  const addingSummaryTermKey = addSummaryTermMutation.isPending ? addSummaryTermMutation.variables?.key ?? null : null;
+  const addSummaryTermToDictionary = (term: TranscriptSummaryResult["terms"][number]) => {
+    if (!targetDictionaryId) {
+      toast({ tone: "error", message: "请先选择目标词库" });
+      return;
+    }
+    const key = `${targetDictionaryId}:${term.term}`;
+    if (addedTermSet.has(key) || addSummaryTermMutation.isPending) {
+      return;
+    }
+    addSummaryTermMutation.mutate({
+      dictionaryId: targetDictionaryId,
+      term: term.term,
+      explanation: term.explanation,
+      key,
+    });
+  };
   const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
     setSelectedAiMode(mode);
     if (revisionsByMode.has(mode) || job.status !== "succeeded" || segments.length === 0 || revisionBusy || estimateMutation.isPending) {
@@ -1535,6 +1626,14 @@ export function JobPage() {
               : undefined
         }
         onJumpToSegment={jumpToSegment}
+        polishedRevisionReady={Boolean(latestPolishedRevision)}
+        polishedRevisionHasArticle={Boolean(latestPolishedArticleDiff)}
+        onJumpToRevisionChapter={jumpToPolishedArticleChapter}
+        targetDictionaryId={targetDictionaryId}
+        addedTermSet={addedTermSet}
+        addingTermKey={addingSummaryTermKey}
+        addingTermBusy={addSummaryTermMutation.isPending}
+        onAddSummaryTerm={addSummaryTermToDictionary}
         onRegenerate={() => beginFullRevision("summary", true, undefined, { bypassPrecheck: true })}
       />
 
@@ -2109,6 +2208,14 @@ function WorkbenchSummaryCard({
   regenerateDisabled,
   regenerateTitle,
   onJumpToSegment,
+  polishedRevisionReady,
+  polishedRevisionHasArticle,
+  onJumpToRevisionChapter,
+  targetDictionaryId,
+  addedTermSet,
+  addingTermKey,
+  addingTermBusy,
+  onAddSummaryTerm,
   onRegenerate,
 }: {
   className?: string;
@@ -2118,6 +2225,14 @@ function WorkbenchSummaryCard({
   regenerateDisabled: boolean;
   regenerateTitle?: string;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
+  polishedRevisionReady: boolean;
+  polishedRevisionHasArticle: boolean;
+  onJumpToRevisionChapter: (chapter: TranscriptChapter) => void;
+  targetDictionaryId: string;
+  addedTermSet: Set<string>;
+  addingTermKey: string | null;
+  addingTermBusy: boolean;
+  onAddSummaryTerm: (term: TranscriptSummaryResult["terms"][number]) => void;
   onRegenerate: () => void;
 }) {
   const sections = useMemo(() => getWorkbenchSummarySections(result), [result]);
@@ -2150,6 +2265,14 @@ function WorkbenchSummaryCard({
   const overviewSlice = getOverviewVisibleSlice(overviewParagraphs, overviewExpanded);
   const hasContent = sections.some((section) => section.visible);
   const isRunning = revision?.status === "pending" || revision?.status === "running";
+  const revisionChapterButtonTitle = !polishedRevisionReady
+    ? "先生成通顺流畅整理稿"
+    : !polishedRevisionHasArticle
+      ? "当前整理稿没有章节锚点"
+      : undefined;
+  const termAddDisabledTitle = !targetDictionaryId
+    ? "请先到下方「待确认 → 参考词库」下拉里选一个目标词库"
+    : undefined;
 
   useEffect(() => {
     setOverviewExpanded(false);
@@ -2216,19 +2339,35 @@ function WorkbenchSummaryCard({
                       const segment = findClosestSegmentByMs(segments, chapter.startMs);
                       return (
                         <article key={`${chapter.title}-${chapter.startMs}-${index}`} className="rounded-md border bg-background/70 p-3">
-                          <button
-                            type="button"
-                            className="text-left text-sm font-semibold hover:text-primary hover:underline"
-                            disabled={!segment}
-                            title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "找不到对应原文段"}
-                            onClick={() => {
-                              if (segment) {
-                                onJumpToSegment(segment.id, chapter.startMs);
-                              }
-                            }}
-                          >
-                            {index + 1}. {cleanChapterTitle(chapter.title)}
-                          </button>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <p className="min-w-0 text-sm font-semibold">{index + 1}. {cleanChapterTitle(chapter.title)}</p>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!segment}
+                                title={segment ? `跳到 ${formatTimestamp(segment.startMs, true)}` : "找不到对应原文段"}
+                                onClick={() => {
+                                  if (segment) {
+                                    onJumpToSegment(segment.id, chapter.startMs);
+                                  }
+                                }}
+                              >
+                                在原文中查看 →
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={!polishedRevisionReady || !polishedRevisionHasArticle}
+                                title={revisionChapterButtonTitle}
+                                onClick={() => onJumpToRevisionChapter(chapter)}
+                              >
+                                在整理稿中查看 →
+                              </Button>
+                            </div>
+                          </div>
                           <p className="mt-1 text-xs text-muted-foreground">
                             {formatTimestamp(chapter.startMs)} - {formatTimestamp(chapter.endMs)}
                           </p>
@@ -2247,12 +2386,35 @@ function WorkbenchSummaryCard({
 
                 {section.id === "terms" && (
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {result.terms.map((term, index) => (
-                      <div key={`${term.term}-${index}`} className="rounded-md border bg-background/70 p-3 text-sm">
-                        <span className="font-medium">{term.term}</span>
-                        <span className="text-muted-foreground">：{term.explanation}</span>
-                      </div>
-                    ))}
+                    {result.terms.map((term, index) => {
+                      const termKey = targetDictionaryId ? `${targetDictionaryId}:${term.term}` : "";
+                      const added = Boolean(termKey && addedTermSet.has(termKey));
+                      const addingThisTerm = Boolean(termKey && addingTermKey === termKey);
+                      return (
+                        <div key={`${term.term}-${index}`} className="rounded-md border bg-background/70 p-3 text-sm">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-medium">{term.term}</span>
+                              <span className="text-muted-foreground">：{term.explanation}</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {added && <Badge variant="success">已入库 ✓</Badge>}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-xs"
+                                disabled={!targetDictionaryId || added || addingTermBusy}
+                                title={added ? "已加入当前词库" : termAddDisabledTitle}
+                                onClick={() => onAddSummaryTerm(term)}
+                              >
+                                {addingThisTerm ? "入库中..." : "+ 入词库"}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -2942,16 +3104,50 @@ function renderClickableArticleChapters(
   searchQuery: string,
   onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void
 ) {
-  const chapterByTitle = new Map(chapters.map((chapter) => [cleanChapterTitle(chapter.title), chapter]));
   const lines = text.split("\n");
+  const sortedChapters = [...chapters].sort((a, b) => {
+    const segmentA = segmentById.get(a.anchorSegmentId);
+    const segmentB = segmentById.get(b.anchorSegmentId);
+    return (segmentA?.startMs ?? 0) - (segmentB?.startMs ?? 0);
+  });
+  const chapterByTitle = new Map(sortedChapters.map((chapter) => [cleanChapterTitle(chapter.title), chapter]));
+  const titleMatchedAnchors = new Set(
+    lines
+      .map((line) => chapterByTitle.get(cleanChapterTitle(line))?.anchorSegmentId)
+      .filter((anchorSegmentId): anchorSegmentId is string => Boolean(anchorSegmentId))
+  );
+  const contentLineIndexes = lines
+    .map((line, index) => (line.trim() ? index : -1))
+    .filter((index) => index >= 0);
+  const fallbackAnchorsByLine = new Map<number, TranscriptRevisionArticle["chapters"]>();
+  sortedChapters
+    .filter((chapter) => !titleMatchedAnchors.has(chapter.anchorSegmentId))
+    .forEach((chapter, index) => {
+      const lineIndex = contentLineIndexes[Math.min(index, Math.max(0, contentLineIndexes.length - 1))] ?? 0;
+      fallbackAnchorsByLine.set(lineIndex, [...(fallbackAnchorsByLine.get(lineIndex) ?? []), chapter]);
+    });
+
   return lines.map((line, index) => {
     const cleanLine = cleanChapterTitle(line);
     const chapter = chapterByTitle.get(cleanLine);
     const segment = chapter ? segmentById.get(chapter.anchorSegmentId) : null;
     const content = renderHighlightedText(line, searchQuery);
+    const anchorChapters = [
+      ...(chapter ? [chapter] : []),
+      ...(fallbackAnchorsByLine.get(index) ?? []).filter((item) => item.anchorSegmentId !== chapter?.anchorSegmentId),
+    ];
+    const anchorMarkers = anchorChapters.map((item, markerIndex) => (
+      <span
+        key={`article-anchor-${item.anchorSegmentId}-${markerIndex}`}
+        data-article-chapter-anchor={item.anchorSegmentId}
+        className="inline-block h-px w-px scroll-mt-24 align-baseline"
+        aria-hidden="true"
+      />
+    ));
     if (!chapter || !segment) {
       return (
         <span key={`${line}-${index}`}>
+          {anchorMarkers}
           {content}
           {index < lines.length - 1 ? "\n" : null}
         </span>
@@ -2959,6 +3155,7 @@ function renderClickableArticleChapters(
     }
     return (
       <span key={`${line}-${index}`}>
+        {anchorMarkers}
         <button
           type="button"
           className="rounded px-1 text-left font-semibold text-primary hover:bg-accent"
