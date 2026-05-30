@@ -31,11 +31,12 @@ export function deriveWorkbenchProgress(input: {
 }) {
   const transcriptionDone = input.jobStatus === "succeeded";
   const pendingPrecheckCount = input.pendingDoubtCount + input.pendingFrequentCount;
-  const precheckDone = Boolean(input.precheckStatus === "succeeded" && pendingPrecheckCount === 0);
+  const precheckCompleted = input.precheckStatus === "succeeded" || input.precheckStatus === "partial_failure";
+  const precheckDone = Boolean(precheckCompleted && pendingPrecheckCount === 0);
   const revisionDone = input.hasSucceededRevision;
 
   const precheckAction =
-    input.precheckBusy || input.precheckStatus !== "succeeded"
+    input.precheckBusy || !precheckCompleted
       ? "run_precheck"
       : pendingPrecheckCount > 0
         ? "open_pending"

@@ -109,6 +109,50 @@ describe("job page helpers", () => {
     expect(readyToRevise.steps[2]?.action).toBe("start_revision");
   });
 
+  it("treats partial failure with no pending items as completed precheck", () => {
+    const progress = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "partial_failure",
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: false,
+    });
+
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(progress.steps[1]?.action).toBe("none");
+    expect(progress.steps[2]?.action).toBe("start_revision");
+  });
+
+  it("keeps partial failure current when visible precheck items remain", () => {
+    const progress = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "partial_failure",
+      precheckBusy: false,
+      pendingDoubtCount: 1,
+      pendingFrequentCount: 2,
+      hasSucceededRevision: false,
+    });
+
+    expect(progress.pendingPrecheckCount).toBe(3);
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "current", "pending"]);
+    expect(progress.steps[1]?.action).toBe("open_pending");
+  });
+
+  it("keeps succeeded precheck with no pending items completed", () => {
+    const progress = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "succeeded",
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: false,
+    });
+
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(progress.steps[1]?.action).toBe("none");
+  });
+
   it("builds guidance for missing precheck", () => {
     expect(buildPrecheckGuidance(false, 0)).toEqual({
       title: "名词核对还没完成",
