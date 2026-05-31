@@ -85,9 +85,11 @@ import {
   getWorkbenchSummarySections,
   normalizeEditableText,
   OVERVIEW_VISIBLE_THRESHOLD,
+  SUMMARY_CHAPTER_INITIAL_LIMIT,
   shouldScrollToRevisionResult,
   type PrecheckGuidance,
   type RevisionStatusSnapshot,
+  type WorkbenchSummarySection,
   type WorkbenchSummarySectionId,
   type WorkbenchProgressStep,
 } from "./job-helpers";
@@ -179,6 +181,7 @@ const fallbackPromptTemplates: PromptTemplate[] = fullRevisionModes.map((mode, i
 }));
 
 const parseStoredString = (raw: string) => raw;
+const parseStoredBoolean = (raw: string) => raw === "true";
 const parseStoredBooleanDefaultTrue = (raw: string) => raw !== "false";
 const serializeStoredBoolean = (value: boolean) => (value ? "true" : "false");
 const parseTranscriptViewMode = (raw: string): "segments" | "continuous" =>
@@ -324,9 +327,9 @@ export function JobPage() {
   );
   const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
   const [frequentPanelOpen, setFrequentPanelOpen] = useStoredState(
-    "workbench.frequentPanelOpen",
-    true,
-    parseStoredBooleanDefaultTrue,
+    "workbench.reviewQueueOpen",
+    false,
+    parseStoredBoolean,
     serializeStoredBoolean
   );
   const [frequentThreshold, setFrequentThreshold] = useState(8);
@@ -336,6 +339,12 @@ export function JobPage() {
   const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
   const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
   const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
+  const [playerDetailsOpen, setPlayerDetailsOpen] = useStoredState(
+    "workbench.playerDetailsOpen",
+    false,
+    parseStoredBoolean,
+    serializeStoredBoolean
+  );
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
   const [addedTermSet, setAddedTermSet] = useState<Set<string>>(() => new Set());
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
@@ -606,6 +615,7 @@ export function JobPage() {
 
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
+  const markedSegments = useMemo(() => deferredSegments.filter((segment) => segment.isMarked), [deferredSegments]);
   const activeSegmentIndex = useMemo(
     () => findActiveSegmentIndex(deferredSegments, currentTimeMs),
     [deferredSegments, currentTimeMs]
@@ -1485,112 +1495,131 @@ export function JobPage() {
 
   return (
     <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
-      <div className="sticky top-16 z-30 max-h-[25dvh] space-y-2 overflow-y-auto overscroll-contain pr-1 xl:top-4">
+      <div className="sticky top-14 z-30 space-y-2 pr-1 xl:top-4">
         <header className="rounded-lg border bg-card/95 px-4 py-2 shadow-sm backdrop-blur">
-          <div className="flex w-full flex-wrap items-center gap-3">
-            <Button asChild variant="outline" size="icon" aria-label="返回项目">
-              <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div className="min-w-0 flex-1">
-              <h1 className="truncate text-lg font-semibold leading-6 text-foreground">{job.projectName ?? "未命名项目"}</h1>
-              <p className="truncate text-sm font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+            <div className="flex min-w-0 items-start gap-3">
+              <Button asChild variant="outline" size="icon" className="shrink-0" aria-label="返回项目">
+                <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
+                  <ArrowLeft className="h-4 w-4" />
+                </Link>
+              </Button>
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-lg font-semibold leading-6 text-foreground">{job.projectName ?? "未命名项目"}</h1>
+                <p className="truncate text-sm font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto] lg:col-span-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <JobStatusBadge status={job.status} />
-                <Badge variant="outline">{formatProviderName(job.provider)}</Badge>
-                <Badge variant={job.transport === "flash" ? "info" : "secondary"}>{formatTransportName(job.transport)}</Badge>
-                <Badge variant="outline" className="font-normal">
+                <Badge variant="outline" className="hidden sm:inline-flex">{formatProviderName(job.provider)}</Badge>
+                <Badge variant={job.transport === "flash" ? "info" : "secondary"} className="hidden sm:inline-flex">{formatTransportName(job.transport)}</Badge>
+                <Badge variant="outline" className="hidden font-normal md:inline-flex">
                   已应用 {job.hotwordCount ?? 0} 个热词
                 </Badge>
                 <span className="text-xs text-muted-foreground">
                   已编辑 {editedCount} / {segments.length}
                 </span>
                 <Badge variant="outline" className="font-normal">自动保存</Badge>
+                <Badge variant={markedSegments.length > 0 ? "warning" : "outline"} className="font-normal">
+                  精华 {markedSegments.length}
+                </Badge>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="hidden md:inline-flex"
+                  onClick={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  <BookOpen className="mr-2 h-4 w-4" />
+                  校对区
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/app/jobs/${job.id}/highlights`}>
+                    <Star className="mr-2 h-4 w-4" />
+                    精华页
+                  </Link>
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" disabled={exportSelectedMutation.isPending || segments.length === 0}>
+                      {exportSelectedMutation.isPending ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <FileDown className="mr-2 h-4 w-4" />
+                      )}
+                      导出
+                      <ChevronDown className="ml-2 h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-64">
+                    <DropdownMenuLabel>格式</DropdownMenuLabel>
+                    {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
+                      <DropdownMenuCheckboxItem
+                        key={format}
+                        checked={exportPreference.formats.includes(format)}
+                        onCheckedChange={() =>
+                          setExportPreference((current) => ({ ...current, formats: toggleExportFormat(current.formats, format) }))
+                        }
+                        onSelect={(event) => event.preventDefault()}
+                      >
+                        {formatExportName(format)}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>内容</DropdownMenuLabel>
+                    {exportContentOptions.map((option) => (
+                      <DropdownMenuCheckboxItem
+                        key={option.key}
+                        checked={exportPreference.options[option.key]}
+                        onCheckedChange={() =>
+                          setExportPreference((current) => ({
+                            ...current,
+                            options: {
+                              ...current.options,
+                              [option.key]: !current.options[option.key],
+                            },
+                          }))
+                        }
+                        onSelect={(event) => event.preventDefault()}
+                      >
+                        {option.label}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <div className="p-2">
+                      <Button
+                        type="button"
+                        className="w-full"
+                        disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
+                        onClick={() => exportSelectedMutation.mutate(exportPreference)}
+                      >
+                        {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
+                        开始导出
+                      </Button>
+                    </div>
+                    {canSyncToObsidian && (
+                      <div className="px-2 pb-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="w-full"
+                          disabled={obsidianSyncMutation.isPending}
+                          onClick={() => obsidianSyncMutation.mutate()}
+                        >
+                          {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
+                        </Button>
+                      </div>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button type="button" variant="outline" size="icon" className="h-10 w-10" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
+                  <Keyboard className="h-4 w-4" />
+                </Button>
               </div>
             </div>
-            <Button asChild variant="outline">
-              <Link to={`/app/jobs/${job.id}/highlights`}>
-                <Star className="mr-2 h-4 w-4" />
-                精华页
-              </Link>
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" disabled={exportSelectedMutation.isPending || segments.length === 0}>
-                  {exportSelectedMutation.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <FileDown className="mr-2 h-4 w-4" />
-                  )}
-                  导出
-                  <ChevronDown className="ml-2 h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
-                <DropdownMenuLabel>格式</DropdownMenuLabel>
-                {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
-                  <DropdownMenuCheckboxItem
-                    key={format}
-                    checked={exportPreference.formats.includes(format)}
-                    onCheckedChange={() =>
-                      setExportPreference((current) => ({ ...current, formats: toggleExportFormat(current.formats, format) }))
-                    }
-                    onSelect={(event) => event.preventDefault()}
-                  >
-                    {formatExportName(format)}
-                  </DropdownMenuCheckboxItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel>内容</DropdownMenuLabel>
-                {exportContentOptions.map((option) => (
-                  <DropdownMenuCheckboxItem
-                    key={option.key}
-                    checked={exportPreference.options[option.key]}
-                    onCheckedChange={() =>
-                      setExportPreference((current) => ({
-                        ...current,
-                        options: {
-                          ...current.options,
-                          [option.key]: !current.options[option.key],
-                        },
-                      }))
-                    }
-                    onSelect={(event) => event.preventDefault()}
-                  >
-                    {option.label}
-                  </DropdownMenuCheckboxItem>
-                ))}
-                <DropdownMenuSeparator />
-                <div className="p-2">
-                  <Button
-                    type="button"
-                    className="w-full"
-                    disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
-                    onClick={() => exportSelectedMutation.mutate(exportPreference)}
-                  >
-                    {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
-                    开始导出
-                  </Button>
-                </div>
-                {canSyncToObsidian && (
-                  <div className="px-2 pb-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full"
-                      disabled={obsidianSyncMutation.isPending}
-                      onClick={() => obsidianSyncMutation.mutate()}
-                    >
-                      {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
-                    </Button>
-                  </div>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button type="button" variant="outline" size="icon" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
-              <Keyboard className="h-4 w-4" />
-            </Button>
           </div>
         </header>
 
@@ -1635,22 +1664,34 @@ export function JobPage() {
       </div>
 
       <section className={cn("rounded-lg border bg-card/95 p-4 shadow-sm backdrop-blur", mobilePane !== "player" && "hidden md:block")}>
-          <audio
-            ref={audioRef}
-            src={`/api/media/${job.mediaFileId}/file`}
-            preload="metadata"
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
-            onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
-            onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
-          />
+        <audio
+          ref={audioRef}
+          src={`/api/media/${job.mediaFileId}/file`}
+          preload="metadata"
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => setIsPlaying(false)}
+          onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
+          onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium">播放器与上下文</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {activeSegment ? `当前第 ${activeSegment.idx + 1} 段 · ${formatTimestamp(activeSegment.startMs)}` : "展开后查看波形、倍速、音量和当前段上下文"}
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setPlayerDetailsOpen((current) => !current)}>
+            {playerDetailsOpen ? "收起播放器" : "展开播放器"}
+            <ChevronDown className={cn("ml-2 h-4 w-4 transition-transform", playerDetailsOpen && "rotate-180")} />
+          </Button>
+        </div>
+        {playerDetailsOpen && (
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
             <div className="min-w-0">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm font-medium">音频播放器</p>
+              <div className="mt-4">
+                <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
               </div>
-              <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
               <div className="mt-3 flex items-center gap-3">
                 <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停" : "播放"}>
                   {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
@@ -1739,6 +1780,7 @@ export function JobPage() {
               )}
             </div>
           </div>
+        )}
         </section>
 
       {job.errorMessage && (
@@ -1806,8 +1848,15 @@ export function JobPage() {
         <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
       </section>
 
+      <HighlightsStrip
+        className={cn(mobilePane !== "text" && "hidden md:block")}
+        jobId={job.id}
+        markedSegments={markedSegments}
+        onJumpToSegment={jumpToSegment}
+      />
+
       {job.status === "succeeded" && (
-        <div ref={frequentPanelContainerRef} className={cn(mobilePane !== "pending" && "hidden md:block")}>
+        <div ref={frequentPanelContainerRef} className={cn("scroll-mt-72", mobilePane !== "pending" && "hidden md:block")}>
           <FrequentTermsPanel
             open={frequentPanelOpen}
             onToggle={() => setFrequentPanelOpen((current) => !current)}
@@ -1857,7 +1906,7 @@ export function JobPage() {
         </div>
       )}
 
-      <div className={cn("grid w-full gap-4 xl:grid-cols-[minmax(0,35fr)_minmax(0,65fr)]", mobilePane !== "text" && "hidden md:grid")}>
+      <div id="workbench-editor-grid" className={cn("grid w-full scroll-mt-72 gap-4 xl:grid-cols-[minmax(420px,42fr)_minmax(0,58fr)]", mobilePane !== "text" && "hidden md:grid")}>
         <TextToolbarProvider>
           <TextToolbarFrame>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
@@ -1979,7 +2028,7 @@ export function JobPage() {
 
         <TextToolbarProvider>
           <TextToolbarFrame>
-            <section ref={aiRevisionSectionRef} id="ai-revision-workspace" className="min-h-0">
+            <section ref={aiRevisionSectionRef} id="ai-revision-workspace" className="min-h-0 scroll-mt-72">
             <div className="border-b px-4 py-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -2480,26 +2529,15 @@ function WorkbenchSummaryCard({
   onRegenerate: () => void;
 }) {
   const sections = useMemo(() => getWorkbenchSummarySections(result), [result]);
-  const [openSections, setOpenSections] = useState<Record<WorkbenchSummarySectionId, boolean>>(() => ({
-    overview: true,
-    chapters: true,
-    terms: false,
-    actionItems: false,
-    keyPoints: false,
-  }));
+  const sectionStateKey = sections.map((section) => `${section.id}:${section.count}:${section.defaultOpen}`).join("|");
+  const [openSections, setOpenSections] = useState<Record<WorkbenchSummarySectionId, boolean>>(() => createSummarySectionState(sections));
   const [overviewExpanded, setOverviewExpanded] = useState(false);
+  const [chaptersExpanded, setChaptersExpanded] = useState(false);
 
   useEffect(() => {
-    setOpenSections((current) => {
-      const next = { ...current };
-      for (const section of sections) {
-        if (!(section.id in current)) {
-          next[section.id] = section.defaultOpen;
-        }
-      }
-      return next;
-    });
-  }, [sections]);
+    setOpenSections(createSummarySectionState(sections));
+    setChaptersExpanded(false);
+  }, [sectionStateKey, sections]);
 
   const toggleSection = (sectionId: WorkbenchSummarySectionId) => {
     setOpenSections((current) => ({ ...current, [sectionId]: !current[sectionId] }));
@@ -2507,6 +2545,7 @@ function WorkbenchSummaryCard({
 
   const overviewParagraphs = result?.overview ? formatOverviewParagraphs(result.overview) : [];
   const overviewSlice = getOverviewVisibleSlice(overviewParagraphs, overviewExpanded);
+  const visibleChapters = result ? (chaptersExpanded ? result.chapters : result.chapters.slice(0, SUMMARY_CHAPTER_INITIAL_LIMIT)) : [];
   const hasContent = sections.some((section) => section.visible);
   const isRunning = revision?.status === "pending" || revision?.status === "running";
   const revisionChapterButtonTitle = !polishedRevisionReady
@@ -2548,7 +2587,17 @@ function WorkbenchSummaryCard({
           正在生成总结，完成后会自动显示全文概要和章节。
         </p>
       ) : hasContent && result ? (
-        <div className="mt-4 space-y-3">
+        <>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {sections
+            .filter((section) => section.visible)
+            .map((section) => (
+              <Badge key={section.id} variant={section.defaultOpen ? "secondary" : "outline"} className="font-normal">
+                {section.label} {section.count}
+              </Badge>
+            ))}
+        </div>
+        <div className="mt-3 space-y-3">
           {sections.map((section) => {
             if (!section.visible) {
               return null;
@@ -2564,7 +2613,7 @@ function WorkbenchSummaryCard({
               >
                 {section.id === "overview" && (
                   <div className="space-y-3 text-sm leading-6">
-                    <div className="space-y-2">
+                    <div className={cn("space-y-2 pr-1", overviewExpanded ? "max-h-[70dvh] overflow-auto" : "max-h-40 overflow-hidden")}>
                       {overviewSlice.items.map((paragraph, index) => (
                         <p key={`${paragraph}-${index}`}>{paragraph}</p>
                       ))}
@@ -2579,7 +2628,7 @@ function WorkbenchSummaryCard({
 
                 {section.id === "chapters" && (
                   <div className="space-y-3">
-                    {result.chapters.map((chapter, index) => {
+                    {visibleChapters.map((chapter, index) => {
                       const segment = findClosestSegmentByMs(segments, chapter.startMs);
                       return (
                         <article key={`${chapter.title}-${chapter.startMs}-${index}`} className="rounded-md border bg-background/70 p-3">
@@ -2625,6 +2674,11 @@ function WorkbenchSummaryCard({
                         </article>
                       );
                     })}
+                    {result.chapters.length > SUMMARY_CHAPTER_INITIAL_LIMIT && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setChaptersExpanded((current) => !current)}>
+                        {chaptersExpanded ? "收起章节 ▲" : `查看全部 ${result.chapters.length} 章 ▼`}
+                      </Button>
+                    )}
                   </div>
                 )}
 
@@ -2684,6 +2738,7 @@ function WorkbenchSummaryCard({
             );
           })}
         </div>
+        </>
       ) : (
         <p className="mt-3 text-sm text-muted-foreground">转写完成后会自动生成全文概要、重点和章节依据。</p>
       )}
@@ -2718,6 +2773,22 @@ function SummaryFoldSection({
       </button>
       {open && <div className="border-t px-3 py-3">{children}</div>}
     </section>
+  );
+}
+
+function createSummarySectionState(sections: WorkbenchSummarySection[]) {
+  return sections.reduce<Record<WorkbenchSummarySectionId, boolean>>(
+    (acc, section) => {
+      acc[section.id] = section.defaultOpen;
+      return acc;
+    },
+    {
+      overview: false,
+      chapters: false,
+      terms: false,
+      actionItems: false,
+      keyPoints: false,
+    }
   );
 }
 
@@ -3228,6 +3299,54 @@ function PartialRevisionPreview({
   );
 }
 
+function HighlightsStrip({
+  className,
+  jobId,
+  markedSegments,
+  onJumpToSegment,
+}: {
+  className?: string;
+  jobId: string;
+  markedSegments: TranscriptSegment[];
+  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+}) {
+  const preview = markedSegments.slice(0, 3);
+
+  return (
+    <section className={cn("rounded-lg border bg-card p-4", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">精华收藏</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {markedSegments.length > 0 ? `已收藏 ${markedSegments.length} 段，适合导出成复盘笔记。` : "看到关键段落时点星标，稍后可集中复盘和导出。"}
+          </p>
+        </div>
+        <Button asChild variant="outline" size="sm">
+          <Link to={`/app/jobs/${jobId}/highlights`}>
+            <Star className="mr-2 h-4 w-4" />
+            打开精华页
+          </Link>
+        </Button>
+      </div>
+      {preview.length > 0 && (
+        <div className="mt-3 grid gap-2 md:grid-cols-3">
+          {preview.map((segment) => (
+            <button
+              key={segment.id}
+              type="button"
+              className="rounded-md border bg-yellow-50 px-3 py-2 text-left text-sm hover:border-yellow-300 hover:bg-yellow-100"
+              onClick={() => onJumpToSegment(segment.id, segment.startMs)}
+            >
+              <span className="block text-xs font-medium text-yellow-700">{formatTimestamp(segment.startMs)} · 第 {segment.idx + 1} 段</span>
+              <span className="mt-1 line-clamp-2 block text-muted-foreground">{segmentText(segment)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ContinuousRevisionArticle({
   revision,
   segments,
@@ -3677,27 +3796,30 @@ function SegmentRow({
               }
             }}
           />
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             <button
               type="button"
-              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              title="上一段"
               onClick={() => onFocusRelative(segment.id, -1)}
             >
-              上一段
+              上段
             </button>
             <button
               type="button"
-              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              title="跳到本段开头"
               onClick={() => onJump(segment.startMs)}
             >
-              跳到开头
+              播放
             </button>
             <button
               type="button"
-              className="min-h-10 rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              title="下一段"
               onClick={() => onFocusRelative(segment.id, 1)}
             >
-              下一段
+              下段
             </button>
           </div>
         </div>

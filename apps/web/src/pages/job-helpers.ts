@@ -8,8 +8,10 @@ import type {
   TranscriptSummaryResult,
 } from "@local-stt/shared";
 
-export const OVERVIEW_VISIBLE_THRESHOLD = 8;
-export const OVERVIEW_INITIAL_LIMIT = 6;
+export const OVERVIEW_VISIBLE_THRESHOLD = 4;
+export const OVERVIEW_INITIAL_LIMIT = 2;
+export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 8;
+export const SUMMARY_CHAPTER_INITIAL_LIMIT = 8;
 
 export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
@@ -121,6 +123,7 @@ export type PrecheckGuidance = {
 
 export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
   const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;
+  const chapterCount = result?.chapters.length ?? 0;
   return [
     {
       id: "overview",
@@ -132,9 +135,9 @@ export function getWorkbenchSummarySections(result: TranscriptSummaryResult | nu
     {
       id: "chapters",
       label: "章节大纲",
-      count: result?.chapters.length ?? 0,
-      defaultOpen: true,
-      visible: Boolean(result?.chapters.length),
+      count: chapterCount,
+      defaultOpen: chapterCount > 0 && chapterCount <= SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT,
+      visible: chapterCount > 0,
     },
     {
       id: "terms",

@@ -25,16 +25,16 @@ describe("job page helpers", () => {
   });
 
   it("slices long overview paragraphs until expanded", () => {
-    const short = Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 段`);
-    expect(getOverviewVisibleSlice(short, false)).toEqual({ items: short, hasMore: false, total: 8 });
+    const short = Array.from({ length: 4 }, (_, index) => `第 ${index + 1} 段`);
+    expect(getOverviewVisibleSlice(short, false)).toEqual({ items: short, hasMore: false, total: 4 });
 
-    const long = Array.from({ length: 9 }, (_, index) => `第 ${index + 1} 段`);
+    const long = Array.from({ length: 5 }, (_, index) => `第 ${index + 1} 段`);
     expect(getOverviewVisibleSlice(long, false)).toEqual({
-      items: long.slice(0, 6),
+      items: long.slice(0, 2),
       hasMore: true,
-      total: 9,
+      total: 5,
     });
-    expect(getOverviewVisibleSlice(long, true)).toEqual({ items: long, hasMore: false, total: 9 });
+    expect(getOverviewVisibleSlice(long, true)).toEqual({ items: long, hasMore: false, total: 5 });
   });
 
   it("derives summary section visibility and default folded state", () => {
@@ -62,6 +62,15 @@ describe("job page helpers", () => {
       terms: [],
     });
     expect(emptyOptionalSections.filter((section) => section.visible).map((section) => section.id)).toEqual(["overview"]);
+
+    const longChapterSections = getWorkbenchSummarySections({
+      overview: "summary",
+      chapters: Array.from({ length: 9 }, (_, index) => ({ title: `chapter ${index + 1}`, startMs: index, endMs: index + 1, points: [] })),
+      keyPoints: [],
+      actionItems: [],
+      terms: [],
+    });
+    expect(longChapterSections.find((section) => section.id === "chapters")?.defaultOpen).toBe(false);
   });
 
   it("derives the workbench progress current step", () => {
