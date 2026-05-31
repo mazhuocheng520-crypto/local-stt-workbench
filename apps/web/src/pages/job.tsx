@@ -1641,7 +1641,7 @@ export function JobPage() {
               size="icon"
               className="h-9 w-9 shrink-0"
               onClick={togglePlayback}
-              aria-label={isPlaying ? "暂停" : "播放"}
+              aria-label={isPlaying ? "暂停音频" : "播放音频"}
             >
               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </Button>
@@ -1693,7 +1693,7 @@ export function JobPage() {
                 <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
               </div>
               <div className="mt-3 flex items-center gap-3">
-                <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停" : "播放"}>
+                <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停音频" : "播放音频"}>
                   {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                 </Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => jumpAudioBySeconds(-15)}>
@@ -2620,7 +2620,7 @@ function WorkbenchSummaryCard({
                     </div>
                     {overviewSlice.total > OVERVIEW_VISIBLE_THRESHOLD && (
                       <Button type="button" variant="outline" size="sm" onClick={() => setOverviewExpanded((current) => !current)}>
-                        {overviewExpanded ? "收起 ▲" : `查看全部 ${overviewSlice.total} 段 ▼`}
+                        {overviewExpanded ? "收起概要 ▲" : `查看全部 ${overviewSlice.total} 段 ▼`}
                       </Button>
                     )}
                   </div>
@@ -3801,6 +3801,7 @@ function SegmentRow({
               type="button"
               className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
               title="上一段"
+              aria-label={`从第 ${segment.idx + 1} 段跳到上一段`}
               onClick={() => onFocusRelative(segment.id, -1)}
             >
               上段
@@ -3809,6 +3810,7 @@ function SegmentRow({
               type="button"
               className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
               title="跳到本段开头"
+              aria-label={`播放第 ${segment.idx + 1} 段`}
               onClick={() => onJump(segment.startMs)}
             >
               播放
@@ -3817,6 +3819,7 @@ function SegmentRow({
               type="button"
               className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
               title="下一段"
+              aria-label={`从第 ${segment.idx + 1} 段跳到下一段`}
               onClick={() => onFocusRelative(segment.id, 1)}
             >
               下段
