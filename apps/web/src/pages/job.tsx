@@ -148,6 +148,13 @@ const RevisionEstimateDialog = lazy(() =>
 
 
 const playbackRates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+type JumpToSegmentHandler = (
+  segmentId: string,
+  startMs?: number,
+  source?: "frequent_term" | "doubt",
+  term?: string
+) => void;
+
 const fullRevisionModes: Array<{ mode: TranscriptRevisionMode; label: string; description: string }> = [
   {
     mode: "verbatim",
@@ -1641,12 +1648,12 @@ export function JobPage() {
               size="icon"
               className="h-9 w-9 shrink-0"
               onClick={togglePlayback}
-              aria-label={isPlaying ? "暂停音频" : "播放音频"}
+              aria-label={isPlaying ? "暂停音频（迷你播放器）" : "播放音频（迷你播放器）"}
             >
               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </Button>
             <input
-              aria-label="播放进度"
+              aria-label="迷你播放进度"
               className="min-w-0 flex-1 accent-primary"
               type="range"
               min={0}
@@ -1693,7 +1700,7 @@ export function JobPage() {
                 <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
               </div>
               <div className="mt-3 flex items-center gap-3">
-                <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停音频" : "播放音频"}>
+                <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停音频（详细播放器）" : "播放音频（详细播放器）"}>
                   {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                 </Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => jumpAudioBySeconds(-15)}>
@@ -1704,7 +1711,7 @@ export function JobPage() {
                 </Button>
                 <div className="min-w-0 flex-1">
                   <input
-                    aria-label="播放进度"
+                    aria-label="详细播放进度"
                     className="w-full accent-primary"
                     type="range"
                     min={0}
@@ -2517,7 +2524,7 @@ function WorkbenchSummaryCard({
   segments: TranscriptSegment[];
   regenerateDisabled: boolean;
   regenerateTitle?: string;
-  onJumpToSegment: (segmentId: string, startMs?: number) => void;
+  onJumpToSegment: JumpToSegmentHandler;
   polishedRevisionReady: boolean;
   polishedRevisionHasArticle: boolean;
   onJumpToRevisionChapter: (chapter: TranscriptChapter) => void;
@@ -2533,8 +2540,13 @@ function WorkbenchSummaryCard({
   const [openSections, setOpenSections] = useState<Record<WorkbenchSummarySectionId, boolean>>(() => createSummarySectionState(sections));
   const [overviewExpanded, setOverviewExpanded] = useState(false);
   const [chaptersExpanded, setChaptersExpanded] = useState(false);
+  const lastSectionStateKeyRef = useRef(sectionStateKey);
 
   useEffect(() => {
+    if (lastSectionStateKeyRef.current === sectionStateKey) {
+      return;
+    }
+    lastSectionStateKeyRef.current = sectionStateKey;
     setOpenSections(createSummarySectionState(sections));
     setChaptersExpanded(false);
   }, [sectionStateKey, sections]);
@@ -2995,7 +3007,7 @@ function ChapterStrip({
   chapters: TranscriptChapter[];
   currentTimeMs: number;
   segments: TranscriptSegment[];
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
 }) {
   const [expanded, setExpanded] = useState(false);
   const compactChapters = chapters.slice(0, 12);
@@ -3233,7 +3245,7 @@ function PartialRevisionPreview({
 }: {
   revision: TranscriptRevision;
   segments: TranscriptSegment[];
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
 }) {
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   const articleDiff = isRevisionArticleDiff(revision.diff) ? revision.diff : null;
@@ -3308,7 +3320,7 @@ function HighlightsStrip({
   className?: string;
   jobId: string;
   markedSegments: TranscriptSegment[];
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
 }) {
   const preview = markedSegments.slice(0, 3);
 
@@ -3369,7 +3381,7 @@ function ContinuousRevisionArticle({
   onRegenerate: () => void;
   retryFailedBusy: boolean;
   onRetryFailed: () => void;
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
   onHallucinationAction: (segmentId: string, action: "accept" | "reject" | "regenerate") => void;
 }) {
   const isMobile = useMediaQuery("(max-width: 768px)");
@@ -3547,7 +3559,7 @@ function renderClickableArticleChapters(
   chapters: TranscriptRevisionArticle["chapters"],
   segmentById: Map<string, TranscriptSegment>,
   searchQuery: string,
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void
+  onJumpToSegment: JumpToSegmentHandler
 ) {
   const lines = text.split("\n");
   const sortedChapters = [...chapters].sort((a, b) => {
@@ -3622,7 +3634,7 @@ function PostCheckNotice({
 }: {
   revision: TranscriptRevision;
   segments: TranscriptSegment[];
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
 }) {
   const items = (revision.hallucinationSegments ?? []).filter((item) => item.segmentId);
   if (items.length === 0) {
@@ -4129,7 +4141,7 @@ function FrequentTermsPanel({
   onAddManyToDictionary: (items: PendingTermInput[]) => Promise<void>;
   onIgnore: (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
   onIgnoreMany: (items: PendingIgnoreInput[]) => Promise<void>;
-  onJumpToSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onJumpToSegment: JumpToSegmentHandler;
   onGoToRevision: () => void;
 }) {
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
