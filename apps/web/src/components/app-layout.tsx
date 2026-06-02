@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { OfflineBanner } from "@/components/offline-banner";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
@@ -90,7 +91,9 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
         </Link>
 
         <SidebarSection collapsed={collapsed} icon={<FolderOpen className="h-4 w-4" />} title={t("nav.projects")}>
-          {projects.length === 0 ? (
+          {projectsQuery.isLoading ? (
+            <LoadingSkeleton variant="list" className="border-0 bg-transparent shadow-none" />
+          ) : projects.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">{t("nav.noProjects")}</p>
           ) : (
             <div className="space-y-1">
@@ -116,7 +119,9 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
         </SidebarSection>
 
         <SidebarSection collapsed={collapsed} icon={<Clock3 className="h-4 w-4" />} title={t("nav.recentJobs")}>
-          {recentJobs.length === 0 ? (
+          {recentJobsQuery.isLoading ? (
+            <LoadingSkeleton variant="list" className="border-0 bg-transparent shadow-none" />
+          ) : recentJobs.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">{t("nav.noRecentJobs")}</p>
           ) : (
             <div className="space-y-1">
