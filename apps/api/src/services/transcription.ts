@@ -17,7 +17,7 @@ import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { recordErrorCorrection } from "./error-corrections.js";
 import { getActiveTranscriptProvider } from "./providers.js";
-import { collectProjectTermHotwords } from "./project-assets.js";
+import { buildProjectHotwordPreview, parseHotwordSnapshot } from "./hotwords.js";
 import {
   buildTranscriptCredentials,
   readEffectiveSettings,
@@ -29,7 +29,6 @@ import {
   type FrequentTermsAiFilterResult,
 } from "./frequent-terms-classify.js";
 import { shouldKeepFrequentTerm as shouldKeepFrequentTermShared } from "./term-extraction.js";
-import { collectProjectReferenceHotwords } from "./reference-materials.js";
 import type { TranscriptSegment, TranscriptTransport } from "./transcript-provider.js";
 
 const flashMaxDurationSec = 90 * 60;
@@ -84,17 +83,12 @@ export async function createTranscriptJob(
   const provider = getActiveTranscriptProvider(settings["provider.active"]);
   const creds = buildTranscriptCredentials(settings);
   const requestedDictionaryIds = options.dictionaryIds ?? [];
-  const commonDictionaryHotwords = collectCommonDictionaryHotwords();
-  const requestedDictionaryHotwords = requestedDictionaryIds.length > 0 ? collectHotwordsByDictionaryIds(requestedDictionaryIds) : [];
-  const referenceHotwordRows = collectProjectReferenceHotwords(media.projectId);
-  const projectHotwordRows =
-    options.includeProjectTerms === false ? [] : collectProjectTermHotwords(media.projectId);
-  const hotwords = normalizeHotwordRows([
-    ...commonDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
-    ...requestedDictionaryHotwords.map((word) => ({ word, createdAt: "" })),
-    ...referenceHotwordRows,
-    ...projectHotwordRows,
-  ]);
+  const hotwordPreview = buildProjectHotwordPreview(media.projectId, {
+    dictionaryIds: requestedDictionaryIds,
+    includeProjectTerms: options.includeProjectTerms !== false,
+  });
+  const hotwordSnapshotJson = JSON.stringify(hotwordPreview.snapshot);
+  const hotwords = hotwordPreview.snapshot.items.map((item) => item.word);
   const missing =
     transport === "flash" ? validateFlashCredentials(creds) : validateStandardCredentials(creds);
 
@@ -122,6 +116,7 @@ export async function createTranscriptJob(
       startedAt: timestamp,
       finishedAt: null,
       rawResultJson: null,
+      hotwordSnapshotJson,
       createdAt: timestamp,
       updatedAt: timestamp,
     })
@@ -194,6 +189,7 @@ export function getJob(jobId: string) {
 
   const media = db.select().from(mediaFiles).where(and(eq(mediaFiles.id, job.mediaFileId), isNull(mediaFiles.deletedAt))).get();
   const project = media ? db.select({ name: projects.name }).from(projects).where(and(eq(projects.id, media.projectId), isNull(projects.deletedAt))).get() : null;
+  const hotwordSnapshot = parseHotwordSnapshot(job.hotwordSnapshotJson);
   return {
     ...job,
     projectId: media?.projectId ?? null,
@@ -201,7 +197,8 @@ export function getJob(jobId: string) {
     mediaName: media?.originalName ?? "",
     durationSec: media?.durationSec ?? null,
     audioSizeBytes: media?.audioSizeBytes ?? null,
-    hotwordCount: readHotwordCount(job.rawResultJson),
+    hotwordCount: hotwordSnapshot?.includedCount ?? readHotwordCount(job.rawResultJson),
+    hotwordSnapshot,
     chapters: parseChapters(media?.chaptersJson ?? null),
   };
 }
