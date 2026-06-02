@@ -34,9 +34,47 @@ export const projectAssetStatusSchema = z.enum(["uploaded", "parsing", "parsed",
 export const projectTermSourceSchema = z.enum(["extracted", "manual"]);
 export const referenceMaterialFileTypeSchema = z.enum(["text", "document", "image"]);
 export const referenceMaterialTermSourceSchema = z.enum(["ai", "manual"]);
+export const hotwordReviewStatusSchema = z.enum(["confirmed", "suggested", "rejected"]);
+export const hotwordSourceSchema = z.enum(["common_dictionary", "selected_dictionary", "reference_material", "project_term"]);
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 export const batchJobTypeSchema = z.enum(["upload", "transcribe", "export", "delete"]);
 export const batchJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
+
+export const hotwordSnapshotItemSchema = z.object({
+  word: z.string(),
+  source: hotwordSourceSchema,
+  sourceLabel: z.string(),
+  reviewStatus: hotwordReviewStatusSchema,
+  confidence: z.number().min(0).max(1).optional().default(1),
+  createdAt: z.string().nullable().optional().default(null),
+});
+
+export const hotwordSnapshotSchema = z.object({
+  version: z.literal(1).optional().default(1),
+  generatedAt: z.string(),
+  includedCount: z.number().int().nonnegative(),
+  filteredCount: z.number().int().nonnegative().optional().default(0),
+  clippedCount: z.number().int().nonnegative().optional().default(0),
+  items: z.array(hotwordSnapshotItemSchema),
+});
+
+export const hotwordPreviewGroupSchema = z.object({
+  source: hotwordSourceSchema,
+  label: z.string(),
+  includedCount: z.number().int().nonnegative(),
+  suggestedCount: z.number().int().nonnegative().optional().default(0),
+  rejectedCount: z.number().int().nonnegative().optional().default(0),
+  disabledCount: z.number().int().nonnegative().optional().default(0),
+  filteredCount: z.number().int().nonnegative().optional().default(0),
+  totalCount: z.number().int().nonnegative(),
+});
+
+export const hotwordPreviewResponseSchema = z.object({
+  projectId: z.string().uuid(),
+  generatedAt: z.string(),
+  snapshot: hotwordSnapshotSchema,
+  groups: z.array(hotwordPreviewGroupSchema),
+});
 
 export const transcriptChapterSchema = z.object({
   title: z.string(),
@@ -67,6 +105,7 @@ export const transcriptJobSchema = z.object({
   durationSec: z.number().nullable().optional(),
   audioSizeBytes: z.number().nullable().optional(),
   hotwordCount: z.number().int().nonnegative().optional(),
+  hotwordSnapshot: hotwordSnapshotSchema.nullable().optional().default(null),
   chapters: z.array(transcriptChapterSchema).optional().default([]),
 });
 
@@ -392,6 +431,9 @@ export const projectTermSchema = z.object({
   frequency: z.number().int().nonnegative(),
   source: projectTermSourceSchema,
   enabled: z.boolean(),
+  confidence: z.number().min(0).max(1).optional().default(1),
+  reviewStatus: hotwordReviewStatusSchema.optional().default("confirmed"),
+  evidence: z.record(z.unknown()).nullable().optional().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -419,6 +461,9 @@ export const referenceMaterialTermSchema = z.object({
   term: z.string(),
   source: referenceMaterialTermSourceSchema,
   enabled: z.boolean(),
+  confidence: z.number().min(0).max(1).optional().default(1),
+  reviewStatus: hotwordReviewStatusSchema.optional().default("confirmed"),
+  evidence: z.record(z.unknown()).nullable().optional().default(null),
   createdAt: z.string(),
 });
 
@@ -455,6 +500,7 @@ export const createProjectTermsRequestSchema = z
 export const updateProjectTermRequestSchema = z.object({
   enabled: z.boolean().optional(),
   term: z.string().trim().optional(),
+  reviewStatus: hotwordReviewStatusSchema.optional(),
 });
 
 export const bulkProjectTermsToDictRequestSchema = z.object({
@@ -608,6 +654,12 @@ export type RevisionErrorCategory = z.infer<typeof revisionErrorCategorySchema>;
 export type LlmProviderKind = z.infer<typeof llmProviderKindSchema>;
 export type ProjectAssetStatus = z.infer<typeof projectAssetStatusSchema>;
 export type ProjectTermSource = z.infer<typeof projectTermSourceSchema>;
+export type HotwordReviewStatus = z.infer<typeof hotwordReviewStatusSchema>;
+export type HotwordSource = z.infer<typeof hotwordSourceSchema>;
+export type HotwordSnapshot = z.infer<typeof hotwordSnapshotSchema>;
+export type HotwordSnapshotItem = z.infer<typeof hotwordSnapshotItemSchema>;
+export type HotwordPreviewGroup = z.infer<typeof hotwordPreviewGroupSchema>;
+export type HotwordPreviewResponse = z.infer<typeof hotwordPreviewResponseSchema>;
 export type TranscriptRevisionDiffItem = z.infer<typeof transcriptRevisionDiffItemSchema>;
 export type TranscriptRevisionArticle = z.infer<typeof transcriptRevisionArticleSchema>;
 export type TranscriptRevisionDiff = z.infer<typeof transcriptRevisionDiffSchema>;

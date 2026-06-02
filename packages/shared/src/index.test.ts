@@ -4,6 +4,8 @@ import {
   createProjectRequestSchema,
   createProjectTermsRequestSchema,
   healthResponseSchema,
+  hotwordPreviewResponseSchema,
+  projectTermSchema,
   transcribeRequestSchema,
   transcriptJobStatusSchema,
 } from "./index";
@@ -66,5 +68,41 @@ describe("shared schemas", () => {
 
     expect(response.service).toBe("api");
     expect(response.ytDlpAvailable).toBe(false);
+  });
+
+  it("parses hotword review defaults and preview snapshots", () => {
+    const term = projectTermSchema.parse({
+      id: "00000000-0000-4000-8000-000000000001",
+      projectId: "00000000-0000-4000-8000-000000000002",
+      assetId: null,
+      term: "火山引擎",
+      frequency: 2,
+      source: "extracted",
+      enabled: true,
+      createdAt: "2026-05-31T00:00:00.000Z",
+      updatedAt: "2026-05-31T00:00:00.000Z",
+    });
+    expect(term.reviewStatus).toBe("confirmed");
+    expect(term.confidence).toBe(1);
+
+    const preview = hotwordPreviewResponseSchema.parse({
+      projectId: "00000000-0000-4000-8000-000000000002",
+      generatedAt: "2026-05-31T00:00:00.000Z",
+      snapshot: {
+        generatedAt: "2026-05-31T00:00:00.000Z",
+        includedCount: 1,
+        items: [
+          {
+            word: "火山引擎",
+            source: "project_term",
+            sourceLabel: "项目术语",
+            reviewStatus: "confirmed",
+          },
+        ],
+      },
+      groups: [{ source: "project_term", label: "项目术语", includedCount: 1, totalCount: 1 }],
+    });
+    expect(preview.snapshot.version).toBe(1);
+    expect(preview.groups[0]?.suggestedCount).toBe(0);
   });
 });
