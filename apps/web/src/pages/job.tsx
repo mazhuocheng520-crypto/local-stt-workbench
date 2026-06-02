@@ -44,6 +44,7 @@ import {
   Info,
   Keyboard,
   Loader2,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
@@ -324,6 +325,7 @@ export function JobPage() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const { toast } = useToast();
   const [estimateOpen, setEstimateOpen] = useState(false);
+  const [hotwordSnapshotOpen, setHotwordSnapshotOpen] = useState(false);
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
@@ -1543,12 +1545,6 @@ export function JobPage() {
                   <BookOpen className="mr-2 h-4 w-4" />
                   校对区
                 </Button>
-                <Button asChild variant="outline" size="sm">
-                  <Link to={`/app/jobs/${job.id}/highlights`}>
-                    <Star className="mr-2 h-4 w-4" />
-                    精华页
-                  </Link>
-                </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="outline" size="sm" disabled={exportSelectedMutation.isPending || segments.length === 0}>
@@ -1622,13 +1618,39 @@ export function JobPage() {
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <Button type="button" variant="outline" size="icon" className="h-10 w-10" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
-                  <Keyboard className="h-4 w-4" />
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="icon" className="h-10 w-10" aria-label="更多工作台操作">
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuItem asChild>
+                      <Link to={`/app/jobs/${job.id}/highlights`}>
+                        <Star className="mr-2 h-4 w-4" />
+                        打开精华页
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setHotwordSnapshotOpen((current) => !current)}>
+                      <Info className="mr-2 h-4 w-4" />
+                      {hotwordSnapshotOpen ? "隐藏热词快照" : "查看热词快照"}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                      <BookOpen className="mr-2 h-4 w-4" />
+                      回到校对区
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
+                      <Keyboard className="mr-2 h-4 w-4" />
+                      快捷键
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
           </div>
         </header>
+
+        {hotwordSnapshotOpen && <JobHotwordSnapshotPanel job={job} />}
 
         {workbenchProgress.visible && (
           <WorkbenchProgressBar
@@ -2298,6 +2320,93 @@ export function JobPage() {
       )}
     </div>
   );
+}
+
+function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
+  const snapshot = job.hotwordSnapshot;
+  if (!snapshot) {
+    return (
+      <section className="rounded-lg border bg-card/95 px-4 py-3 text-sm shadow-sm backdrop-blur">
+        <div className="flex items-start gap-3">
+          <Info className="mt-0.5 h-4 w-4 text-muted-foreground" />
+          <div>
+            <p className="font-medium">本次热词快照</p>
+            <p className="mt-1 text-muted-foreground">
+              这个任务只记录到热词数量 {job.hotwordCount ?? 0}，没有完整快照。新创建的任务会保存“本次实际使用了哪些已确认热词”。
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const groups = snapshot.items.reduce((result, item) => {
+    const key = item.sourceLabel || formatJobHotwordSource(item.source);
+    const current = result.get(key) ?? [];
+    current.push(item);
+    result.set(key, current);
+    return result;
+  }, new Map<string, typeof snapshot.items>());
+  const visibleItems = snapshot.items.slice(0, 80);
+
+  return (
+    <section className="rounded-lg border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <p className="text-sm font-medium">本次热词快照</p>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            创建任务时已固定快照，只把已确认热词传给识别引擎。后续词库变化不会改写这次任务的记录。
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge variant="success">已传入 {snapshot.includedCount}</Badge>
+          {snapshot.filteredCount > 0 ? <Badge variant="warning">格式拦截 {snapshot.filteredCount}</Badge> : null}
+          {snapshot.clippedCount > 0 ? <Badge variant="warning">超上限 {snapshot.clippedCount}</Badge> : null}
+          <Badge variant="outline">{formatHotwordSnapshotTime(snapshot.generatedAt)}</Badge>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
+        {Array.from(groups.entries()).map(([label, items]) => (
+          <span key={label} className="rounded-full border bg-background px-2.5 py-1">
+            {label} {items.length}
+          </span>
+        ))}
+      </div>
+      {visibleItems.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">本次没有可传入的已确认热词。</p>
+      ) : (
+        <div className="mt-3 max-h-28 overflow-auto rounded-md border bg-background p-2">
+          <div className="flex flex-wrap gap-1.5">
+            {visibleItems.map((item) => (
+              <span key={`${item.source}:${item.word}`} className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground" title={item.sourceLabel}>
+                {item.word}
+              </span>
+            ))}
+            {snapshot.items.length > visibleItems.length ? (
+              <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                还有 {snapshot.items.length - visibleItems.length} 个
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function formatJobHotwordSource(source: NonNullable<TranscriptJob["hotwordSnapshot"]>["items"][number]["source"]) {
+  if (source === "common_dictionary") return "通用词汇";
+  if (source === "selected_dictionary") return "本次选择词典";
+  if (source === "reference_material") return "关联参考资料";
+  return "项目术语";
+}
+
+function formatHotwordSnapshotTime(value: string) {
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime())) {
+    return "快照时间未知";
+  }
+  return time.toLocaleString("zh-CN", { hour12: false });
 }
 
 type SegmentRowProps = {
@@ -3756,7 +3865,7 @@ function SegmentRow({
         tabIndex={0}
         aria-label={`第 ${segment.idx + 1} 段，按 R 可标记精华`}
         className={cn(
-          "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 sm:grid-cols-[84px_minmax(0,1fr)_86px]",
+          "grid gap-3 rounded-md border bg-background px-3 py-3 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 sm:grid-cols-[84px_minmax(0,1fr)_104px]",
           isCurrent && "border-blue-200 bg-blue-50 dark:border-primary/50 dark:bg-primary/10",
           segment.isMarked && "border-yellow-300 bg-yellow-50"
         )}
@@ -3808,35 +3917,6 @@ function SegmentRow({
               }
             }}
           />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-              title="上一段"
-              aria-label={`从第 ${segment.idx + 1} 段跳到上一段`}
-              onClick={() => onFocusRelative(segment.id, -1)}
-            >
-              上段
-            </button>
-            <button
-              type="button"
-              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-              title="跳到本段开头"
-              aria-label={`播放第 ${segment.idx + 1} 段`}
-              onClick={() => onJump(segment.startMs)}
-            >
-              播放
-            </button>
-            <button
-              type="button"
-              className="min-h-9 rounded-md border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-              title="下一段"
-              aria-label={`从第 ${segment.idx + 1} 段跳到下一段`}
-              onClick={() => onFocusRelative(segment.id, 1)}
-            >
-              下段
-            </button>
-          </div>
         </div>
         <div className="flex items-start justify-start gap-2 pt-1 sm:justify-center sm:pt-3">
           <button
@@ -3851,22 +3931,28 @@ function SegmentRow({
           >
             <Star className={cn("h-4 w-4", segment.isMarked && "fill-current")} />
           </button>
-          <IfMode mode="standard">
-            <button
-              type="button"
-              className="flex h-10 w-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="AI 校对此段"
-              aria-label="AI 校对此段"
-              onClick={() => onRevise(segment.id)}
-              disabled={revisingSegmentId === segment.id}
-            >
-              {revisingSegmentId === segment.id ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-            </button>
-          </IfMode>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                title="更多分段操作"
+                aria-label={`第 ${segment.idx + 1} 段更多操作`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onSelect={() => onJump(segment.startMs)}>播放本段</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onFocusRelative(segment.id, -1)}>跳到上一段</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onFocusRelative(segment.id, 1)}>跳到下一段</DropdownMenuItem>
+              <IfMode mode="standard">
+                <DropdownMenuItem disabled={revisingSegmentId === segment.id} onSelect={() => onRevise(segment.id)}>
+                  {revisingSegmentId === segment.id ? "AI 校对中..." : "AI 校对此段"}
+                </DropdownMenuItem>
+              </IfMode>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {saveMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
           ) : saveError ? (
