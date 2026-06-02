@@ -10,7 +10,7 @@ import type {
 
 export const OVERVIEW_VISIBLE_THRESHOLD = 4;
 export const OVERVIEW_INITIAL_LIMIT = 2;
-export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 8;
+export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 20;
 export const SUMMARY_CHAPTER_INITIAL_LIMIT = 8;
 
 export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";

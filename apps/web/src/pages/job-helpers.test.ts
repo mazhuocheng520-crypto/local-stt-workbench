@@ -63,9 +63,18 @@ describe("job page helpers", () => {
     });
     expect(emptyOptionalSections.filter((section) => section.visible).map((section) => section.id)).toEqual(["overview"]);
 
+    const boundaryChapterSections = getWorkbenchSummarySections({
+      overview: "summary",
+      chapters: Array.from({ length: 20 }, (_, index) => ({ title: `chapter ${index + 1}`, startMs: index, endMs: index + 1, points: [] })),
+      keyPoints: [],
+      actionItems: [],
+      terms: [],
+    });
+    expect(boundaryChapterSections.find((section) => section.id === "chapters")?.defaultOpen).toBe(true);
+
     const longChapterSections = getWorkbenchSummarySections({
       overview: "summary",
-      chapters: Array.from({ length: 9 }, (_, index) => ({ title: `chapter ${index + 1}`, startMs: index, endMs: index + 1, points: [] })),
+      chapters: Array.from({ length: 21 }, (_, index) => ({ title: `chapter ${index + 1}`, startMs: index, endMs: index + 1, points: [] })),
       keyPoints: [],
       actionItems: [],
       terms: [],
