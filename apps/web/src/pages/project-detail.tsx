@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Pause, Play, RotateCw, Upload } from "lucide-react";
-import type { Dictionary, MediaFile, MediaStatus, ProjectAsset, ProjectTerm, TranscriptJob, TranscriptTransport } from "@local-stt/shared";
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2, MoreHorizontal, Pause, Play, Upload } from "lucide-react";
+import type {
+  Dictionary,
+  HotwordReviewStatus,
+  HotwordPreviewResponse,
+  MediaFile,
+  MediaStatus,
+  ProjectAsset,
+  ProjectTerm,
+  ReferenceMaterialTerm,
+  TranscriptJob,
+  TranscriptTransport,
+} from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
@@ -27,6 +38,7 @@ import {
   deleteProjectTerm,
   getJob,
   getHealth,
+  getProjectHotwordPreview,
   getMedia,
   getProject,
   getSettings,
@@ -42,6 +54,7 @@ import {
   setProjectReferences,
   transcribeMediaWithDictionaries,
   updateProjectTerm,
+  updateReferenceMaterialTerm,
   uploadMedia,
   uploadProjectAsset,
 } from "@/lib/api";
@@ -536,7 +549,7 @@ function ProjectReferencesPanel({ projectId }: { projectId: string }) {
         <p className="px-5 py-6 text-sm text-muted-foreground">正在加载参考资料...</p>
       ) : references.length === 0 ? (
         <div className="px-5 py-6 text-sm text-muted-foreground">
-          还没有参考资料。旧专业词库和旧项目资料会在数据库迁移后显示在这里。
+          还没有参考资料。先在词库页维护参考资料，再回到这里关联到当前项目。
         </div>
       ) : (
         <div className="space-y-4 p-5">
@@ -587,7 +600,406 @@ function ProjectReferencesPanel({ projectId }: { projectId: string }) {
 }
 
 function ProjectAssetsPanel(props: { projectId: string; dictionaries: Dictionary[] }) {
-  return <ProjectReferencesPanel projectId={props.projectId} />;
+  return (
+    <div className="space-y-4">
+      <ProjectReferencesPanel projectId={props.projectId} />
+      <ProjectHotwordReviewPanel projectId={props.projectId} />
+    </div>
+  );
+}
+
+const highConfidenceHotwordThreshold = 0.72;
+
+type HotwordReviewSourceType = "project" | "reference";
+type HotwordReviewCount = Record<HotwordReviewSourceType, number> & { total: number };
+type HotwordReviewItem = {
+  key: string;
+  id: string;
+  sourceType: HotwordReviewSourceType;
+  sourceLabel: string;
+  referenceName?: string;
+  term: string;
+  enabled: boolean;
+  confidence: number;
+  reviewStatus: HotwordReviewStatus;
+  evidence: ProjectTerm["evidence"] | ReferenceMaterialTerm["evidence"];
+  frequency?: number;
+  projectTerm?: ProjectTerm;
+  referenceTerm?: ReferenceMaterialTerm;
+};
+
+function createHotwordReviewCounts(): Record<HotwordReviewStatus, HotwordReviewCount> {
+  return {
+    confirmed: { total: 0, project: 0, reference: 0 },
+    suggested: { total: 0, project: 0, reference: 0 },
+    rejected: { total: 0, project: 0, reference: 0 },
+  };
+}
+
+function toProjectHotwordReviewItem(term: ProjectTerm): HotwordReviewItem {
+  return {
+    key: `project:${term.id}`,
+    id: term.id,
+    sourceType: "project",
+    sourceLabel: "项目词",
+    term: term.term,
+    enabled: term.enabled,
+    confidence: term.confidence,
+    reviewStatus: term.reviewStatus,
+    evidence: term.evidence,
+    frequency: term.frequency,
+    projectTerm: term,
+  };
+}
+
+function toReferenceHotwordReviewItem(term: ReferenceMaterialTerm, referenceName: string): HotwordReviewItem {
+  return {
+    key: `reference:${term.id}`,
+    id: term.id,
+    sourceType: "reference",
+    sourceLabel: "资料词",
+    referenceName,
+    term: term.term,
+    enabled: term.enabled,
+    confidence: term.confidence,
+    reviewStatus: term.reviewStatus,
+    evidence: term.evidence,
+    frequency: readEvidenceFrequency(term.evidence),
+    referenceTerm: term,
+  };
+}
+
+function ProjectHotwordReviewPanel({ projectId }: { projectId: string }) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [statusFilter, setStatusFilter] = useState<HotwordReviewStatus | "all">("suggested");
+  const [search, setSearch] = useState("");
+  const [selectedTermKeys, setSelectedTermKeys] = useState<string[]>([]);
+
+  const termsQuery = useQuery({
+    queryKey: ["project", projectId, "terms", "review", search],
+    queryFn: () => listProjectTerms(projectId, { q: search, size: 500 }),
+  });
+  const referencesQuery = useQuery({
+    queryKey: ["project", projectId, "references", "review"],
+    queryFn: () => listProjectReferences(projectId),
+  });
+  const searchTerm = search.trim();
+  const terms = useMemo(() => {
+    const projectItems = (termsQuery.data?.items ?? []).map(toProjectHotwordReviewItem);
+    const referenceItems = (referencesQuery.data ?? [])
+      .flatMap((reference) =>
+        (reference.terms ?? []).map((term) => toReferenceHotwordReviewItem(term, reference.name))
+      )
+      .filter((term) => !searchTerm || term.term.includes(searchTerm));
+    return [...projectItems, ...referenceItems];
+  }, [referencesQuery.data, searchTerm, termsQuery.data]);
+  const visibleTerms = useMemo(
+    () => (statusFilter === "all" ? terms : terms.filter((term) => term.reviewStatus === statusFilter)),
+    [statusFilter, terms]
+  );
+  const counts = useMemo(
+    () =>
+      terms.reduce(
+        (result, term) => {
+          result[term.reviewStatus].total += 1;
+          result[term.reviewStatus][term.sourceType] += 1;
+          return result;
+        },
+        createHotwordReviewCounts()
+      ),
+    [terms]
+  );
+  const highConfidenceSuggestedKeys = useMemo(
+    () =>
+      terms
+        .filter((term) => term.reviewStatus === "suggested" && term.enabled && term.confidence >= highConfidenceHotwordThreshold)
+        .map((term) => term.key),
+    [terms]
+  );
+
+  useEffect(() => {
+    const visibleKeys = new Set(visibleTerms.map((term) => term.key));
+    setSelectedTermKeys((current) => current.filter((termKey) => visibleKeys.has(termKey)));
+  }, [visibleTerms]);
+
+  const invalidateTerms = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "terms"] }),
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "references"] }),
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "terms", "enabled-count"] }),
+      queryClient.invalidateQueries({ queryKey: ["project", projectId, "hotwords-preview"] }),
+      queryClient.invalidateQueries({ queryKey: ["reference-materials"] }),
+    ]);
+  };
+
+  const reviewMutation = useMutation({
+    mutationFn: async (input: { keys: string[]; reviewStatus: HotwordReviewStatus }) => {
+      const termByKey = new Map(terms.map((term) => [term.key, term]));
+      await Promise.all(
+        input.keys.map((termKey) => {
+          const term = termByKey.get(termKey);
+          if (!term) {
+            return Promise.resolve();
+          }
+          const payload = {
+            reviewStatus: input.reviewStatus,
+            ...(input.reviewStatus === "confirmed" ? { enabled: true } : {}),
+          };
+          return term.sourceType === "project"
+            ? updateProjectTerm(term.id, payload)
+            : updateReferenceMaterialTerm(term.id, payload);
+        })
+      );
+      return input;
+    },
+    onSuccess: async (input) => {
+      setSelectedTermKeys([]);
+      await invalidateTerms();
+      toast({ tone: "success", message: `${formatHotwordReviewAction(input.reviewStatus)} ${input.keys.length} 个热词` });
+    },
+    onError: (error) => toast(toErrorToast(error, "热词状态更新失败")),
+  });
+
+  const allVisibleSelected = visibleTerms.length > 0 && visibleTerms.every((term) => selectedTermKeys.includes(term.key));
+  const selectedTerms = visibleTerms.filter((term) => selectedTermKeys.includes(term.key));
+  const selectedEnabled = selectedTerms.length > 0 && !reviewMutation.isPending;
+
+  return (
+    <section className="rounded-lg border bg-card">
+      <div className="flex flex-col gap-3 border-b px-5 py-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <h2 className="text-lg font-medium">热词确认</h2>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">
+            热词不是总结内容，而是转写前给识别引擎的专业词提示。系统只把“已确认”的词传入识别；待确认和已拒绝的词会留在这里复盘。
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={highConfidenceSuggestedKeys.length === 0 || reviewMutation.isPending}
+          onClick={() => reviewMutation.mutate({ keys: highConfidenceSuggestedKeys, reviewStatus: "confirmed" })}
+        >
+          一键确认高可信 {highConfidenceSuggestedKeys.length}
+        </Button>
+      </div>
+
+      <div className="grid gap-3 border-b px-5 py-4 sm:grid-cols-3">
+        <HotwordStatusStat label="已确认" counts={counts.confirmed} description="会进入下一次转写热词" status="confirmed" />
+        <HotwordStatusStat label="待确认" counts={counts.suggested} description="不会自动传入识别" status="suggested" />
+        <HotwordStatusStat label="已拒绝" counts={counts.rejected} description="保留记录，不再打扰" status="rejected" />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3">
+        <input
+          className="h-10 min-w-56 rounded-md border px-3 text-sm"
+          placeholder="搜索热词"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        <select
+          className="h-10 rounded-md border bg-background px-3 text-sm"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value as HotwordReviewStatus | "all")}
+        >
+          <option value="suggested">待确认</option>
+          <option value="confirmed">已确认</option>
+          <option value="rejected">已拒绝</option>
+          <option value="all">全部</option>
+        </select>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={visibleTerms.length === 0}
+          onClick={() => setSelectedTermKeys(allVisibleSelected ? [] : visibleTerms.map((term) => term.key))}
+        >
+          {allVisibleSelected ? "取消全选" : "全选当前列表"}
+        </Button>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={!selectedEnabled}
+            onClick={() => reviewMutation.mutate({ keys: selectedTermKeys, reviewStatus: "confirmed" })}
+          >
+            确认选中
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!selectedEnabled}
+            onClick={() => reviewMutation.mutate({ keys: selectedTermKeys, reviewStatus: "rejected" })}
+          >
+            拒绝选中
+          </Button>
+        </div>
+      </div>
+
+      {termsQuery.isLoading || referencesQuery.isLoading ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载热词...</p>
+      ) : visibleTerms.length === 0 ? (
+        <p className="px-5 py-6 text-sm text-muted-foreground">
+          {statusFilter === "suggested" ? "当前没有待确认热词。上传资料或完成转写后，系统会把新的候选词放到这里。" : "当前筛选下没有热词。"}
+        </p>
+      ) : (
+        <div className="divide-y">
+          {visibleTerms.map((term) => (
+            <div key={term.key} className="grid gap-3 px-5 py-3 text-sm lg:grid-cols-[24px_minmax(0,1fr)_160px_180px] lg:items-center">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 lg:mt-0"
+                aria-label={`选择热词 ${term.term}`}
+                checked={selectedTermKeys.includes(term.key)}
+                onChange={(event) =>
+                  setSelectedTermKeys((current) =>
+                    event.target.checked ? [...new Set([...current, term.key])] : current.filter((termKey) => termKey !== term.key)
+                  )
+                }
+              />
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{term.term}</span>
+                  <Badge variant="outline">{term.sourceLabel}</Badge>
+                  <Badge variant={getHotwordStatusVariant(term.reviewStatus)}>{formatHotwordReviewStatus(term.reviewStatus)}</Badge>
+                  {!term.enabled ? <Badge variant="outline">已停用</Badge> : null}
+                </span>
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {formatHotwordReviewItemSource(term)} · 频次 {formatHotwordFrequency(term)} · 可信度 {formatConfidence(term.confidence)}
+                </span>
+              </span>
+              <span className="text-xs leading-5 text-muted-foreground">{formatHotwordEvidence(term.evidence)}</span>
+              <span className="flex justify-start gap-2 lg:justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={reviewMutation.isPending || term.reviewStatus === "confirmed"}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    reviewMutation.mutate({ keys: [term.key], reviewStatus: "confirmed" });
+                  }}
+                >
+                  确认
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={reviewMutation.isPending || term.reviewStatus === "rejected"}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    reviewMutation.mutate({ keys: [term.key], reviewStatus: "rejected" });
+                  }}
+                >
+                  拒绝
+                </Button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function HotwordStatusStat({
+  label,
+  counts,
+  description,
+  status,
+}: {
+  label: string;
+  counts: HotwordReviewCount;
+  description: string;
+  status: HotwordReviewStatus;
+}) {
+  return (
+    <div className="rounded-lg border bg-background px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium">{label}</span>
+        <Badge variant={getHotwordStatusVariant(status)}>
+          {counts.total} (项目 {counts.project} + 资料 {counts.reference})
+        </Badge>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">{description}</p>
+    </div>
+  );
+}
+
+function formatHotwordReviewStatus(status: HotwordReviewStatus) {
+  if (status === "confirmed") {
+    return "已确认";
+  }
+  if (status === "suggested") {
+    return "待确认";
+  }
+  return "已拒绝";
+}
+
+function formatHotwordReviewAction(status: HotwordReviewStatus) {
+  if (status === "confirmed") {
+    return "已确认";
+  }
+  if (status === "rejected") {
+    return "已拒绝";
+  }
+  return "已设为待确认";
+}
+
+function getHotwordStatusVariant(status: HotwordReviewStatus) {
+  if (status === "confirmed") {
+    return "success" as const;
+  }
+  if (status === "suggested") {
+    return "warning" as const;
+  }
+  return "outline" as const;
+}
+
+function formatHotwordReviewItemSource(item: HotwordReviewItem) {
+  if (item.sourceType === "reference") {
+    return item.referenceName ? `参考资料：${item.referenceName}` : "参考资料";
+  }
+  const term = item.projectTerm;
+  if (term?.source === "manual") {
+    return "手工添加";
+  }
+  return term?.assetName ? `项目资料：${term.assetName}` : "项目资料";
+}
+
+function formatHotwordFrequency(item: HotwordReviewItem) {
+  return typeof item.frequency === "number" ? String(item.frequency) : "未知";
+}
+
+function formatConfidence(confidence: number) {
+  return `${Math.round(confidence * 100)}%`;
+}
+
+function readEvidenceFrequency(evidence: ProjectTerm["evidence"] | ReferenceMaterialTerm["evidence"]) {
+  if (!evidence || typeof evidence !== "object") {
+    return undefined;
+  }
+  const frequency = evidence.frequency;
+  return typeof frequency === "number" && Number.isFinite(frequency) ? frequency : undefined;
+}
+
+function formatHotwordEvidence(evidence: ProjectTerm["evidence"] | ReferenceMaterialTerm["evidence"]) {
+  if (!evidence || typeof evidence !== "object") {
+    return "来源证据：历史兼容或手工维护";
+  }
+  const methods = Array.isArray(evidence.methods) ? evidence.methods.filter((item): item is string => typeof item === "string") : [];
+  if (methods.length === 0) {
+    return "来源证据：历史兼容或手工维护";
+  }
+  const labels = methods.map((method) => {
+    if (method === "llm") return "AI 提炼";
+    if (method === "ngram") return "高频出现";
+    if (method === "manual") return "手工添加";
+    if (method === "dictionary") return "词库命中";
+    return method;
+  });
+  return `来源证据：${labels.join(" + ")}`;
 }
 
 export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
@@ -643,7 +1055,10 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
       await invalidate();
     },
   });
-  const updateTermMutation = useMutation({ mutationFn: (input: { id: string; enabled?: boolean; term?: string }) => updateProjectTerm(input.id, input), onSuccess: invalidate });
+  const updateTermMutation = useMutation({
+    mutationFn: (input: { id: string; enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }) => updateProjectTerm(input.id, input),
+    onSuccess: invalidate,
+  });
   const deleteTermMutation = useMutation({
     mutationFn: deleteProjectTerm,
     onSuccess: async () => {
@@ -754,6 +1169,13 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
                         onSearchChange={setTermSearch}
                         onSelectedTermIdsChange={setSelectedTermIds}
                         onToggle={(term) => updateTermMutation.mutate({ id: term.id, enabled: !term.enabled })}
+                        onReviewStatusChange={(term, reviewStatus) =>
+                          updateTermMutation.mutate({
+                            id: term.id,
+                            reviewStatus,
+                            ...(reviewStatus === "confirmed" ? { enabled: true } : {}),
+                          })
+                        }
                         onEdit={setEditingTerm}
                         onDelete={setDeleteTermTarget}
                       />
@@ -805,6 +1227,13 @@ export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectI
             onSearchChange={setTermSearch}
             onSelectedTermIdsChange={setSelectedTermIds}
             onToggle={(term) => updateTermMutation.mutate({ id: term.id, enabled: !term.enabled })}
+            onReviewStatusChange={(term, reviewStatus) =>
+              updateTermMutation.mutate({
+                id: term.id,
+                reviewStatus,
+                ...(reviewStatus === "confirmed" ? { enabled: true } : {}),
+              })
+            }
             onEdit={setEditingTerm}
             onDelete={setDeleteTermTarget}
           />
@@ -893,6 +1322,7 @@ function ProjectTermsTable({
   onToggle,
   onEdit,
   onDelete,
+  onReviewStatusChange,
 }: {
   terms: ProjectTerm[];
   selectedTermIds: string[];
@@ -902,6 +1332,7 @@ function ProjectTermsTable({
   onToggle: (term: ProjectTerm) => void;
   onEdit: (term: ProjectTerm) => void;
   onDelete: (term: ProjectTerm) => void;
+  onReviewStatusChange?: (term: ProjectTerm, reviewStatus: HotwordReviewStatus) => void;
 }) {
   const allSelected = terms.length > 0 && terms.every((term) => selectedTermIds.includes(term.id));
   return (
@@ -928,6 +1359,7 @@ function ProjectTermsTable({
                 <th className="p-2">术语</th>
                 <th className="p-2">次数</th>
                 <th className="p-2">来源</th>
+                <th className="p-2">状态</th>
                 <th className="p-2 text-right">操作</th>
               </tr>
             </thead>
@@ -955,7 +1387,20 @@ function ProjectTermsTable({
                   <td className="p-2 text-muted-foreground">{term.frequency}</td>
                   <td className="p-2 text-muted-foreground">{term.source === "manual" ? "手工" : "抽取"}</td>
                   <td className="p-2">
+                    <Badge variant={getHotwordStatusVariant(term.reviewStatus)}>{formatHotwordReviewStatus(term.reviewStatus)}</Badge>
+                  </td>
+                  <td className="p-2">
                     <div className="flex justify-end gap-2">
+                      {onReviewStatusChange && term.reviewStatus !== "confirmed" ? (
+                        <Button type="button" size="sm" onClick={() => onReviewStatusChange(term, "confirmed")}>
+                          确认
+                        </Button>
+                      ) : null}
+                      {onReviewStatusChange && term.reviewStatus !== "rejected" ? (
+                        <Button type="button" variant="outline" size="sm" onClick={() => onReviewStatusChange(term, "rejected")}>
+                          拒绝
+                        </Button>
+                      ) : null}
                       <Button type="button" variant="outline" size="sm" onClick={() => onToggle(term)}>
                         {term.enabled ? "停用" : "启用"}
                       </Button>
@@ -1233,6 +1678,16 @@ function MediaRow({
     });
   }, [availableDictionaryIds]);
 
+  const hotwordPreviewQuery = useQuery({
+    queryKey: ["project", projectId, "hotwords-preview", selectedDictionaryIds, includeProjectTerms],
+    queryFn: () =>
+      getProjectHotwordPreview(projectId, {
+        dictionaryIds: selectedDictionaryIds,
+        includeProjectTerms,
+      }),
+    enabled: Boolean(projectId),
+  });
+
   const transcribeMutation = useMutation({
     mutationFn: (input: { transport: TranscriptTransport; dictionaryIds: string[]; includeProjectTerms: boolean }) =>
       transcribeMediaWithDictionaries(liveMedia.id, input.transport, input.dictionaryIds, input.includeProjectTerms),
@@ -1313,28 +1768,29 @@ function MediaRow({
           )}
         </div>
         <StatusBadge status={liveMedia.status} />
-        <Button type="button" variant="outline" disabled={liveMedia.status !== "converted"} onClick={onTogglePreview}>
-          {expanded ? "收起预览" : "▶ 预览"}
-        </Button>
+        {!latestJobIsFinished && (
+          <Button type="button" variant="outline" disabled={liveMedia.status !== "converted"} onClick={onTogglePreview}>
+            {expanded ? "收起预览" : "▶ 预览"}
+          </Button>
+        )}
         {latestJobIsFinished ? (
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" onClick={() => navigate(`/app/jobs/${latestJob.id}`)}>
-              进入工作台
+              继续处理
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" disabled={startDisabled} title={disabledTitle}>
-                  {transcribeMutation.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <RotateCw className="mr-2 h-4 w-4" />
-                  )}
-                  重新转写
-                  <ChevronDown className="ml-2 h-4 w-4" />
+                <Button type="button" variant="outline" size="icon" aria-label={`${liveMedia.originalName} 更多操作`}>
+                  <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setRetryPanelOpen(true)}>查看热词来源后重新转写</DropdownMenuItem>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem onSelect={onTogglePreview}>
+                  {expanded ? "收起音频预览" : "预览音频"}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={startDisabled} title={disabledTitle} onSelect={() => setRetryPanelOpen(true)}>
+                  {transcribeMutation.isPending ? "正在准备重新转写..." : "查看热词来源后重新转写"}
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -1347,6 +1803,8 @@ function MediaRow({
             dictionaries={referenceDictionaries}
             projectTermCount={projectTermCount}
             includeProjectTerms={includeProjectTerms}
+            hotwordPreview={hotwordPreviewQuery.data ?? null}
+            hotwordPreviewPending={hotwordPreviewQuery.isFetching}
             selectedIds={selectedDictionaryIds}
             disabled={startDisabled}
             pending={transcribeMutation.isPending}
@@ -1367,6 +1825,8 @@ function MediaRow({
           dictionaries={referenceDictionaries}
           projectTermCount={projectTermCount}
           includeProjectTerms={includeProjectTerms}
+          hotwordPreview={hotwordPreviewQuery.data ?? null}
+          hotwordPreviewPending={hotwordPreviewQuery.isFetching}
           selectedIds={selectedDictionaryIds}
           disabled={startDisabled}
           pending={transcribeMutation.isPending}
@@ -1386,6 +1846,8 @@ function ReferenceTranscribeCard({
   dictionaries,
   projectTermCount,
   includeProjectTerms,
+  hotwordPreview,
+  hotwordPreviewPending,
   selectedIds,
   disabled,
   pending,
@@ -1401,6 +1863,8 @@ function ReferenceTranscribeCard({
   dictionaries: Dictionary[];
   projectTermCount: number;
   includeProjectTerms: boolean;
+  hotwordPreview: HotwordPreviewResponse | null;
+  hotwordPreviewPending: boolean;
   selectedIds: string[];
   disabled: boolean;
   pending: boolean;
@@ -1436,6 +1900,8 @@ function ReferenceTranscribeCard({
             dictionaries={dictionaries}
             projectTermCount={projectTermCount}
             includeProjectTerms={includeProjectTerms}
+            hotwordPreview={hotwordPreview}
+            hotwordPreviewPending={hotwordPreviewPending}
             selectedIds={selectedIds}
             disabled={disabled || pending}
             onIncludeProjectTermsChange={onIncludeProjectTermsChange}
@@ -1451,6 +1917,8 @@ function ReferenceTranscribeDialog({
   dictionaries,
   projectTermCount,
   includeProjectTerms,
+  hotwordPreview,
+  hotwordPreviewPending,
   selectedIds,
   disabled,
   pending,
@@ -1464,6 +1932,8 @@ function ReferenceTranscribeDialog({
   dictionaries: Dictionary[];
   projectTermCount: number;
   includeProjectTerms: boolean;
+  hotwordPreview: HotwordPreviewResponse | null;
+  hotwordPreviewPending: boolean;
   selectedIds: string[];
   disabled: boolean;
   pending: boolean;
@@ -1491,6 +1961,8 @@ function ReferenceTranscribeDialog({
             dictionaries={dictionaries}
             projectTermCount={projectTermCount}
             includeProjectTerms={includeProjectTerms}
+            hotwordPreview={hotwordPreview}
+            hotwordPreviewPending={hotwordPreviewPending}
             selectedIds={selectedIds}
             disabled={disabled || pending}
             onIncludeProjectTermsChange={onIncludeProjectTermsChange}
@@ -1520,35 +1992,72 @@ function ReferenceDictionarySelector(props: {
   dictionaries: Dictionary[];
   projectTermCount: number;
   includeProjectTerms: boolean;
+  hotwordPreview: HotwordPreviewResponse | null;
+  hotwordPreviewPending: boolean;
   selectedIds: string[];
   disabled: boolean;
   onIncludeProjectTermsChange: (checked: boolean) => void;
   onSelectedIdsChange: (ids: string[]) => void;
 }) {
-  const { dictionaries, projectTermCount } = props;
+  const { dictionaries, projectTermCount, hotwordPreview, hotwordPreviewPending, selectedIds } = props;
+  const groups = hotwordPreview?.groups ?? [];
+  const groupBySource = new Map(groups.map((group) => [group.source, group]));
+  const suggestedCount = groups.reduce((total, group) => total + group.suggestedCount, 0);
+  const blockedCount = groups.reduce((total, group) => total + group.rejectedCount + group.disabledCount + group.filteredCount, 0);
+  const previewText = hotwordPreviewPending
+    ? "正在计算..."
+    : hotwordPreview
+      ? `本次传入 ${hotwordPreview.snapshot.includedCount} 个已确认热词`
+      : "等待计算";
 
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium">热词来源</p>
-        <span className="text-xs text-muted-foreground">自动生效</span>
+        <span className="text-xs text-muted-foreground">{previewText}</span>
       </div>
+      {hotwordPreview && (suggestedCount > 0 || blockedCount > 0) && (
+        <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {suggestedCount > 0 ? `${suggestedCount} 个建议词待确认，本次不会传入识别引擎。` : ""}
+          {blockedCount > 0 ? `${blockedCount} 个词因停用、拒绝或格式不合规被拦截。` : ""}
+        </p>
+      )}
       <div className="mt-2 space-y-2 text-sm">
         <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
           <span>通用词汇</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{dictionaries.length} 个分组，全局自动用</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatHotwordGroupCount(groupBySource.get("common_dictionary"), `${dictionaries.length} 个分组，全局自动用`)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+          <span>本次选择词典</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatHotwordGroupCount(groupBySource.get("selected_dictionary"), `${selectedIds.length} 个词典`)}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
           <span>关联参考资料</span>
-          <span className="shrink-0 text-xs text-muted-foreground">按项目关联自动用</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatHotwordGroupCount(groupBySource.get("reference_material"), "按项目关联自动用")}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
-          <span>旧项目术语</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{projectTermCount} 个词，兼容自动用</span>
+          <span>项目术语</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatHotwordGroupCount(groupBySource.get("project_term"), `${projectTermCount} 个词，已确认会自动用`)}
+          </span>
         </div>
       </div>
     </div>
   );
+}
+
+function formatHotwordGroupCount(group: HotwordPreviewResponse["groups"][number] | undefined, fallback: string) {
+  if (!group) {
+    return fallback;
+  }
+  const blocked = group.suggestedCount + group.rejectedCount + group.disabledCount + group.filteredCount;
+  return blocked > 0 ? `${group.includedCount} 个确认，${blocked} 个未传入` : `${group.includedCount} 个确认`;
 }
 
 function MiniAudioPlayer({ mediaId }: { mediaId: string }) {
