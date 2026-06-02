@@ -25,6 +25,7 @@ import {
   reextractProjectAsset,
   updateProjectTerm,
 } from "../services/project-assets.js";
+import { buildProjectHotwordPreview } from "../services/hotwords.js";
 import { assertUploadMagicBytes } from "../services/upload-validation.js";
 
 const idParamsSchema = z.object({
@@ -50,11 +51,39 @@ const createTermsBodySchema = z.object({
 const updateTermBodySchema = z.object({
   enabled: z.boolean().optional(),
   term: z.string().optional(),
+  reviewStatus: z.enum(["confirmed", "suggested", "rejected"]).optional(),
 });
 
 const bulkToDictBodySchema = z.object({
   termIds: z.array(z.string().uuid()).min(1),
   targetDictId: z.string().uuid(),
+});
+
+const hotwordPreviewQuerySchema = z.object({
+  dictionaryIds: z
+    .preprocess((value) => {
+      if (Array.isArray(value)) {
+        return value;
+      }
+      if (typeof value === "string" && value.trim()) {
+        return value.split(",");
+      }
+      return [];
+    }, z.array(z.string().uuid()))
+    .optional()
+    .default([]),
+  includeProjectTerms: z
+    .preprocess((value) => {
+      if (value === "false") {
+        return false;
+      }
+      if (value === "true") {
+        return true;
+      }
+      return value;
+    }, z.boolean())
+    .optional()
+    .default(true),
 });
 
 export async function registerProjectAssetRoutes(app: FastifyInstance) {
@@ -151,6 +180,12 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
     const params = idParamsSchema.parse(request.params);
     const query = listTermsQuerySchema.parse(request.query);
     return listProjectTerms(params.id, query);
+  });
+
+  app.get("/api/projects/:id/hotwords/preview", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const query = hotwordPreviewQuerySchema.parse(request.query);
+    return buildProjectHotwordPreview(params.id, query);
   });
 
   app.post("/api/projects/:id/terms", async (request, reply) => {

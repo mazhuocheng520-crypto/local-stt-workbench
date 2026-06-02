@@ -14,6 +14,7 @@ import {
   listProjectReferenceAssociations,
   listReferenceMaterials,
   setProjectReferenceAssociations,
+  updateReferenceMaterialTerm,
 } from "../services/reference-materials.js";
 import { assertSupportedProjectAsset, projectAssetMaxBytes } from "../services/project-assets.js";
 import { assertUploadMagicBytes } from "../services/upload-validation.js";
@@ -29,6 +30,12 @@ const listQuerySchema = z.object({
 
 const projectReferenceBodySchema = z.object({
   referenceIds: z.array(z.string().uuid()).default([]),
+});
+
+const updateReferenceTermBodySchema = z.object({
+  enabled: z.boolean().optional(),
+  term: z.string().optional(),
+  reviewStatus: z.enum(["confirmed", "suggested", "rejected"]).optional(),
 });
 
 export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
@@ -119,6 +126,20 @@ export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
       changes: { projectId: params.id, referenceIds: body.referenceIds },
     });
     return result;
+  });
+
+  app.patch("/api/reference-material-terms/:id", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = updateReferenceTermBodySchema.parse(request.body);
+    const term = updateReferenceMaterialTerm(params.id, body);
+    createAuditLog({
+      action: "update",
+      entityType: "reference_material",
+      entityId: term.id,
+      entityName: term.term,
+      changes: body,
+    });
+    return term;
   });
 }
 
