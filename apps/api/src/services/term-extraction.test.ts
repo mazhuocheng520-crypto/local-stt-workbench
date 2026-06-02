@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractNgramTermStats, shouldKeepFrequentTerm } from "./term-extraction.js";
+import { buildHotwordCandidates, extractNgramTermStats, shouldKeepFrequentTerm } from "./term-extraction.js";
 
 describe("term-extraction", () => {
   it("过滤停用词、纯数字和过短英文", () => {
@@ -29,5 +29,21 @@ describe("term-extraction", () => {
 
     expect(stats.some((item) => item.term.includes("ASR"))).toBe(false);
     expect(stats.some((item) => item.term === "玉米品")).toBe(true);
+  });
+
+  it("only confirms hotword candidates with cross evidence or manual source", () => {
+    const candidates = buildHotwordCandidates({
+      llmKeywords: ["火山引擎", "豆包"],
+      ngramTerms: [
+        { term: "火山引擎", frequency: 3 },
+        { term: "语音识别", frequency: 8 },
+      ],
+      confirmedTerms: ["人工词"],
+    });
+
+    expect(candidates.find((item) => item.term === "火山引擎")?.reviewStatus).toBe("confirmed");
+    expect(candidates.find((item) => item.term === "人工词")?.reviewStatus).toBe("confirmed");
+    expect(candidates.find((item) => item.term === "豆包")?.reviewStatus).toBe("suggested");
+    expect(candidates.find((item) => item.term === "语音识别")?.reviewStatus).toBe("suggested");
   });
 });

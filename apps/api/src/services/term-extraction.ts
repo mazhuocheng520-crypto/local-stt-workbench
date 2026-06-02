@@ -77,6 +77,121 @@ export function extractNgramTermStats(
     .map(([term, frequency]) => ({ term, frequency }));
 }
 
+export type HotwordReviewStatus = "confirmed" | "suggested" | "rejected";
+export type HotwordCandidateMethod = "llm" | "ngram" | "manual" | "dictionary";
+
+export type HotwordCandidate = {
+  term: string;
+  frequency: number;
+  confidence: number;
+  reviewStatus: HotwordReviewStatus;
+  evidence: {
+    methods: HotwordCandidateMethod[];
+    frequency?: number;
+  };
+};
+
+export function buildHotwordCandidates(input: {
+  llmKeywords?: string[];
+  ngramTerms?: Array<{ term: string; frequency?: number; count?: number }>;
+  confirmedTerms?: string[];
+  maxItems?: number;
+}) {
+  const maxItems = input.maxItems ?? 200;
+  const byTerm = new Map<
+    string,
+    {
+      term: string;
+      frequency: number;
+      methods: Set<HotwordCandidateMethod>;
+    }
+  >();
+
+  for (const term of input.llmKeywords ?? []) {
+    addCandidateSeed(byTerm, term, "llm", 1);
+  }
+  for (const item of input.ngramTerms ?? []) {
+    addCandidateSeed(byTerm, item.term, "ngram", item.frequency ?? item.count ?? 1);
+  }
+  for (const term of input.confirmedTerms ?? []) {
+    addCandidateSeed(byTerm, term, "manual", 1);
+  }
+
+  return Array.from(byTerm.values())
+    .map((item): HotwordCandidate => {
+      const methods = Array.from(item.methods);
+      const hasConfirmedSource = methods.includes("manual") || methods.includes("dictionary");
+      const hasCrossEvidence = methods.includes("llm") && methods.includes("ngram");
+      const reviewStatus: HotwordReviewStatus = hasConfirmedSource || hasCrossEvidence ? "confirmed" : "suggested";
+      const confidence = scoreHotwordCandidate(methods, item.frequency);
+      return {
+        term: item.term,
+        frequency: item.frequency,
+        confidence,
+        reviewStatus,
+        evidence: {
+          methods,
+          frequency: item.frequency,
+        },
+      };
+    })
+    .sort(
+      (left, right) =>
+        reviewStatusRank(right.reviewStatus) - reviewStatusRank(left.reviewStatus) ||
+        right.confidence - left.confidence ||
+        right.frequency - left.frequency ||
+        left.term.localeCompare(right.term, "zh-CN")
+    )
+    .slice(0, maxItems);
+}
+
+function addCandidateSeed(
+  byTerm: Map<string, { term: string; frequency: number; methods: Set<HotwordCandidateMethod> }>,
+  rawTerm: string,
+  method: HotwordCandidateMethod,
+  frequency: number
+) {
+  const term = rawTerm.replace(/\s+/g, " ").trim();
+  if (!term) {
+    return;
+  }
+  const existing = byTerm.get(term);
+  if (existing) {
+    existing.frequency += Math.max(1, frequency);
+    existing.methods.add(method);
+    return;
+  }
+  byTerm.set(term, {
+    term,
+    frequency: Math.max(1, frequency),
+    methods: new Set([method]),
+  });
+}
+
+export function scoreHotwordCandidate(methods: HotwordCandidateMethod[], frequency: number) {
+  if (methods.includes("manual") || methods.includes("dictionary")) {
+    return 1;
+  }
+  if (methods.includes("llm") && methods.includes("ngram")) {
+    return 0.9;
+  }
+  if (methods.includes("llm")) {
+    return 0.72;
+  }
+  const frequencyBonus = Math.min(0.2, Math.max(0, frequency - 2) * 0.02);
+  return Number((0.55 + frequencyBonus).toFixed(2));
+}
+
+function reviewStatusRank(status: HotwordReviewStatus) {
+  if (status === "confirmed") {
+    return 2;
+  }
+  if (status === "suggested") {
+    return 1;
+  }
+  return 0;
+}
+
 function isMostlyNonChinese(term: string) {
   const chars = Array.from(term.replace(/\s+/g, ""));
   if (chars.length === 0) {
