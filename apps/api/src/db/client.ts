@@ -24,6 +24,7 @@ export const db = drizzle(sqlite, { schema });
 export function applyMigrations() {
   markSoftDeleteMigrationAppliedIfPartiallyPresent();
   markLlmProfilesMigrationAppliedIfPresent();
+  markHotwordReviewMigrationAppliedIfPartiallyPresent();
   migrate(db, { migrationsFolder: migrationsDir });
   applyCompatMigrations();
 }
@@ -92,6 +93,39 @@ function markLlmProfilesMigrationAppliedIfPresent() {
   }
 }
 
+function markHotwordReviewMigrationAppliedIfPartiallyPresent() {
+  if (!tableExists("__drizzle_migrations")) {
+    return;
+  }
+
+  const hotwordColumns = [
+    ["project_terms", "confidence", "real NOT NULL DEFAULT 1"],
+    ["project_terms", "review_status", "text NOT NULL DEFAULT 'confirmed'"],
+    ["project_terms", "evidence_json", "text"],
+    ["reference_material_terms", "confidence", "real NOT NULL DEFAULT 1"],
+    ["reference_material_terms", "review_status", "text NOT NULL DEFAULT 'confirmed'"],
+    ["reference_material_terms", "evidence_json", "text"],
+    ["transcript_jobs", "hotword_snapshot_json", "text"],
+  ] as const;
+
+  const hasPartialMigration = hotwordColumns.some(([tableName, columnName]) => columnExists(tableName, columnName));
+  if (!hasPartialMigration) {
+    return;
+  }
+
+  for (const [tableName, columnName, definition] of hotwordColumns) {
+    addColumnIfMissing(tableName, columnName, definition);
+  }
+
+  const hash = createHash("sha256")
+    .update(readFileSync(join(migrationsDir, "0017_hotword_review_snapshot.sql"), "utf8"))
+    .digest("hex");
+  const applied = sqlite.prepare("SELECT 1 FROM __drizzle_migrations WHERE hash = ?").get(hash);
+  if (!applied) {
+    sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)").run(hash, 1780190000000);
+  }
+}
+
 function applyCompatMigrations() {
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (
@@ -127,6 +161,7 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_jobs", "deleted_at", "text");
   addColumnIfMissing("transcript_jobs", "progress_percent", "integer");
   addColumnIfMissing("transcript_jobs", "progress_message", "text");
+  addColumnIfMissing("transcript_jobs", "hotword_snapshot_json", "text");
 
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS dictionaries (
@@ -326,6 +361,9 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revisions", "cancelled_at", "text");
   addColumnIfMissing("transcript_revisions", "llm_profile_id", "text");
   addColumnIfMissing("transcript_revisions", "llm_profile_label", "text");
+  addColumnIfMissing("project_terms", "confidence", "real NOT NULL DEFAULT 1");
+  addColumnIfMissing("project_terms", "review_status", "text NOT NULL DEFAULT 'confirmed'");
+  addColumnIfMissing("project_terms", "evidence_json", "text");
 
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS transcript_revision_batches (
@@ -452,6 +490,9 @@ function applyCompatMigrations() {
   addColumnIfMissing("transcript_revision_batches", "error_code", "text");
   addColumnIfMissing("transcript_revision_batches", "error_category", "text");
   addColumnIfMissing("transcript_revision_batches", "http_status", "integer");
+  addColumnIfMissing("reference_material_terms", "confidence", "real NOT NULL DEFAULT 1");
+  addColumnIfMissing("reference_material_terms", "review_status", "text NOT NULL DEFAULT 'confirmed'");
+  addColumnIfMissing("reference_material_terms", "evidence_json", "text");
 }
 
 function addColumnIfMissing(tableName: string, columnName: string, definition: string) {

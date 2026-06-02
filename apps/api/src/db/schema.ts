@@ -81,6 +81,9 @@ export const projectTerms = sqliteTable(
     frequency: integer("frequency").notNull().default(1),
     source: text("source", { enum: ["extracted", "manual"] }).notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    confidence: real("confidence").notNull().default(1),
+    reviewStatus: text("review_status", { enum: ["confirmed", "suggested", "rejected"] }).notNull().default("confirmed"),
+    evidenceJson: text("evidence_json"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -127,6 +130,9 @@ export const referenceMaterialTerms = sqliteTable(
     term: text("term").notNull(),
     source: text("source", { enum: ["ai", "manual"] }).notNull(),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    confidence: real("confidence").notNull().default(1),
+    reviewStatus: text("review_status", { enum: ["confirmed", "suggested", "rejected"] }).notNull().default("confirmed"),
+    evidenceJson: text("evidence_json"),
     createdAt: text("created_at").notNull(),
   },
   (table) => ({
@@ -217,6 +223,7 @@ export const transcriptJobs = sqliteTable("transcript_jobs", {
   startedAt: text("started_at"),
   finishedAt: text("finished_at"),
   rawResultJson: text("raw_result_json"),
+  hotwordSnapshotJson: text("hotword_snapshot_json"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

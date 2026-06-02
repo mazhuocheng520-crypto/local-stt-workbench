@@ -120,6 +120,13 @@
       "when": 1780180000000,
       "tag": "0016_revision_batch_error_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1780190000000,
+      "tag": "0017_hotword_review_snapshot",
+      "breakpoints": true
     }
   ]
 }
