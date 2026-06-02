@@ -9,7 +9,12 @@ import { db } from "../db/client.js";
 import { dictEntries, dictionaries, projectAssets, projectTerms, projects } from "../db/schema.js";
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
-import { extractNgramTermStats } from "./term-extraction.js";
+import {
+  buildHotwordCandidates,
+  extractNgramTermStats,
+  type HotwordCandidate,
+  type HotwordReviewStatus,
+} from "./term-extraction.js";
 import { resolveLlmProvider } from "./llm-providers/registry.js";
 import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredentialsForActive } from "./settings.js";
 import { normalizeLlmError } from "./llm-provider.js";
@@ -107,15 +112,17 @@ export async function extractProjectAsset(assetId: string) {
 
     const extractedText = normalizeExtractedText(await extractTextFromFile(asset.originalPath, asset.mimeType));
     const aiResult = await summarizeAssetText(extractedText);
-    const terms = mergeRecommendedTerms(
-      aiResult.keywords,
-      extractNgramTermStats(extractedText, {
+    const ngramTerms = extractNgramTermStats(extractedText, {
       sizes: [2, 3, 4, 5],
       minCount: 2,
       maxItems: maxProjectTerms,
       filterMostlyNonChinese: true,
-      }).map((item) => item.term)
-    ).filter((term) => isValidProjectTerm(term));
+    });
+    const candidates = buildHotwordCandidates({
+      llmKeywords: aiResult.keywordSource === "llm" ? aiResult.keywords : [],
+      ngramTerms,
+      maxItems: maxProjectTerms,
+    }).filter((candidate) => isValidProjectTerm(candidate.term));
 
     db.transaction((tx) => {
       tx.update(projectAssets)
@@ -123,19 +130,18 @@ export async function extractProjectAsset(assetId: string) {
           status: "parsed",
           extractedText,
           aiSummary: aiResult.summary,
-          recommendedKeywordsJson: JSON.stringify(aiResult.keywords),
+          recommendedKeywordsJson: JSON.stringify(candidates.map((candidate) => candidate.term)),
           errorMessage: null,
           updatedAt: nowIso(),
         })
         .where(eq(projectAssets.id, assetId))
         .run();
 
-      for (const term of terms) {
+      for (const candidate of candidates) {
         upsertExtractedTerm(tx, {
           projectId: asset.projectId,
           assetId,
-          term,
-          frequency: 1,
+          candidate,
         });
       }
     });
@@ -218,6 +224,9 @@ export function listProjectTerms(
       frequency: projectTerms.frequency,
       source: projectTerms.source,
       enabled: projectTerms.enabled,
+      confidence: projectTerms.confidence,
+      reviewStatus: projectTerms.reviewStatus,
+      evidenceJson: projectTerms.evidenceJson,
       createdAt: projectTerms.createdAt,
       updatedAt: projectTerms.updatedAt,
     })
@@ -230,7 +239,7 @@ export function listProjectTerms(
     .all();
 
   const total = db.select({ count: sql<number>`count(*)` }).from(projectTerms).where(where).get()?.count ?? 0;
-  return { items: rows, total: Number(total), page, size };
+  return { items: rows.map(serializeProjectTerm), total: Number(total), page, size };
 }
 
 export function createProjectTerms(projectId: string, input: { term?: string; terms?: string[] }) {
@@ -254,7 +263,7 @@ export function createProjectTerms(projectId: string, input: { term?: string; te
       .get();
     if (existing) {
       db.update(projectTerms)
-        .set({ enabled: true, source: existing.source, updatedAt: timestamp })
+        .set({ enabled: true, source: existing.source, reviewStatus: "confirmed", confidence: 1, updatedAt: timestamp })
         .where(eq(projectTerms.id, existing.id))
         .run();
       continue;
@@ -268,6 +277,9 @@ export function createProjectTerms(projectId: string, input: { term?: string; te
         frequency: 1,
         source: "manual",
         enabled: true,
+        confidence: 1,
+        reviewStatus: "confirmed",
+        evidenceJson: JSON.stringify({ methods: ["manual"] }),
         createdAt: timestamp,
         updatedAt: timestamp,
       })
@@ -277,11 +289,17 @@ export function createProjectTerms(projectId: string, input: { term?: string; te
   return listProjectTerms(projectId);
 }
 
-export function updateProjectTerm(termId: string, input: { enabled?: boolean; term?: string }) {
+export function updateProjectTerm(termId: string, input: { enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }) {
   const row = getProjectTermRow(termId);
   const update: Partial<typeof projectTerms.$inferInsert> = { updatedAt: nowIso() };
   if (typeof input.enabled === "boolean") {
     update.enabled = input.enabled;
+  }
+  if (input.reviewStatus) {
+    update.reviewStatus = input.reviewStatus;
+    if (input.reviewStatus === "confirmed") {
+      update.confidence = Math.max(row.confidence ?? 0, 0.9);
+    }
   }
   if (typeof input.term === "string") {
     const nextTerm = normalizeProjectTerm(input.term);
@@ -290,11 +308,11 @@ export function updateProjectTerm(termId: string, input: { enabled?: boolean; te
   }
 
   db.update(projectTerms).set(update).where(eq(projectTerms.id, row.id)).run();
-  return getProjectTermRow(row.id);
+  return getProjectTerm(row.id);
 }
 
 export function getProjectTerm(termId: string) {
-  return getProjectTermRow(termId);
+  return serializeProjectTerm(getProjectTermRow(termId));
 }
 
 export function deleteProjectTerm(termId: string) {
@@ -353,7 +371,9 @@ export function collectProjectTermHotwords(projectId: string) {
   return db
     .select({ word: projectTerms.term, createdAt: projectTerms.createdAt })
     .from(projectTerms)
-    .where(and(eq(projectTerms.projectId, projectId), eq(projectTerms.enabled, true)))
+    .where(
+      and(eq(projectTerms.projectId, projectId), eq(projectTerms.enabled, true), eq(projectTerms.reviewStatus, "confirmed"))
+    )
     .orderBy(desc(projectTerms.createdAt))
     .all();
 }
@@ -387,17 +407,21 @@ function withAssetTermCount<T extends typeof projectAssets.$inferSelect>(asset: 
 
 function upsertExtractedTerm(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  input: { projectId: string; assetId: string; term: string; frequency: number }
+  input: { projectId: string; assetId: string; candidate: HotwordCandidate }
 ) {
+  const term = input.candidate.term;
   const existing = tx
     .select()
     .from(projectTerms)
-    .where(and(eq(projectTerms.projectId, input.projectId), eq(projectTerms.term, input.term)))
+    .where(and(eq(projectTerms.projectId, input.projectId), eq(projectTerms.term, term)))
     .get();
   if (existing) {
     tx.update(projectTerms)
       .set({
-        frequency: existing.frequency + input.frequency,
+        frequency: existing.frequency + input.candidate.frequency,
+        confidence: Math.max(existing.confidence ?? 0, input.candidate.confidence),
+        reviewStatus: mergeReviewStatus(existing.source, existing.reviewStatus, input.candidate.reviewStatus),
+        evidenceJson: mergeEvidenceJson(existing.evidenceJson, input.candidate.evidence),
         updatedAt: nowIso(),
       })
       .where(eq(projectTerms.id, existing.id))
@@ -410,10 +434,13 @@ function upsertExtractedTerm(
       id: randomUUID(),
       projectId: input.projectId,
       assetId: input.assetId,
-      term: input.term,
-      frequency: input.frequency,
+      term,
+      frequency: input.candidate.frequency,
       source: "extracted",
       enabled: true,
+      confidence: input.candidate.confidence,
+      reviewStatus: input.candidate.reviewStatus,
+      evidenceJson: JSON.stringify(input.candidate.evidence),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     })
@@ -479,11 +506,13 @@ async function summarizeAssetText(extractedText: string) {
     return {
       summary: parsed.summary || fallback.summary,
       keywords: parsed.keywords.length > 0 ? parsed.keywords : fallback.keywords,
+      keywordSource: "llm" as const,
     };
   } catch (error) {
     return {
       summary: `${fallback.summary}\n\nAI 总结失败：${normalizeLlmError(error)}`,
       keywords: fallback.keywords,
+      keywordSource: "fallback" as const,
     };
   }
 }
@@ -527,11 +556,8 @@ function buildAssetTextFallback(extractedText: string) {
   return {
     summary: extractedText.slice(0, 300) || "暂无可总结文字",
     keywords,
+    keywordSource: "fallback" as const,
   };
-}
-
-function mergeRecommendedTerms(primary: string[], secondary: string[]) {
-  return Array.from(new Set([...primary, ...secondary].map(normalizeProjectTerm).filter(Boolean))).slice(0, maxProjectTerms);
 }
 
 function parseKeywords(value: string | null) {
@@ -544,6 +570,52 @@ function parseKeywords(value: string | null) {
   } catch {
     return [];
   }
+}
+
+function serializeProjectTerm<T extends { evidenceJson?: string | null }>(term: T) {
+  const { evidenceJson, ...rest } = term;
+  return {
+    ...rest,
+    evidence: parseEvidence(evidenceJson ?? null),
+  };
+}
+
+function parseEvidence(value: string | null) {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeEvidenceJson(existingJson: string | null, incoming: HotwordCandidate["evidence"]) {
+  const existing = parseEvidence(existingJson);
+  const existingMethods = Array.isArray(existing?.methods) ? existing.methods.filter((item): item is string => typeof item === "string") : [];
+  const methods = Array.from(new Set([...existingMethods, ...incoming.methods]));
+  return JSON.stringify({
+    ...existing,
+    ...incoming,
+    methods,
+    frequency: Math.max(Number(existing?.frequency ?? 0), incoming.frequency ?? 0),
+  });
+}
+
+function mergeReviewStatus(
+  existingSource: "extracted" | "manual",
+  existingStatus: HotwordReviewStatus,
+  incomingStatus: HotwordReviewStatus
+) {
+  if (existingSource === "manual" || existingStatus === "confirmed" || incomingStatus === "confirmed") {
+    return "confirmed";
+  }
+  if (existingStatus === "rejected") {
+    return "rejected";
+  }
+  return "suggested";
 }
 
 function isImageAsset(mimeType: string, extension: string) {

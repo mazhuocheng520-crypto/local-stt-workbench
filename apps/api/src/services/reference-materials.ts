@@ -20,7 +20,7 @@ import {
   normalizeProjectTerm,
   projectAssetMaxBytes,
 } from "./project-assets.js";
-import { extractNgramTermStats } from "./term-extraction.js";
+import { buildHotwordCandidates, extractNgramTermStats, type HotwordCandidate, type HotwordReviewStatus } from "./term-extraction.js";
 
 const maxReferenceTerms = 200;
 
@@ -118,15 +118,18 @@ export async function addReferenceMaterialFile(input: {
   const terms =
     fileType === "image"
       ? []
-      : extractNgramTermStats(extractedText, {
-        sizes: [2, 3, 4, 5],
-        minCount: 2,
-        maxItems: maxReferenceTerms,
-        filterMostlyNonChinese: true,
-      })
-        .map((item) => normalizeProjectTerm(item.term))
-        .filter((term) => term && isValidProjectTerm(term))
-        .slice(0, maxReferenceTerms);
+      : buildHotwordCandidates({
+          ngramTerms: extractNgramTermStats(extractedText, {
+            sizes: [2, 3, 4, 5],
+            minCount: 2,
+            maxItems: maxReferenceTerms,
+            filterMostlyNonChinese: true,
+          }),
+          maxItems: maxReferenceTerms,
+        })
+          .map((candidate) => ({ ...candidate, term: normalizeProjectTerm(candidate.term) }))
+          .filter((candidate) => candidate.term && isValidProjectTerm(candidate.term))
+          .slice(0, maxReferenceTerms);
 
   const timestamp = nowIso();
   db.transaction((tx) => {
@@ -142,8 +145,8 @@ export async function addReferenceMaterialFile(input: {
       })
       .run();
 
-    for (const term of terms) {
-      upsertReferenceTerm(tx, input.referenceId, term, timestamp);
+    for (const candidate of terms) {
+      upsertReferenceTerm(tx, input.referenceId, candidate, timestamp);
     }
 
     tx.update(referenceMaterials)
@@ -179,7 +182,7 @@ export function listProjectReferenceAssociations(projectId: string) {
     associatedProjectCount: countReferenceProjects(row.id),
     associatedProjects: listAssociatedProjects(row.id),
     files: listReferenceFiles(row.id, 6),
-    terms: listReferenceTerms(row.id, 80),
+    terms: listReferenceTerms(row.id),
   }));
 }
 
@@ -217,7 +220,13 @@ export function collectProjectReferenceHotwords(projectId: string) {
     .select({ word: referenceMaterialTerms.term, createdAt: referenceMaterialTerms.createdAt })
     .from(projectReferenceAssociations)
     .innerJoin(referenceMaterialTerms, eq(projectReferenceAssociations.referenceId, referenceMaterialTerms.referenceId))
-    .where(and(eq(projectReferenceAssociations.projectId, projectId), eq(referenceMaterialTerms.enabled, true)))
+    .where(
+      and(
+        eq(projectReferenceAssociations.projectId, projectId),
+        eq(referenceMaterialTerms.enabled, true),
+        eq(referenceMaterialTerms.reviewStatus, "confirmed")
+      )
+    )
     .orderBy(desc(referenceMaterialTerms.createdAt))
     .all();
 }
@@ -231,9 +240,41 @@ export function collectReferenceHotwordsByIds(referenceIds: string[]) {
   return db
     .select({ word: referenceMaterialTerms.term, createdAt: referenceMaterialTerms.createdAt })
     .from(referenceMaterialTerms)
-    .where(and(inArray(referenceMaterialTerms.referenceId, uniqueIds), eq(referenceMaterialTerms.enabled, true)))
+    .where(
+      and(
+        inArray(referenceMaterialTerms.referenceId, uniqueIds),
+        eq(referenceMaterialTerms.enabled, true),
+        eq(referenceMaterialTerms.reviewStatus, "confirmed")
+      )
+    )
     .orderBy(desc(referenceMaterialTerms.createdAt))
     .all();
+}
+
+export function updateReferenceMaterialTerm(termId: string, input: { enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }) {
+  const row = db.select().from(referenceMaterialTerms).where(eq(referenceMaterialTerms.id, termId)).get();
+  if (!row) {
+    throw notFound("参考资料术语不存在");
+  }
+  const update: Partial<typeof referenceMaterialTerms.$inferInsert> = {};
+  if (typeof input.enabled === "boolean") {
+    update.enabled = input.enabled;
+  }
+  if (input.reviewStatus) {
+    update.reviewStatus = input.reviewStatus;
+    if (input.reviewStatus === "confirmed") {
+      update.confidence = Math.max(row.confidence ?? 0, 0.9);
+    }
+  }
+  if (typeof input.term === "string") {
+    const nextTerm = normalizeProjectTerm(input.term);
+    if (!isValidProjectTerm(nextTerm)) {
+      throw badRequest("参考资料术语只能填写 1-10 个字符，不能包含标点符号");
+    }
+    update.term = nextTerm;
+  }
+  db.update(referenceMaterialTerms).set(update).where(eq(referenceMaterialTerms.id, row.id)).run();
+  return serializeReferenceTerm(db.select().from(referenceMaterialTerms).where(eq(referenceMaterialTerms.id, row.id)).get()!);
 }
 
 function listAssociatedProjects(referenceId: string) {
@@ -261,7 +302,8 @@ function listReferenceTerms(referenceId: string, limit?: number) {
     .from(referenceMaterialTerms)
     .where(eq(referenceMaterialTerms.referenceId, referenceId))
     .orderBy(desc(referenceMaterialTerms.enabled), desc(referenceMaterialTerms.createdAt));
-  return typeof limit === "number" ? query.limit(limit).all() : query.all();
+  const rows = typeof limit === "number" ? query.limit(limit).all() : query.all();
+  return rows.map(serializeReferenceTerm);
 }
 
 function countReferenceFiles(referenceId: string) {
@@ -305,9 +347,10 @@ function ensureReferenceExists(referenceId: string) {
 function upsertReferenceTerm(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   referenceId: string,
-  term: string,
+  candidate: HotwordCandidate,
   timestamp: string
 ) {
+  const term = candidate.term;
   const existing = tx
     .select()
     .from(referenceMaterialTerms)
@@ -315,7 +358,12 @@ function upsertReferenceTerm(
     .get();
   if (existing) {
     tx.update(referenceMaterialTerms)
-      .set({ enabled: true })
+      .set({
+        enabled: true,
+        confidence: Math.max(existing.confidence ?? 0, candidate.confidence),
+        reviewStatus: mergeReviewStatus(existing.source, existing.reviewStatus, candidate.reviewStatus),
+        evidenceJson: mergeEvidenceJson(existing.evidenceJson, candidate.evidence),
+      })
       .where(eq(referenceMaterialTerms.id, existing.id))
       .run();
     return;
@@ -328,9 +376,58 @@ function upsertReferenceTerm(
       term,
       source: "ai",
       enabled: true,
+      confidence: candidate.confidence,
+      reviewStatus: candidate.reviewStatus,
+      evidenceJson: JSON.stringify(candidate.evidence),
       createdAt: timestamp,
     })
     .run();
+}
+
+function serializeReferenceTerm<T extends { evidenceJson?: string | null }>(term: T) {
+  const { evidenceJson, ...rest } = term;
+  return {
+    ...rest,
+    evidence: parseEvidence(evidenceJson ?? null),
+  };
+}
+
+function parseEvidence(value: string | null) {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeEvidenceJson(existingJson: string | null, incoming: HotwordCandidate["evidence"]) {
+  const existing = parseEvidence(existingJson);
+  const existingMethods = Array.isArray(existing?.methods) ? existing.methods.filter((item): item is string => typeof item === "string") : [];
+  const methods = Array.from(new Set([...existingMethods, ...incoming.methods]));
+  return JSON.stringify({
+    ...existing,
+    ...incoming,
+    methods,
+    frequency: Math.max(Number(existing?.frequency ?? 0), incoming.frequency ?? 0),
+  });
+}
+
+function mergeReviewStatus(
+  existingSource: "ai" | "manual",
+  existingStatus: HotwordReviewStatus,
+  incomingStatus: HotwordReviewStatus
+) {
+  if (existingSource === "manual" || existingStatus === "confirmed" || incomingStatus === "confirmed") {
+    return "confirmed";
+  }
+  if (existingStatus === "rejected") {
+    return "rejected";
+  }
+  return "suggested";
 }
 
 function referenceFileType(fileName: string, mimeType: string) {

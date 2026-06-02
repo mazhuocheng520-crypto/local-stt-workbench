@@ -62,6 +62,15 @@ vi.mock("./project-assets.js", () => ({
 }));
 
 vi.mock("./term-extraction.js", () => ({
+  buildHotwordCandidates: vi.fn(({ ngramTerms }: { ngramTerms: Array<{ term: string; frequency?: number; count?: number }> }) =>
+    ngramTerms.map((item) => ({
+      term: item.term,
+      frequency: item.frequency ?? item.count ?? 1,
+      confidence: 0.55,
+      reviewStatus: "suggested",
+      evidence: { methods: ["ngram"], frequency: item.frequency ?? item.count ?? 1 },
+    }))
+  ),
   extractNgramTermStats: vi.fn(() => [
     { term: "火山引擎", count: 2 },
     { term: "语音识别", count: 2 },
