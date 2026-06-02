@@ -12,6 +12,7 @@ import {
   errorReportSchema,
   frequentTermsResponseSchema,
   healthResponseSchema,
+  hotwordPreviewResponseSchema,
   mediaFileSchema,
   llmProfileSchema,
   llmProfileTestResponseSchema,
@@ -29,6 +30,7 @@ import {
   upsertPromptTemplateRequestSchema,
   createReferenceMaterialRequestSchema,
   referenceMaterialSchema,
+  referenceMaterialTermSchema,
   revisionEstimateSchema,
   transcriptRevisionSchema,
   transcriptJobSchema,
@@ -48,6 +50,8 @@ import {
   type ErrorReportListResponse,
   type FrequentTermsResponse,
   type HealthResponse,
+  type HotwordPreviewResponse,
+  type HotwordReviewStatus,
   type LlmProfile,
   type LlmProfileTestResponse,
   type LlmProviderKind,
@@ -60,6 +64,7 @@ import {
   type ProjectAsset,
   type ProjectListItem,
   type ReferenceMaterial,
+  type ReferenceMaterialTerm,
   type CreateReferenceMaterialRequest,
   type ProjectTerm,
   type ProjectTermListResponse,
@@ -628,6 +633,22 @@ export async function transcribeMediaWithDictionaries(
   return transcriptJobSchema.parse(data);
 }
 
+export async function getProjectHotwordPreview(
+  projectId: string,
+  options: { dictionaryIds?: string[]; includeProjectTerms?: boolean } = {}
+): Promise<HotwordPreviewResponse> {
+  const params = new URLSearchParams();
+  for (const dictionaryId of options.dictionaryIds ?? []) {
+    params.append("dictionaryIds", dictionaryId);
+  }
+  if (typeof options.includeProjectTerms === "boolean") {
+    params.set("includeProjectTerms", String(options.includeProjectTerms));
+  }
+  const query = params.toString();
+  const data = await requestJson<unknown>(`/api/projects/${projectId}/hotwords/preview${query ? `?${query}` : ""}`);
+  return hotwordPreviewResponseSchema.parse(data);
+}
+
 export async function listProjectAssets(projectId: string): Promise<ProjectAsset[]> {
   const data = await requestJson<unknown>(`/api/projects/${projectId}/assets`);
   return projectAssetSchema.array().parse(data);
@@ -751,12 +772,26 @@ export async function createProjectTerms(projectId: string, terms: string[]): Pr
   return projectTermListResponseSchema.parse(data);
 }
 
-export async function updateProjectTerm(id: string, input: { enabled?: boolean; term?: string }): Promise<ProjectTerm> {
+export async function updateProjectTerm(
+  id: string,
+  input: { enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }
+): Promise<ProjectTerm> {
   const data = await requestJson<unknown>(`/api/terms/${id}`, {
     method: "PATCH",
     body: JSON.stringify(input),
   });
   return projectTermSchema.parse(data);
+}
+
+export async function updateReferenceMaterialTerm(
+  id: string,
+  input: { enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }
+): Promise<ReferenceMaterialTerm> {
+  const data = await requestJson<unknown>(`/api/reference-material-terms/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return referenceMaterialTermSchema.parse(data);
 }
 
 export async function deleteProjectTerm(id: string): Promise<void> {
