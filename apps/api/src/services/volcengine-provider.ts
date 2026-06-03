@@ -477,6 +477,7 @@ function delay(ms: number) {
 }
 
 export const __volcengineProviderTestInternals = {
+  buildTosClient,
   postJsonWithRetry,
   isRetryable,
   getAsrRetryDelayMs,

@@ -9,7 +9,7 @@
 
 local-stt-workbench is a local-first workspace for audio/video transcription, proofreading, and note generation. It helps you create projects, upload recordings, convert media to MP3, run speech recognition, proofread transcript segments while listening, export notes, and sync Markdown to an Obsidian vault.
 
-![Desktop screenshot](artifacts/m6-home-desktop.png)
+![Transcript workbench screenshot](docs/screenshots/workbench.png)
 
 ## Who It Is For
 
@@ -94,6 +94,7 @@ pnpm test
 pnpm test:coverage
 pnpm build
 pnpm docs:build
+pnpm docs:screenshots
 pnpm e2e
 pnpm verify
 ```
@@ -136,14 +137,19 @@ The repository includes an MIT License, contributing guide, code of conduct, iss
 
 ## Screenshots and Demo
 
-The repository currently includes a desktop home screenshot. Additional screenshot and demo GIF instructions are in [docs/SCREENSHOTS_TODO.md](docs/SCREENSHOTS_TODO.md).
+The repository includes 3 tracked screenshots. Run `pnpm docs:screenshots` to regenerate them. Demo GIF recording steps are in [docs/SCREENSHOTS_TODO.md](docs/SCREENSHOTS_TODO.md).
+
+![Settings screenshot](docs/screenshots/settings.png)
+
+![Project detail screenshot](docs/screenshots/project-detail.png)
+
+![Transcript workbench screenshot](docs/screenshots/workbench.png)
 
 ## Known Limitations
 
 - This is a single-user local app. It does not include accounts, permissions, or real-time collaboration.
 - The Tauri desktop app is a development shell only; Windows/macOS installers are not published.
 - Image reference material is currently marked as not extracted for hotwords; OCR remains future work.
-- `@volcengine/tos-sdk` has transitive security audit warnings that need upstream SDK follow-up.
 
 See [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
