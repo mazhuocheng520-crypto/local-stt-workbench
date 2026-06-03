@@ -96,8 +96,12 @@ pnpm build
 pnpm docs:build
 pnpm docs:screenshots
 pnpm e2e
+pnpm smoke:api
 pnpm verify
+pnpm verify:full
 ```
+
+`pnpm verify` is the everyday development check. Before release or handoff, run `pnpm verify:full`; it also covers docs build, browser smoke tests, temporary-database API health, and dependency audit. `pnpm smoke:api` uses a temporary `DATA_DIR` and does not read or write the repository's `data/app.db`.
 
 Data tools:
 

@@ -96,8 +96,12 @@ pnpm build
 pnpm docs:build
 pnpm docs:screenshots
 pnpm e2e
+pnpm smoke:api
 pnpm verify
+pnpm verify:full
 ```
+
+`pnpm verify` 是日常开发检查；发布或交付前请跑 `pnpm verify:full`，它会额外覆盖文档构建、浏览器冒烟、临时数据库 API 健康检查和依赖审计。`pnpm smoke:api` 使用临时 `DATA_DIR`，不会读写仓库里的 `data/app.db`。
 
 数据工具：
 
