@@ -87,7 +87,7 @@ describe("api routes", () => {
       payload: { settings: { activeTranscriptProvider: "volcengine" } },
     });
     expect(updateSettings.statusCode).toBe(200);
-    expect(updateSettings.json()).toHaveProperty("settings");
+    expect(updateSettings.json()).toMatchObject({ settings: { "provider.active": "volcengine" } });
   });
 
   it("returns route validation errors consistently", async () => {
@@ -100,6 +100,22 @@ describe("api routes", () => {
 
     const invalidSettings = await app.inject({ method: "PUT", url: "/api/settings", payload: {} });
     expect(invalidSettings.statusCode).toBe(400);
+
+    const unknownSetting = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { settings: { "unknown.setting": "value" } },
+    });
+    expect(unknownSetting.statusCode).toBe(400);
+    expect(unknownSetting.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
+
+    const unsupportedTranscriptProvider = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { settings: { "provider.active": "xunfei" } },
+    });
+    expect(unsupportedTranscriptProvider.statusCode).toBe(400);
+    expect(unsupportedTranscriptProvider.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
   });
 
   it("covers llm profile CRUD, default protection and connection test route", async () => {
