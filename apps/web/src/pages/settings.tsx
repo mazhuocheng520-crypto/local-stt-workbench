@@ -14,7 +14,7 @@ import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
 import { useFontScalePreference, useHighContrastPreference, type FontScaleOption } from "@/lib/display-preferences";
-import { useUnsavedChangesPrompt } from "@/lib/use-unsaved-changes";
+import { useUnsavedChangesPrompt, type UnsavedChangesPromptState } from "@/lib/use-unsaved-changes";
 import {
   ensureNotificationPermission,
   getNotificationPermissionState,
@@ -298,6 +298,23 @@ type LlmProfileEditorState =
   | { mode: "create"; values: LlmProfileFormValues }
   | { mode: "edit"; profile: LlmProfile; values: LlmProfileFormValues };
 
+function UnsavedChangesDialog({ prompt, title }: { prompt: UnsavedChangesPromptState; title: string }) {
+  if (!prompt.pendingHref) {
+    return null;
+  }
+
+  return (
+    <SimpleConfirmDialog
+      title={title}
+      description={prompt.message}
+      busy={false}
+      confirmLabel="离开"
+      onCancel={prompt.cancelNavigation}
+      onConfirm={prompt.confirmNavigation}
+    />
+  );
+}
+
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const { t } = useTranslation();
@@ -353,7 +370,7 @@ export function SettingsPage() {
     onError: (error) => toast(toErrorToast(error, "设置保存失败，请稍后重试")),
   });
 
-  useUnsavedChangesPrompt(settingsDirty && !saveMutation.isPending);
+  const unsavedChangesPrompt = useUnsavedChangesPrompt(settingsDirty && !saveMutation.isPending);
 
   const asrTestMutation = useMutation({
     mutationFn: testAsrSettings,
@@ -689,6 +706,7 @@ export function SettingsPage() {
           {testMessage && (
             <p className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">{testMessage}</p>
           )}
+          <UnsavedChangesDialog prompt={unsavedChangesPrompt} title="离开设置页？" />
           {confirmClearErrors && (
             <SimpleConfirmDialog
               title="确认清空最近错误？"
@@ -956,7 +974,7 @@ function PromptTemplatesPanel({
     onError: (error) => toast(toErrorToast(error, "模板保存失败")),
   });
 
-  useUnsavedChangesPrompt(draftDirty && !saveMutation.isPending, "模板还没保存，确定离开吗？");
+  const unsavedChangesPrompt = useUnsavedChangesPrompt(draftDirty && !saveMutation.isPending, "模板还没保存，确定离开吗？");
 
   const duplicateMutation = useMutation({
     mutationFn: duplicatePromptTemplate,
@@ -978,6 +996,7 @@ function PromptTemplatesPanel({
 
   return (
     <>
+      <UnsavedChangesDialog prompt={unsavedChangesPrompt} title="离开模板编辑？" />
       <SettingsSection
         id="prompt-templates"
         title="AI 整理模板"
