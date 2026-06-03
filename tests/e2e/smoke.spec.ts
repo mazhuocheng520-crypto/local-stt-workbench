@@ -3,6 +3,19 @@ import { expect, test, type Page } from "@playwright/test";
 const now = new Date("2026-05-27T08:00:00.000Z").toISOString();
 
 async function mockWorkbenchApi(page: Page) {
+  const trashProject = {
+    id: "trash-project-1",
+    name: "误删课程项目",
+    description: "回收站安全交互测试",
+    projectType: "课程",
+    speaker: "王老师",
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: now,
+    mediaCount: 2,
+  };
+  const deletedTrashProjectIds = new Set<string>();
+
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -31,7 +44,14 @@ async function mockWorkbenchApi(page: Page) {
     }
 
     if (path === "/api/trash") {
-      await route.fulfill({ json: { projects: [], mediaFiles: [], total: 0 } });
+      const projects = deletedTrashProjectIds.has(trashProject.id) ? [] : [trashProject];
+      await route.fulfill({ json: { projects, mediaFiles: [], total: projects.length } });
+      return;
+    }
+
+    if (path === `/api/trash/projects/${trashProject.id}` && request.method() === "DELETE") {
+      deletedTrashProjectIds.add(trashProject.id);
+      await route.fulfill({ status: 204 });
       return;
     }
 
@@ -135,4 +155,26 @@ test("smoke 3: 设置页未保存离开使用应用内确认弹窗", async ({ pa
   await page.getByRole("link", { name: "记忆中心" }).click();
   await page.getByRole("button", { name: "离开" }).click();
   await expect(page).toHaveURL(/\/app\/dictionaries$/);
+});
+
+test("smoke 4: 回收站永久删除需要输入完整名称", async ({ page }) => {
+  await page.goto("/app/trash");
+
+  await expect(page.getByRole("heading", { name: "回收站" })).toBeVisible();
+  await expect(page.getByText("误删课程项目")).toBeVisible();
+  await page.getByRole("button", { name: "永久删除" }).click();
+
+  const confirmButton = page.getByRole("button", { name: "永久删除" }).last();
+  await expect(page.getByText("请输入下方完整名称后再确认")).toBeVisible();
+  await expect(confirmButton).toBeDisabled();
+
+  await page.getByLabel("输入完整名称").fill("误删课程");
+  await expect(confirmButton).toBeDisabled();
+
+  await page.getByLabel("输入完整名称").fill("误删课程项目");
+  await expect(confirmButton).toBeEnabled();
+  await confirmButton.click();
+
+  await expect(page.getByText("项目已永久删除")).toBeVisible();
+  await expect(page.getByText("误删课程项目")).not.toBeVisible();
 });

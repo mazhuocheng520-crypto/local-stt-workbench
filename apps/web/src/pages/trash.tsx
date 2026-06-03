@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
-import { SimpleConfirmDialog } from "@/components/shared-dialogs";
+import { StrongTextConfirmDialog } from "@/components/shared-dialogs";
 import {
   listTrash,
   permanentlyDeleteTrashMedia,
@@ -31,6 +31,7 @@ export function TrashPage() {
   const { toast } = useToast();
   const trashQuery = useQuery({ queryKey: ["trash"], queryFn: listTrash });
   const [permanentTarget, setPermanentTarget] = useState<PermanentTarget>(null);
+  const [permanentConfirmText, setPermanentConfirmText] = useState("");
 
   const restoreProjectMutation = useMutation({
     mutationFn: restoreTrashProject,
@@ -52,6 +53,7 @@ export function TrashPage() {
     mutationFn: permanentlyDeleteTrashProject,
     onSuccess: async () => {
       setPermanentTarget(null);
+      setPermanentConfirmText("");
       toast({ tone: "success", message: "项目已永久删除" });
       await refreshLists(queryClient);
     },
@@ -61,6 +63,7 @@ export function TrashPage() {
     mutationFn: permanentlyDeleteTrashMedia,
     onSuccess: async () => {
       setPermanentTarget(null);
+      setPermanentConfirmText("");
       toast({ tone: "success", message: "媒体文件已永久删除" });
       await refreshLists(queryClient);
     },
@@ -69,11 +72,16 @@ export function TrashPage() {
 
   const projects = trashQuery.data?.projects ?? [];
   const mediaFiles = trashQuery.data?.mediaFiles ?? [];
+  const permanentTargetName = permanentTarget ? (permanentTarget.type === "project" ? permanentTarget.item.name : permanentTarget.item.originalName) : "";
   const busy =
     restoreProjectMutation.isPending ||
     restoreMediaMutation.isPending ||
     deleteProjectMutation.isPending ||
     deleteMediaMutation.isPending;
+  const openPermanentConfirm = (target: Exclude<PermanentTarget, null>) => {
+    setPermanentConfirmText("");
+    setPermanentTarget(target);
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -111,7 +119,7 @@ export function TrashPage() {
                     <RotateCcw className="h-4 w-4" />
                     恢复
                   </Button>
-                  <Button type="button" variant="destructive" disabled={busy} onClick={() => setPermanentTarget({ type: "project", item: project })}>
+                  <Button type="button" variant="destructive" disabled={busy} onClick={() => openPermanentConfirm({ type: "project", item: project })}>
                     <Trash2 className="h-4 w-4" />
                     永久删除
                   </Button>
@@ -134,7 +142,7 @@ export function TrashPage() {
                     <RotateCcw className="h-4 w-4" />
                     恢复
                   </Button>
-                  <Button type="button" variant="destructive" disabled={busy} onClick={() => setPermanentTarget({ type: "media", item: media })}>
+                  <Button type="button" variant="destructive" disabled={busy} onClick={() => openPermanentConfirm({ type: "media", item: media })}>
                     <Trash2 className="h-4 w-4" />
                     永久删除
                   </Button>
@@ -146,12 +154,19 @@ export function TrashPage() {
       )}
 
       {permanentTarget && (
-        <SimpleConfirmDialog
+        <StrongTextConfirmDialog
           title="确认永久删除？"
-          description={`这会直接清理「${permanentTarget.type === "project" ? permanentTarget.item.name : permanentTarget.item.originalName}」，操作不可恢复。`}
+          description="这会直接清理文件和记录，操作不可恢复。请输入下方完整名称后再确认。"
+          expectedValue={permanentTargetName}
+          value={permanentConfirmText}
           busy={deleteProjectMutation.isPending || deleteMediaMutation.isPending}
           confirmLabel="永久删除"
-          onCancel={() => setPermanentTarget(null)}
+          inputLabel="输入完整名称"
+          onValueChange={setPermanentConfirmText}
+          onCancel={() => {
+            setPermanentTarget(null);
+            setPermanentConfirmText("");
+          }}
           onConfirm={() => {
             if (permanentTarget.type === "project") {
               deleteProjectMutation.mutate(permanentTarget.item.id);
