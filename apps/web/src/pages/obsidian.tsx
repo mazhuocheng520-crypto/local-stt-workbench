@@ -50,6 +50,17 @@ export function ObsidianPage() {
     onError: () => toast({ tone: "error", message: "同步失败，请检查笔记本文件夹路径和权限" }),
   });
 
+  const copyVaultPath = async () => {
+    const path = vaultPath.trim();
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      toast({ tone: "success", message: "已复制文件夹路径，可在文件管理器地址栏粘贴打开" });
+    } catch {
+      toast({ tone: "info", message: `请手动复制路径：${path}` });
+    }
+  };
+
   const pickVaultDirectory = async () => {
     const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
     if (!picker) {
@@ -59,10 +70,9 @@ export function ObsidianPage() {
     try {
       const directory = await picker({ mode: "readwrite" });
       setPickedVaultName(directory.name);
-      if (!vaultPath.trim()) {
-        setVaultPath(directory.name);
-      }
-      toast({ tone: "info", message: `已选择 ${directory.name}，请确认下面是完整 Windows 路径` });
+      // 浏览器出于安全限制只会返回文件夹名（不是 C:\... 完整路径），
+      // 所以这里不能直接写进 vaultPath，否则会生成无效路径导致同步失败。
+      toast({ tone: "info", message: `已选择「${directory.name}」，请在上面手动补全 C:\\ 开头的完整路径` });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -108,9 +118,12 @@ export function ObsidianPage() {
             onChange={(event) => setSubfolder(event.target.value)}
           />
         </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={autoSyncEnabled} onChange={(event) => setAutoSyncEnabled(event.target.checked)} />
-          自动同步
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={autoSyncEnabled} onChange={(event) => setAutoSyncEnabled(event.target.checked)} />
+          <span>
+            自动同步
+            <span className="mt-0.5 block text-xs text-muted-foreground">开启后，每条录音转写完成会自动写入上面的笔记本文件夹（需先保存设置）。</span>
+          </span>
         </label>
         <div className="grid gap-2 sm:grid-cols-2">
           <Option label="含原文" checked={options.includeOriginal} onChange={(value) => setOptions((current) => ({ ...current, includeOriginal: value }))} />
@@ -126,8 +139,8 @@ export function ObsidianPage() {
           <Button type="button" variant="outline" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending || !vaultPath.trim()}>
             立即同步全部
           </Button>
-          <Button type="button" variant="outline" disabled={!vaultPath.trim()} onClick={() => toast({ tone: "info", message: vaultPath })}>
-            打开笔记本文件夹
+          <Button type="button" variant="outline" disabled={!vaultPath.trim()} onClick={copyVaultPath}>
+            复制文件夹路径
           </Button>
         </div>
       </section>

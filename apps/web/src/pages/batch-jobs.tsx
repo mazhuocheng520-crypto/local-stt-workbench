@@ -161,7 +161,7 @@ function formatBatchStatus(status: string) {
   if (status === "running") return "进行中";
   if (status === "succeeded") return "已完成";
   if (status === "cancelled") return "已取消";
-  return "有失败";
+  return "失败";
 }
 
 function describeBatchWait(job: { status: string; type: string; createdAt: string; done: number; failed: number; total: number }) {

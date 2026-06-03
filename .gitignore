@@ -12,6 +12,8 @@ pnpm-debug.log*
 artifacts/landing-visual-check/chrome-profile-*/
 .codex-run/
 .playwright-cli/
+artifacts/
+.superpowers/
 output/
 test-results/
 apps/desktop/src-tauri/target/

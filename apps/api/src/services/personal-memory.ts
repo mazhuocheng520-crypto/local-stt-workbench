@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { personalMemories } from "../db/schema.js";
 import { nowIso } from "../utils/time.js";
+import { readEffectiveSettings, type SettingsMap } from "./settings.js";
 
 const defaultMemoryId = "singleton";
 const legacyMemoryId = "default";
@@ -78,7 +79,14 @@ export function savePersonalMemory(content: string, explicitSections?: Partial<M
 }
 
 export function readPersonalMemoryText() {
+  if (!isPersonalMemoryAiEnabled()) {
+    return "";
+  }
   return getPersonalMemory().content.trim();
+}
+
+export function isPersonalMemoryAiEnabled(settings: SettingsMap = readEffectiveSettings()) {
+  return settings["personalMemory.enabled"] !== "false";
 }
 
 function ensureThreeSectionMemory(row: typeof personalMemories.$inferSelect) {

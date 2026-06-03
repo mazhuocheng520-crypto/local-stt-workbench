@@ -69,7 +69,7 @@ export function NewProjectPage() {
             placeholder="例如：五月课程录音整理"
             aria-invalid={Boolean(nameError)}
           />
-          {nameError && <p className="mt-2 text-sm text-destructive">请填写项目名称</p>}
+          {nameError && <p className="mt-2 text-sm text-destructive">{nameError}</p>}
         </label>
         <div className="grid gap-4 md:grid-cols-2">
           <label className="block">

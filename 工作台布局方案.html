@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台布局方案对比</title>
+<style>
+  body { margin:0; background:#f1f5f9; color:#0f172a; font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; padding:28px 20px 60px; }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  .sub { color:#64748b; font-size:14px; margin:0 0 22px; line-height:1.6; }
+  .sub b { color:#0f172a; }
+  .grid { display:grid; grid-template-columns:1fr; gap:22px; }
+  @media(min-width:860px){ .grid{ grid-template-columns:1fr 1fr; } }
+  .card { background:#fff; border:2px solid #e2e8f0; border-radius:12px; overflow:hidden; cursor:pointer; transition:all .15s; }
+  .card:hover { border-color:#c7d2fe; box-shadow:0 6px 20px rgba(79,70,229,.12); }
+  .card.sel { border-color:#4f46e5; box-shadow:0 6px 24px rgba(79,70,229,.22); }
+  .card-body { padding:14px 16px; }
+  .card-body h3 { margin:0 0 6px; font-size:16px; }
+  .card-body p { margin:0; font-size:13px; color:#475569; line-height:1.6; }
+  .pick { display:inline-block; margin-top:10px; font-size:12px; font-weight:600; color:#4f46e5; }
+  .card.sel .pick::before { content:"✓ 已选 · "; }
+  /* wireframe */
+  .wf{ font-size:12px; color:#334155; padding:10px; background:#f8fafc;}
+  .wf *{ box-sizing:border-box; }
+  .topbar{ display:flex; align-items:center; gap:8px; background:#0f172a; color:#e2e8f0; padding:6px 10px; border-radius:6px 6px 0 0; font-size:11px; }
+  .name{ font-weight:600; white-space:nowrap; }
+  .steps{ display:flex; gap:4px; margin-left:auto; flex-wrap:wrap; }
+  .step{ padding:2px 7px; border-radius:999px; background:#1e293b; color:#94a3b8; font-size:10px; white-space:nowrap; }
+  .step.done{ background:#14532d; color:#86efac; }
+  .step.cur{ background:#4f46e5; color:#fff; font-weight:600; }
+  .player{ display:flex; align-items:center; gap:6px; background:#1e293b; color:#cbd5e1; padding:4px 10px; font-size:10px; }
+  .player .bar{ flex:1; height:4px; background:#475569; border-radius:2px; position:relative; }
+  .player .bar::after{ content:""; position:absolute; left:0; top:0; height:100%; width:38%; background:#6366f1; border-radius:2px;}
+  .cols{ display:flex; border:1px solid #e2e8f0; border-top:0; border-radius:0 0 6px 6px; overflow:hidden; min-height:230px; background:#fff;}
+  .col{ padding:8px; border-right:1px solid #e2e8f0; }
+  .col:last-child{ border-right:0; }
+  .colhead{ display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:11px; margin-bottom:6px; }
+  .tabs{ display:flex; gap:3px; margin-bottom:6px; flex-wrap:wrap; }
+  .tab{ padding:1px 6px; border-radius:4px; background:#eef2ff; color:#4f46e5; font-size:10px; }
+  .tab.alt{ background:#f1f5f9; color:#64748b; }
+  .ln{ height:7px; background:#e2e8f0; border-radius:3px; margin:4px 0; }
+  .ln.s{ width:70%; } .ln.m{ width:88%; } .ln.cur{ background:#fde68a; }
+  .pill{ display:inline-block; padding:1px 6px; border-radius:4px; background:#f1f5f9; font-size:10px; margin:2px 3px 2px 0; color:#475569; }
+  .cta{ display:inline-block; padding:3px 8px; border-radius:4px; background:#4f46e5; color:#fff; font-size:10px; font-weight:600; }
+  .fold{ color:#94a3b8; font-size:10px; margin-top:4px; }
+  .todo{ font-size:10px; color:#475569; margin:3px 0; }
+  .note{ margin-top:22px; padding:12px 14px; border-left:3px solid #f59e0b; background:rgba(245,158,11,.1); border-radius:6px; font-size:13px; line-height:1.6;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>新工作台布局:两种方案对比</h1>
+  <p class="sub">两种都带顶部<b>步骤条</b>(明确「下一步该做什么」)、都收拢到一屏、都能折叠高级功能。区别只在<b>主区怎么分栏</b>。点一下卡片选中,然后<b>在和我对话的终端里告诉我你选 A 还是 B</b>。</p>
+
+  <div class="grid">
+    <!-- A -->
+    <div class="card" onclick="this.classList.toggle('sel')">
+      <div class="wf">
+        <div class="topbar"><span class="name">← 五月课程 / 第3讲.mp3</span>
+          <span class="steps"><span class="step done">①转写✓</span><span class="step cur">②核对</span><span class="step">③整理</span><span class="step">④校对</span><span class="step">⑤自检</span><span class="step">⑥导出</span></span>
+        </div>
+        <div class="player"><span>▶</span><span class="bar"></span><span>12:34/45:00</span></div>
+        <div class="cols">
+          <div class="col" style="flex:0 0 30%;">
+            <div class="colhead"><span>原文分段</span><span style="color:#94a3b8">⟨折叠</span></div>
+            <div class="tabs"><span class="tab">分段</span><span class="tab alt">连续稿</span></div>
+            <div class="ln m"></div><div class="ln cur"></div><div class="ln s"></div><div class="ln m"></div><div class="ln s"></div><div class="ln"></div>
+          </div>
+          <div class="col" style="flex:1;">
+            <div class="colhead"><span>AI 工作区</span></div>
+            <div class="tabs"><span class="tab">整理</span><span class="tab alt">全文总结</span></div>
+            <div style="margin:4px 0;"><span class="pill">模式:润色 ▾</span><span class="pill">参考上下文 ▾</span><span class="cta">开始整理</span></div>
+            <div style="font-size:10px;color:#94a3b8;margin:4px 0;">原文 ↔ AI 稿 对比</div>
+            <div class="ln m"></div><div class="ln s"></div><div class="ln m"></div><div class="ln"></div>
+          </div>
+          <div class="col" style="flex:0 0 26%;">
+            <div class="colhead"><span>侧栏</span><span style="color:#94a3b8">折叠⟩</span></div>
+            <div class="tabs"><span class="tab">待确认 3</span><span class="tab alt">精华</span><span class="tab alt">章节</span></div>
+            <div class="todo">• 词A → 加词库</div><div class="todo">• 词B → 忽略</div><div class="todo">• 词C → 加词库</div>
+            <div class="fold">▸ 热词快照(已折叠)</div>
+          </div>
+        </div>
+      </div>
+      <div class="card-body"><h3>A · 三栏并排(推荐)</h3>
+        <p>原文 ┃ AI 工作区 ┃ 侧栏(待确认/精华/章节)一屏看全,左右栏可折叠让中间 AI 区变宽。最贴合大屏。</p>
+        <span class="pick">点这张卡选 A</span>
+      </div>
+    </div>
+
+    <!-- B -->
+    <div class="card" onclick="this.classList.toggle('sel')">
+      <div class="wf">
+        <div class="topbar"><span class="name">← 五月课程 / 第3讲.mp3</span>
+          <span class="steps"><span class="step done">①转写✓</span><span class="step cur">②核对</span><span class="step">③整理</span><span class="step">④校对</span><span class="step">⑤自检</span><span class="step">⑥导出</span></span>
+        </div>
+        <div class="player"><span>▶</span><span class="bar"></span><span>12:34/45:00</span></div>
+        <div class="cols">
+          <div class="col" style="flex:0 0 38%;">
+            <div class="colhead"><span>原文分段</span><span style="color:#94a3b8">⟨折叠</span></div>
+            <div class="tabs"><span class="tab">分段</span><span class="tab alt">连续稿</span></div>
+            <div class="ln m"></div><div class="ln cur"></div><div class="ln s"></div><div class="ln m"></div><div class="ln s"></div><div class="ln"></div><div class="ln m"></div>
+          </div>
+          <div class="col" style="flex:1;">
+            <div class="colhead"><span>工作区(全部标签收这里)</span></div>
+            <div class="tabs"><span class="tab">整理</span><span class="tab alt">总结</span><span class="tab alt">待确认 3</span><span class="tab alt">精华</span><span class="tab alt">章节</span></div>
+            <div style="margin:4px 0;"><span class="pill">模式:润色 ▾</span><span class="pill">参考上下文 ▾</span><span class="cta">开始整理</span></div>
+            <div style="font-size:10px;color:#94a3b8;margin:4px 0;">当前标签内容(原文 ↔ AI 稿 对比)</div>
+            <div class="ln m"></div><div class="ln s"></div><div class="ln m"></div><div class="ln"></div><div class="ln s"></div>
+          </div>
+        </div>
+      </div>
+      <div class="card-body"><h3>B · 两栏 + 工作区多标签</h3>
+        <p>只分左右两栏:左原文,右工作区把「整理/总结/待确认/精华/章节」做成标签轮流看。AI 区更宽,但辅助信息要切标签才看得到。</p>
+        <span class="pick">点这张卡选 B</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">这 7 步以前在页面上是<b>上下散开</b>的(顶部↔中部↔底部反复横跳)。两个新方案都把它们收进<b>步骤条 + 一屏多栏</b>,做一遍不用再来回滚动。步骤条、智能默认(模式预选)、参考上下文折叠、热词快照折叠在 A/B 里都一样,差别只是辅助区「常驻第三栏(A)」还是「藏进标签(B)」。</div>
+</div>
+</body>
+</html>

@@ -361,7 +361,7 @@ export function JobPage() {
   const [selectedReferenceMaterialIds, setSelectedReferenceMaterialIds] = useState<string[]>([]);
   const [transcriptViewMode, setTranscriptViewMode] = useStoredState<"segments" | "continuous">(
     "workbench.transcriptViewMode",
-    "segments",
+    "continuous",
     parseTranscriptViewMode
   );
   const [showProjectTermMarks, setShowProjectTermMarks] = useStoredState(
@@ -1503,7 +1503,12 @@ export function JobPage() {
   };
 
   return (
-    <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen">
+    <div
+      className={cn(
+        "min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen",
+        playerDetailsOpen ? "pb-[34rem] md:pb-[28rem]" : "pb-36 md:pb-28"
+      )}
+    >
       <div className="sticky top-14 z-30 space-y-2 pr-1 xl:top-4">
         <header className="rounded-lg border bg-card/95 px-4 py-2 shadow-sm backdrop-blur">
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -1534,283 +1539,127 @@ export function JobPage() {
                   精华 {markedSegments.length}
                 </Badge>
               </div>
-              <div className="flex shrink-0 items-center gap-2 sm:justify-end">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="hidden md:inline-flex"
-                  onClick={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                >
-                  <BookOpen className="mr-2 h-4 w-4" />
-                  校对区
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="sm" disabled={exportSelectedMutation.isPending || segments.length === 0}>
-                      {exportSelectedMutation.isPending ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <FileDown className="mr-2 h-4 w-4" />
-                      )}
-                      导出
-                      <ChevronDown className="ml-2 h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-64">
-                    <DropdownMenuLabel>格式</DropdownMenuLabel>
-                    {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
-                      <DropdownMenuCheckboxItem
-                        key={format}
-                        checked={exportPreference.formats.includes(format)}
-                        onCheckedChange={() =>
-                          setExportPreference((current) => ({ ...current, formats: toggleExportFormat(current.formats, format) }))
-                        }
-                        onSelect={(event) => event.preventDefault()}
-                      >
-                        {formatExportName(format)}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuLabel>内容</DropdownMenuLabel>
-                    {exportContentOptions.map((option) => (
-                      <DropdownMenuCheckboxItem
-                        key={option.key}
-                        checked={exportPreference.options[option.key]}
-                        onCheckedChange={() =>
-                          setExportPreference((current) => ({
-                            ...current,
-                            options: {
-                              ...current.options,
-                              [option.key]: !current.options[option.key],
-                            },
-                          }))
-                        }
-                        onSelect={(event) => event.preventDefault()}
-                      >
-                        {option.label}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <div className="p-2">
-                      <Button
-                        type="button"
-                        className="w-full"
-                        disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
-                        onClick={() => exportSelectedMutation.mutate(exportPreference)}
-                      >
-                        {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
-                        开始导出
+              <div className="flex shrink-0 flex-col gap-2 sm:items-end">
+                {workbenchProgress.visible && (
+                  <WorkbenchProgressBar
+                    steps={workbenchProgress.steps}
+                    pendingPrecheckCount={workbenchProgress.pendingPrecheckCount}
+                    precheckBusy={precheckBusy}
+                    onRunPrecheck={() => precheckRevisionMutation.mutate()}
+                    onOpenPending={revealFrequentPanel}
+                    onStartRevision={() => beginFullRevision(selectedAiMode)}
+                  />
+                )}
+                <div className="flex items-center gap-2 sm:justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="hidden md:inline-flex"
+                    onClick={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  >
+                    <BookOpen className="mr-2 h-4 w-4" />
+                    校对区
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="outline" size="sm" disabled={exportSelectedMutation.isPending || segments.length === 0}>
+                        {exportSelectedMutation.isPending ? (
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        ) : (
+                          <FileDown className="mr-2 h-4 w-4" />
+                        )}
+                        导出
+                        <ChevronDown className="ml-2 h-4 w-4" />
                       </Button>
-                    </div>
-                    {canSyncToObsidian && (
-                      <div className="px-2 pb-2">
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-64">
+                      <DropdownMenuLabel>格式</DropdownMenuLabel>
+                      {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
+                        <DropdownMenuCheckboxItem
+                          key={format}
+                          checked={exportPreference.formats.includes(format)}
+                          onCheckedChange={() =>
+                            setExportPreference((current) => ({ ...current, formats: toggleExportFormat(current.formats, format) }))
+                          }
+                          onSelect={(event) => event.preventDefault()}
+                        >
+                          {formatExportName(format)}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>内容</DropdownMenuLabel>
+                      {exportContentOptions.map((option) => (
+                        <DropdownMenuCheckboxItem
+                          key={option.key}
+                          checked={exportPreference.options[option.key]}
+                          onCheckedChange={() =>
+                            setExportPreference((current) => ({
+                              ...current,
+                              options: nextExportOptions(current.options, option.key),
+                            }))
+                          }
+                          onSelect={(event) => event.preventDefault()}
+                        >
+                          {option.label}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <div className="p-2">
                         <Button
                           type="button"
-                          variant="outline"
                           className="w-full"
-                          disabled={obsidianSyncMutation.isPending}
-                          onClick={() => obsidianSyncMutation.mutate()}
+                          disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
+                          onClick={() => exportSelectedMutation.mutate(exportPreference)}
                         >
-                          {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
+                          {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
+                          开始导出
                         </Button>
                       </div>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="icon" className="h-10 w-10" aria-label="更多工作台操作">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52">
-                    <DropdownMenuItem asChild>
-                      <Link to={`/app/jobs/${job.id}/highlights`}>
-                        <Star className="mr-2 h-4 w-4" />
-                        打开精华页
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setHotwordSnapshotOpen((current) => !current)}>
-                      <Info className="mr-2 h-4 w-4" />
-                      {hotwordSnapshotOpen ? "隐藏热词快照" : "查看热词快照"}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-                      <BookOpen className="mr-2 h-4 w-4" />
-                      回到校对区
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
-                      <Keyboard className="mr-2 h-4 w-4" />
-                      快捷键
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      {canSyncToObsidian && (
+                        <div className="px-2 pb-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full"
+                            disabled={obsidianSyncMutation.isPending}
+                            onClick={() => obsidianSyncMutation.mutate()}
+                          >
+                            {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
+                          </Button>
+                        </div>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button type="button" variant="outline" size="icon" className="h-10 w-10" aria-label="更多工作台操作">
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuItem onSelect={() => setHotwordSnapshotOpen((current) => !current)}>
+                        <Info className="mr-2 h-4 w-4" />
+                        {hotwordSnapshotOpen ? "隐藏热词快照" : "查看热词快照"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => document.getElementById("workbench-editor-grid")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                        <BookOpen className="mr-2 h-4 w-4" />
+                        回到校对区
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
+                        <Keyboard className="mr-2 h-4 w-4" />
+                        快捷键
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
             </div>
           </div>
         </header>
 
         {hotwordSnapshotOpen && <JobHotwordSnapshotPanel job={job} />}
-
-        {workbenchProgress.visible && (
-          <WorkbenchProgressBar
-            steps={workbenchProgress.steps}
-            pendingPrecheckCount={workbenchProgress.pendingPrecheckCount}
-            precheckBusy={precheckBusy}
-            onRunPrecheck={() => precheckRevisionMutation.mutate()}
-            onOpenPending={revealFrequentPanel}
-            onStartRevision={() => beginFullRevision(selectedAiMode)}
-          />
-        )}
-
-        <section className="rounded-lg border bg-card/95 px-3 py-1.5 shadow-sm backdrop-blur">
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              size="icon"
-              className="h-9 w-9 shrink-0"
-              onClick={togglePlayback}
-              aria-label={isPlaying ? "暂停音频（迷你播放器）" : "播放音频（迷你播放器）"}
-            >
-              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            </Button>
-            <input
-              aria-label="迷你播放进度"
-              className="min-w-0 flex-1 accent-primary"
-              type="range"
-              min={0}
-              max={Math.max(audioDuration, 0)}
-              step={0.05}
-              value={progressValue}
-              onInput={(event) => seekToMs(Number(event.currentTarget.value) * 1000)}
-              onChange={(event) => seekToMs(Number(event.target.value) * 1000)}
-            />
-            <span className="w-[7.5rem] shrink-0 text-right text-xs text-muted-foreground">
-              {formatTimestamp(currentTimeMs)} / {formatTimestamp(audioDuration * 1000)}
-            </span>
-          </div>
-        </section>
       </div>
-
-      <section className={cn("rounded-lg border bg-card/95 p-4 shadow-sm backdrop-blur", mobilePane !== "player" && "hidden md:block")}>
-        <audio
-          ref={audioRef}
-          src={`/api/media/${job.mediaFileId}/file`}
-          preload="metadata"
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={() => setIsPlaying(false)}
-          onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
-          onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium">播放器与上下文</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {activeSegment ? `当前第 ${activeSegment.idx + 1} 段 · ${formatTimestamp(activeSegment.startMs)}` : "展开后查看波形、倍速、音量和当前段上下文"}
-            </p>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => setPlayerDetailsOpen((current) => !current)}>
-            {playerDetailsOpen ? "收起播放器" : "展开播放器"}
-            <ChevronDown className={cn("ml-2 h-4 w-4 transition-transform", playerDetailsOpen && "rotate-180")} />
-          </Button>
-        </div>
-        {playerDetailsOpen && (
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-            <div className="min-w-0">
-              <div className="mt-4">
-                <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
-              </div>
-              <div className="mt-3 flex items-center gap-3">
-                <Button size="icon" onClick={togglePlayback} aria-label={isPlaying ? "暂停音频（详细播放器）" : "播放音频（详细播放器）"}>
-                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => jumpAudioBySeconds(-15)}>
-                  ⏮ -15s
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => jumpAudioBySeconds(15)}>
-                  ⏭ +15s
-                </Button>
-                <div className="min-w-0 flex-1">
-                  <input
-                    aria-label="详细播放进度"
-                    className="w-full accent-primary"
-                    type="range"
-                    min={0}
-                    max={Math.max(audioDuration, 0)}
-                    step={0.05}
-                    value={progressValue}
-                    onInput={(event) => seekToMs(Number(event.currentTarget.value) * 1000)}
-                    onChange={(event) => seekToMs(Number(event.target.value) * 1000)}
-                  />
-                  <div className="mt-1 flex justify-between text-xs text-muted-foreground">
-                    <span>{formatTimestamp(currentTimeMs)}</span>
-                    <span>{formatTimestamp(audioDuration * 1000)}</span>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
-                <label className="text-xs text-muted-foreground">
-                  倍速
-                  <select
-                    className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm text-foreground"
-                    value={playbackRate}
-                    onChange={(event) => {
-                      const next = Number(event.target.value) as (typeof playbackRates)[number];
-                      setPlaybackRate(next);
-                      if (audioRef.current) {
-                        audioRef.current.playbackRate = next;
-                      }
-                    }}
-                  >
-                    {playbackRates.map((rate) => (
-                      <option key={rate} value={rate}>
-                        {rate}x
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-xs text-muted-foreground">
-                  音量
-                  <div className="mt-1 flex h-11 items-center gap-2 rounded-md border px-2">
-                    <button
-                      type="button"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={() => setVolume((current) => (current === 0 ? 1 : 0))}
-                      aria-label={volume === 0 ? "取消静音" : "静音"}
-                    >
-                      <Volume2 className="h-4 w-4" />
-                    </button>
-                    <input
-                      aria-label="音量"
-                      className="w-full accent-primary"
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={Math.round(volume * 100)}
-                      onChange={(event) => setVolume(Number(event.target.value) / 100)}
-                    />
-                    <span className="w-12 text-right text-xs text-muted-foreground">{volume === 0 ? "静音" : `${Math.round(volume * 100)}%`}</span>
-                  </div>
-                </label>
-              </div>
-            </div>
-            <div className="rounded-md border bg-muted/20 p-3">
-              <p className="mb-3 text-sm font-medium">当前段上下文</p>
-              {activeSegment ? (
-                <div className="space-y-3 text-sm leading-6">
-                  <p className="text-xs text-muted-foreground">{previousSegment ? segmentText(previousSegment) : "前面没有分段"}</p>
-                  <p className="font-semibold">{segmentText(activeSegment)}</p>
-                  <p className="text-xs text-muted-foreground">{nextSegment ? segmentText(nextSegment) : "后面没有分段"}</p>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">未开始播放</p>
-              )}
-            </div>
-          </div>
-        )}
-        </section>
 
       {job.errorMessage && (
         <div>
@@ -1876,13 +1725,6 @@ export function JobPage() {
       <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
         <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
       </section>
-
-      <HighlightsStrip
-        className={cn(mobilePane !== "text" && "hidden md:block")}
-        jobId={job.id}
-        markedSegments={markedSegments}
-        onJumpToSegment={jumpToSegment}
-      />
 
       {job.status === "succeeded" && (
         <div ref={frequentPanelContainerRef} className={cn("scroll-mt-72", mobilePane !== "pending" && "hidden md:block")}>
@@ -1950,21 +1792,21 @@ export function JobPage() {
                 type="button"
                 className={cn(
                   "rounded px-3 py-1 text-sm",
-                  transcriptViewMode === "segments" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-                )}
-                onClick={() => setTranscriptViewMode("segments")}
-              >
-                分段模式
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "rounded px-3 py-1 text-sm",
                   transcriptViewMode === "continuous" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
                 )}
                 onClick={() => setTranscriptViewMode("continuous")}
               >
                 连续稿模式
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "rounded px-3 py-1 text-sm",
+                  transcriptViewMode === "segments" ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                )}
+                onClick={() => setTranscriptViewMode("segments")}
+              >
+                分段模式
               </button>
             </div>
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -2256,9 +2098,130 @@ export function JobPage() {
           >
             <RotateCcw className="mr-2 h-4 w-4" />
             重置为原文
-            </button>
+          </button>
         </div>
       )}
+
+      <section className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-3 py-2 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur md:left-14 sm:px-4">
+        <audio
+          ref={audioRef}
+          src={`/api/media/${job.mediaFileId}/file`}
+          preload="metadata"
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => setIsPlaying(false)}
+          onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
+          onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
+        />
+        <div className="mx-auto max-w-[1440px]">
+          <div className="flex flex-col gap-2 md:flex-row md:items-center">
+            <div className="min-w-0 md:w-64">
+              <p className="truncate text-sm font-medium">播放器与上下文</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {activeSegment ? `当前第 ${activeSegment.idx + 1} 段 · ${formatTimestamp(activeSegment.startMs)}` : "未开始播放"}
+              </p>
+            </div>
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Button
+                type="button"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                onClick={togglePlayback}
+                aria-label={isPlaying ? "暂停音频" : "播放音频"}
+              >
+                {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              </Button>
+              <input
+                aria-label="播放进度"
+                className="min-w-0 flex-1 accent-primary"
+                type="range"
+                min={0}
+                max={Math.max(audioDuration, 0)}
+                step={0.05}
+                value={progressValue}
+                onInput={(event) => seekToMs(Number(event.currentTarget.value) * 1000)}
+                onChange={(event) => seekToMs(Number(event.target.value) * 1000)}
+              />
+              <span className="w-[7.5rem] shrink-0 text-right text-xs text-muted-foreground">
+                {formatTimestamp(currentTimeMs)} / {formatTimestamp(audioDuration * 1000)}
+              </span>
+            </div>
+            <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => setPlayerDetailsOpen((current) => !current)}>
+              {playerDetailsOpen ? "收起上下文" : "展开上下文"}
+              <ChevronDown className={cn("ml-2 h-4 w-4 transition-transform", playerDetailsOpen && "rotate-180")} />
+            </Button>
+          </div>
+          {playerDetailsOpen && (
+            <div className="mt-3 grid max-h-[70dvh] gap-4 overflow-y-auto border-t pt-3 xl:grid-cols-[minmax(0,1fr)_360px]">
+              <div className="min-w-0">
+                <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <Button size="sm" variant="outline" onClick={() => jumpAudioBySeconds(-15)}>
+                    -15s
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => jumpAudioBySeconds(15)}>
+                    +15s
+                  </Button>
+                  <label className="flex min-w-[140px] items-center gap-2 text-xs text-muted-foreground">
+                    倍速
+                    <select
+                      className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+                      value={playbackRate}
+                      onChange={(event) => {
+                        const next = Number(event.target.value) as (typeof playbackRates)[number];
+                        setPlaybackRate(next);
+                        if (audioRef.current) {
+                          audioRef.current.playbackRate = next;
+                        }
+                      }}
+                    >
+                      {playbackRates.map((rate) => (
+                        <option key={rate} value={rate}>
+                          {rate}x
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex min-w-[220px] flex-1 items-center gap-2 text-xs text-muted-foreground">
+                    音量
+                    <button
+                      type="button"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded border text-muted-foreground hover:bg-accent hover:text-foreground"
+                      onClick={() => setVolume((current) => (current === 0 ? 1 : 0))}
+                      aria-label={volume === 0 ? "取消静音" : "静音"}
+                    >
+                      <Volume2 className="h-4 w-4" />
+                    </button>
+                    <input
+                      aria-label="音量"
+                      className="min-w-0 flex-1 accent-primary"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={Math.round(volume * 100)}
+                      onChange={(event) => setVolume(Number(event.target.value) / 100)}
+                    />
+                    <span className="w-12 text-right">{volume === 0 ? "静音" : `${Math.round(volume * 100)}%`}</span>
+                  </label>
+                </div>
+              </div>
+              <div className="rounded-md border bg-muted/20 p-3">
+                <p className="mb-3 text-sm font-medium">当前段上下文</p>
+                {activeSegment ? (
+                  <div className="space-y-3 text-sm leading-6">
+                    <p className="text-xs text-muted-foreground">{previousSegment ? segmentText(previousSegment) : "前面没有分段"}</p>
+                    <p className="font-semibold">{segmentText(activeSegment)}</p>
+                    <p className="text-xs text-muted-foreground">{nextSegment ? segmentText(nextSegment) : "后面没有分段"}</p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">未开始播放</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
 
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {batchReplacePrompt && (
@@ -2526,13 +2489,12 @@ function WorkbenchProgressBar({
   const revisionStep = steps.find((step) => step.id === "revision");
 
   return (
-    <section className="rounded-lg border bg-card/95 px-3 py-2 shadow-sm backdrop-blur">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
+    <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5 text-sm">
         {steps.map((step, index) => (
-          <div key={step.id} className="flex items-center gap-2">
+          <div key={step.id} className="flex items-center gap-1.5">
             <div
               className={cn(
-                "flex min-h-9 items-center gap-2 rounded-md border px-3",
+                "flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs",
                 step.status === "done" && "border-emerald-200 bg-emerald-50 text-emerald-900",
                 step.status === "current" && "border-primary/40 bg-primary/10 text-primary",
                 step.status === "pending" && "bg-muted/40 text-muted-foreground"
@@ -2542,7 +2504,7 @@ function WorkbenchProgressBar({
               <span>{step.label}</span>
               {step.status === "current" ? <Badge variant="outline">进行中</Badge> : null}
             </div>
-            {index < steps.length - 1 ? <span className="text-muted-foreground">→</span> : null}
+            {index < steps.length - 1 ? <span className="text-xs text-muted-foreground">→</span> : null}
           </div>
         ))}
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -2567,8 +2529,7 @@ function WorkbenchProgressBar({
             </Button>
           ) : null}
         </div>
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -2838,14 +2799,19 @@ function WorkbenchSummaryCard({
                 )}
 
                 {section.id === "actionItems" && (
-                  <ul className="space-y-1 text-sm leading-6">
-                    {result.actionItems.map((item, index) => (
-                      <li key={`${item}-${index}`} className="flex gap-2">
-                        <span className="text-primary">✓</span>
-                        <span>{stripSummaryListMarker(item)}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="space-y-2">
+                    <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                      行动建议会优先结合本次音频和已启用的 AI 记忆；建议正文中应标明「来源：本次音频 / 记忆 / 资料」。
+                    </p>
+                    <ul className="space-y-1 text-sm leading-6">
+                      {result.actionItems.map((item, index) => (
+                        <li key={`${item}-${index}`} className="flex gap-2">
+                          <span className="text-primary">✓</span>
+                          <span>{stripSummaryListMarker(item)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
                 {section.id === "keyPoints" && (
@@ -2942,6 +2908,7 @@ function RevisionContextSelector({
   const [tab, setTab] = useState<"dictionaries" | "references" | "common">("dictionaries");
   const selectedDictionaryCount = selectedDictionaryIds.length;
   const selectedReferenceCount = selectedReferenceIds.length;
+  const availableDictionaryCount = dictionaries.length;
   const selectedDictionaryTerms = dictionaries
     .filter((dictionary) => selectedDictionaryIds.includes(dictionary.id))
     .reduce((sum, dictionary) => sum + dictionaryTermCount(dictionary), 0);
@@ -2961,8 +2928,11 @@ function RevisionContextSelector({
         <div className="flex min-w-0 items-center gap-2 text-sm">
           {saving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : <BookOpen className="h-4 w-4 text-muted-foreground" />}
           <span className="font-medium">本次参考</span>
-          <Badge variant="outline">词库 {selectedDictionaryCount}</Badge>
+          <Badge variant={selectedDictionaryCount > 0 ? "secondary" : "outline"}>
+            已选词库 {selectedDictionaryCount}/{availableDictionaryCount}
+          </Badge>
           <Badge variant="outline">资料 {selectedReferenceCount}</Badge>
+          <Badge variant="outline">通用 {commonDictionaries.length}</Badge>
           <span className="truncate text-xs text-muted-foreground">约 {estimatedTerms} 个词</span>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => setOpen((current) => !current)}>
@@ -3037,7 +3007,8 @@ function RevisionContextSelector({
                 ))}
             </div>
             <p className="mt-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-              本次整理将合并 {selectedDictionaryCount} 个词库 + {selectedReferenceCount} 个资料的热词，约 {estimatedTerms} 个词。
+              本次整理将合并 {selectedDictionaryCount} 个已选词库 + {selectedReferenceCount} 个资料 + {commonDictionaries.length} 个通用词库的热词，约 {estimatedTerms} 个词。
+              {availableDictionaryCount > 0 && selectedDictionaryCount === 0 ? " 当前没有选中项目/专业词库，可点“调整”加入。" : ""}
             </p>
           </div>
         </div>
@@ -3417,54 +3388,6 @@ function PartialRevisionPreview({
         })}
       </div>
     </div>
-  );
-}
-
-function HighlightsStrip({
-  className,
-  jobId,
-  markedSegments,
-  onJumpToSegment,
-}: {
-  className?: string;
-  jobId: string;
-  markedSegments: TranscriptSegment[];
-  onJumpToSegment: JumpToSegmentHandler;
-}) {
-  const preview = markedSegments.slice(0, 3);
-
-  return (
-    <section className={cn("rounded-lg border bg-card p-4", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium">精华收藏</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {markedSegments.length > 0 ? `已收藏 ${markedSegments.length} 段，适合导出成复盘笔记。` : "看到关键段落时点星标，稍后可集中复盘和导出。"}
-          </p>
-        </div>
-        <Button asChild variant="outline" size="sm">
-          <Link to={`/app/jobs/${jobId}/highlights`}>
-            <Star className="mr-2 h-4 w-4" />
-            打开精华页
-          </Link>
-        </Button>
-      </div>
-      {preview.length > 0 && (
-        <div className="mt-3 grid gap-2 md:grid-cols-3">
-          {preview.map((segment) => (
-            <button
-              key={segment.id}
-              type="button"
-              className="rounded-md border bg-yellow-50 px-3 py-2 text-left text-sm hover:border-yellow-300 hover:bg-yellow-100"
-              onClick={() => onJumpToSegment(segment.id, segment.startMs)}
-            >
-              <span className="block text-xs font-medium text-yellow-700">{formatTimestamp(segment.startMs)} · 第 {segment.idx + 1} 段</span>
-              <span className="mt-1 line-clamp-2 block text-muted-foreground">{segmentText(segment)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -5037,6 +4960,8 @@ const defaultExportPreference: ExportPreference = {
     includeSummary: true,
     includeAiDraft: true,
     includeOriginalSegments: true,
+    includeHighlights: false,
+    highlightsOnly: false,
     includeSpeakerLabels: false,
     includeTimestamps: false,
   },
@@ -5046,6 +4971,8 @@ const exportContentOptions: Array<{ key: keyof TranscriptExportOptions; label: s
   { key: "includeSummary", label: "全文总结" },
   { key: "includeAiDraft", label: "AI 整理稿" },
   { key: "includeOriginalSegments", label: "原始分段" },
+  { key: "includeHighlights", label: "包含精华收藏" },
+  { key: "highlightsOnly", label: "只导出精华段落" },
   { key: "includeSpeakerLabels", label: "说话人标签" },
   { key: "includeTimestamps", label: "时间戳" },
 ];
@@ -5104,6 +5031,21 @@ function normalizeExportFormats(value: unknown): TranscriptExportFormat[] {
 
 function toggleExportFormat(current: TranscriptExportFormat[], format: TranscriptExportFormat) {
   return current.includes(format) ? current.filter((item) => item !== format) : [...current, format];
+}
+
+function nextExportOptions(current: TranscriptExportOptions, key: keyof TranscriptExportOptions): TranscriptExportOptions {
+  const next = {
+    ...current,
+    [key]: !current[key],
+  };
+  if (key === "highlightsOnly" && next.highlightsOnly) {
+    next.includeOriginalSegments = true;
+    next.includeHighlights = false;
+  }
+  if (key === "includeHighlights" && next.includeHighlights) {
+    next.highlightsOnly = false;
+  }
+  return next;
 }
 
 function formatExportName(format: TranscriptExportFormat) {

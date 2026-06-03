@@ -894,6 +894,8 @@ export type TranscriptExportOptions = {
   includeSummary: boolean;
   includeAiDraft: boolean;
   includeOriginalSegments: boolean;
+  includeHighlights: boolean;
+  highlightsOnly: boolean;
   includeSpeakerLabels: boolean;
   includeTimestamps: boolean;
 };

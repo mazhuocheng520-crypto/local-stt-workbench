@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../db/client.js", () => ({ db: {} }));
 
-import { buildMemoryContent, parseMemoryContent } from "./personal-memory.js";
+import { buildMemoryContent, isPersonalMemoryAiEnabled, parseMemoryContent } from "./personal-memory.js";
 
 describe("personal memory section migration", () => {
   it("把旧 7 段个人记忆合并成新 3 段", () => {
@@ -46,5 +46,11 @@ describe("personal memory section migration", () => {
         styleGuide: "保留英文术语",
       })
     ).toContain("## AI 整理时要注意的事\n保留英文术语");
+  });
+
+  it("关闭个人记忆参与开关后不进入 AI 提示词", () => {
+    expect(isPersonalMemoryAiEnabled({ "personalMemory.enabled": "false" })).toBe(false);
+    expect(isPersonalMemoryAiEnabled({ "personalMemory.enabled": "true" })).toBe(true);
+    expect(isPersonalMemoryAiEnabled({})).toBe(true);
   });
 });

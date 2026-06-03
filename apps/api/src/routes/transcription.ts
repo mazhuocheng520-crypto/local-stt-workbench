@@ -68,6 +68,8 @@ const exportBodySchema = z.object({
       includeSummary: z.boolean().optional(),
       includeAiDraft: z.boolean().optional(),
       includeOriginalSegments: z.boolean().optional(),
+      includeHighlights: z.boolean().optional(),
+      highlightsOnly: z.boolean().optional(),
       includeSpeakerLabels: z.boolean().optional(),
       includeTimestamps: z.boolean().optional(),
     })

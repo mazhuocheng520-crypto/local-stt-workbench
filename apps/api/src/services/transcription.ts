@@ -58,6 +58,25 @@ function enqueueAutoSummary(jobId: string, logger?: Logger) {
   });
 }
 
+// 转写成功后，如果用户在「本地笔记同步」里开启了自动同步且配置了 Vault 路径，
+// 就把这条任务的转写结果自动写入本地笔记文件夹。失败只记录日志，不影响转写流程。
+function enqueueAutoObsidianSync(jobId: string, logger?: Logger) {
+  setImmediate(() => {
+    void import("./obsidian.js")
+      .then(({ getObsidianConfig, syncJobToObsidian }) => {
+        const config = getObsidianConfig();
+        if (!config.autoSyncEnabled || !config.vaultPath.trim()) {
+          return;
+        }
+        const result = syncJobToObsidian(jobId);
+        logger?.info({ jobId, path: result.path }, "自动同步到本地笔记完成");
+      })
+      .catch((error: unknown) => {
+        logger?.warn({ jobId, message: normalizeTranscriptionError(error) }, "自动同步到本地笔记失败");
+      });
+  });
+}
+
 export async function createTranscriptJob(
   mediaId: string,
   transport: TranscriptTransport = "standard",
@@ -149,6 +168,7 @@ export async function createTranscriptJob(
         .run();
       options.logger?.info({ jobId, providerTaskId: submitResult.providerTaskId }, "flash transcription completed");
       enqueueAutoSummary(jobId, options.logger);
+      enqueueAutoObsidianSync(jobId, options.logger);
     } else {
       db.update(transcriptJobs)
         .set({
@@ -460,6 +480,8 @@ export type TranscriptExportOptions = {
   includeSummary?: boolean;
   includeAiDraft?: boolean;
   includeOriginalSegments?: boolean;
+  includeHighlights?: boolean;
+  highlightsOnly?: boolean;
   includeSpeakerLabels?: boolean;
   includeTimestamps?: boolean;
 };
@@ -468,6 +490,8 @@ const defaultExportOptions: Required<TranscriptExportOptions> = {
   includeSummary: true,
   includeAiDraft: true,
   includeOriginalSegments: true,
+  includeHighlights: false,
+  highlightsOnly: false,
   includeSpeakerLabels: false,
   includeTimestamps: false,
 };
@@ -488,8 +512,10 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" 
     throw notFound("项目不存在");
   }
 
-  const segments = getJobSegments(jobId);
   const exportOptions = { ...defaultExportOptions, ...options };
+  const allSegments = getJobSegments(jobId);
+  const highlights = exportOptions.includeHighlights || exportOptions.highlightsOnly ? getMarkedSegments(jobId) : [];
+  const segments = exportOptions.highlightsOnly ? highlights : allSegments;
   const latestSummary = exportOptions.includeSummary ? getLatestSummaryExport(jobId) : null;
   const latestAiDraft = exportOptions.includeAiDraft ? getLatestAiDraftExport(jobId) : null;
   const editedCount = segments.filter((segment) => segment.edited).length;
@@ -507,6 +533,7 @@ export function exportTranscriptJob(jobId: string, format: "md" | "txt" | "srt" 
     segmentCount: segments.length,
     editedCount,
     segments,
+    highlights,
     summary: latestSummary,
     aiDraft: latestAiDraft,
     options: exportOptions,
@@ -559,6 +586,7 @@ type MarkdownExportInput = {
   segmentCount: number;
   editedCount: number;
   segments: ExportSegment[];
+  highlights: ExportSegment[];
   summary: SummaryExport | null;
   aiDraft: string | null;
   options: Required<TranscriptExportOptions>;
@@ -616,8 +644,12 @@ function buildMarkdownExport(input: MarkdownExportInput) {
     sections.push(`## AI 整理稿\n\n${input.aiDraft?.trim() || "暂无 AI 整理稿"}`);
   }
   if (input.options.includeOriginalSegments) {
+    const segmentTitle = input.options.highlightsOnly ? "精华分段" : "原始分段";
     const body = input.segments.map((segment) => `${formatSegmentPrefix(segment, input.options, "md")}${segmentText(segment)}`);
-    sections.push(`## 原始分段\n\n${body.join("\n\n")}`);
+    sections.push(`## ${segmentTitle}\n\n${body.join("\n\n") || "暂无精华分段"}`);
+  }
+  if (input.options.includeHighlights && !input.options.highlightsOnly) {
+    sections.push(buildMarkdownHighlights(input.highlights));
   }
   return `${sections.filter(Boolean).join("\n\n")}\n`;
 }
@@ -638,9 +670,43 @@ function buildTextExport(input: MarkdownExportInput) {
     sections.push(`AI 整理稿\n${input.aiDraft?.trim() || "暂无 AI 整理稿"}`);
   }
   if (input.options.includeOriginalSegments) {
-    sections.push(`原始分段\n${input.segments.map((segment) => `${formatSegmentPrefix(segment, input.options, "txt")}${segmentText(segment)}`).join("\n")}`);
+    const segmentTitle = input.options.highlightsOnly ? "精华分段" : "原始分段";
+    sections.push(`${segmentTitle}\n${input.segments.map((segment) => `${formatSegmentPrefix(segment, input.options, "txt")}${segmentText(segment)}`).join("\n") || "暂无精华分段"}`);
+  }
+  if (input.options.includeHighlights && !input.options.highlightsOnly) {
+    sections.push(buildTextHighlights(input.highlights));
   }
   return sections.join("\n\n");
+}
+
+function buildMarkdownHighlights(highlights: ExportSegment[]) {
+  if (highlights.length === 0) {
+    return "## 精华收藏\n\n暂无星标精华段落";
+  }
+  const body = highlights.map((segment) => {
+    const lines = [`### ${formatHhMmSs(segment.startMs)} - ${formatHhMmSs(segment.endMs)}`, "", segmentText(segment)];
+    if (segment.reviewerNote?.trim()) {
+      lines.push("", `> 批注：${segment.reviewerNote.trim()}`);
+    }
+    return lines.join("\n");
+  });
+  return `## 精华收藏\n\n${body.join("\n\n")}`;
+}
+
+function buildTextHighlights(highlights: ExportSegment[]) {
+  if (highlights.length === 0) {
+    return "精华收藏\n暂无星标精华段落";
+  }
+  return [
+    "精华收藏",
+    ...highlights.map((segment) => {
+      const lines = [`${formatHhMmSs(segment.startMs)} - ${formatHhMmSs(segment.endMs)}`, segmentText(segment)];
+      if (segment.reviewerNote?.trim()) {
+        lines.push(`批注：${segment.reviewerNote.trim()}`);
+      }
+      return lines.join("\n");
+    }),
+  ].join("\n\n");
 }
 
 function buildSrtExport(segments: ExportSegment[], options: Required<TranscriptExportOptions>) {
@@ -1049,6 +1115,7 @@ async function pollStandardJob(job: TranscriptJobRow, logger: Logger) {
     logger.info({ jobId: job.id, status: result.status }, "standard transcription poll finished");
     if (result.status === "succeeded") {
       enqueueAutoSummary(job.id, logger);
+      enqueueAutoObsidianSync(job.id, logger);
     }
   } catch (error) {
     logger.warn({ jobId: job.id, message: normalizeTranscriptionError(error) }, "standard transcription poll failed");

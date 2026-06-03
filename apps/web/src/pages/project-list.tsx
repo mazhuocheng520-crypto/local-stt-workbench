@@ -83,7 +83,8 @@ export function ProjectListPage() {
 
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
   const recentJobs = useMemo(() => recentJobsQuery.data ?? [], [recentJobsQuery.data]);
-  const visibleRecentJobs = recentJobs.slice(0, 4);
+  const latestRecentJob = recentJobs[0] ?? null;
+  const visibleRecentJobs = latestRecentJob ? recentJobs.slice(1, 4) : recentJobs.slice(0, 3);
   const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);
   const hasIncompleteSettings = healthQuery.isError || incompleteItems.length > 0;
@@ -260,6 +261,8 @@ export function ProjectListPage() {
         </Link>
       )}
 
+      {latestRecentJob && <ContinueWorkCard job={latestRecentJob} />}
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
         <section>
           {projectsQuery.isLoading ? (
@@ -338,7 +341,7 @@ export function ProjectListPage() {
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold">最近转写</h2>
-                <p className="text-xs text-muted-foreground">跨项目最近 4 条任务</p>
+                <p className="text-xs text-muted-foreground">继续工作之外的最近 3 条</p>
               </div>
               <Clock3 className="h-4 w-4 text-muted-foreground" />
             </div>
@@ -346,6 +349,8 @@ export function ProjectListPage() {
               <LoadingSkeleton className="border-0 shadow-none" />
             ) : recentJobs.length === 0 ? (
               <p className="px-4 py-8 text-sm text-muted-foreground">上传音视频后，这里会显示最近任务。</p>
+            ) : visibleRecentJobs.length === 0 ? (
+              <p className="px-4 py-8 text-sm text-muted-foreground">没有更多最近任务。</p>
             ) : (
               <div className="divide-y divide-border">
                 {visibleRecentJobs.map((job) => (
@@ -498,6 +503,31 @@ function RecentJobRow({ job }: { job: RecentTranscriptJob }) {
         <Link to={target}>{job.status === "succeeded" ? "打开工作台" : "查看进度"}</Link>
       </Button>
     </div>
+  );
+}
+
+function ContinueWorkCard({ job }: { job: RecentTranscriptJob }) {
+  const target = `/app/jobs/${job.id}`;
+  const done = job.status === "succeeded";
+  return (
+    <section className="rounded-xl border bg-card px-5 py-4 shadow-sm">
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">继续上次工作</Badge>
+            <JobStatusPill status={job.status} />
+            <span className="text-xs text-muted-foreground">更新于 {formatRelativeTime(job.updatedAt)}</span>
+          </div>
+          <h2 className="mt-2 truncate text-lg font-semibold">{job.mediaName}</h2>
+          <p className="mt-1 truncate text-sm text-muted-foreground">
+            {job.projectName} · {job.durationSec === null ? "时长待解析" : formatDuration(job.durationSec)} · {formatTransportName(job.transport)}
+          </p>
+        </div>
+        <Button asChild>
+          <Link to={target}>{done ? "打开工作台" : "查看进度"}</Link>
+        </Button>
+      </div>
+    </section>
   );
 }
 

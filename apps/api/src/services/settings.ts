@@ -46,6 +46,7 @@ export const settingDefinitions: SettingDefinition[] = [
     defaultValue: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
   },
   { key: "volcengine.llm.thinkingEnabled", env: "VOLCENGINE_LLM_THINKING_ENABLED", defaultValue: "false" },
+  { key: "personalMemory.enabled", env: "PERSONAL_MEMORY_ENABLED", defaultValue: "true" },
   { key: "deepseek.apiKey", env: "DEEPSEEK_API_KEY", sensitive: true },
   { key: "deepseek.endpoint", env: "DEEPSEEK_ENDPOINT", defaultValue: PROVIDER_PRESETS.deepseek.defaultEndpoint },
   { key: "deepseek.model", env: "DEEPSEEK_MODEL", defaultValue: PROVIDER_PRESETS.deepseek.defaultModel },

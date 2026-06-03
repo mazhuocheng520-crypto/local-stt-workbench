@@ -496,7 +496,7 @@ export function SettingsPage() {
   });
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="min-w-0 space-y-6 overflow-x-hidden animate-fade-in">
       <PageHeader
         eyebrow={[{ label: "工作区", to: "/app" }, { label: "设置" }]}
         title="设置"
@@ -508,16 +508,16 @@ export function SettingsPage() {
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <aside className="lg:sticky lg:top-8 lg:self-start">
-          <nav className="panel p-2" aria-label="设置分组">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="min-w-0 lg:sticky lg:top-8 lg:self-start">
+          <nav className="panel flex max-w-full gap-1 overflow-x-auto p-2 lg:block lg:overflow-visible" aria-label="设置分组">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
               return (
                 <a
                   key={item.key}
                   href={`#${item.key}`}
-                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:w-full"
                 >
                   <Icon className="h-4 w-4" />
                   {item.label}
@@ -527,7 +527,7 @@ export function SettingsPage() {
           </nav>
         </aside>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {settingsQuery.isLoading ? (
             <LoadingSkeleton variant="detail" />
           ) : settingsQuery.isError ? (
@@ -551,6 +551,24 @@ export function SettingsPage() {
                 <DisplayModeSelector mode={displayMode.mode} onChange={displayMode.setMode} />
                 <HighContrastToggle />
                 <FontScaleSelector />
+                <div className="rounded-lg border border-border bg-muted/20 p-4">
+                  <label className="flex min-w-0 items-start gap-3">
+                    <input
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-input text-primary focus:ring-primary/40"
+                      type="checkbox"
+                      checked={(form["personalMemory.enabled"] ?? "true") !== "false"}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, "personalMemory.enabled": event.target.checked ? "true" : "false" }))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">个人记忆参与 AI 整理</span>
+                      <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                        关闭后，记忆中心里的个人背景仍会保存在本机，但不会拼进 AI 校对、整理和改写提示词。
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </SettingsSection>
 
               <NotificationPreferenceSection />
@@ -1070,6 +1088,7 @@ function OpenAIOAuthSection() {
   const { toast } = useToast();
   const statusQuery = useQuery({ queryKey: ["openai-oauth-status"], queryFn: getOpenAIOAuthStatus });
   const [connecting, setConnecting] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
 
   const connect = async () => {
     setConnecting(true);
@@ -1103,55 +1122,64 @@ function OpenAIOAuthSection() {
     }
   };
 
-  const disconnect = async () => {
-    if (!window.confirm("确定断开 OpenAI 账号连接？")) {
-      return;
-    }
-    try {
-      await disconnectOpenAIOAuth();
+  const disconnectMutation = useMutation({
+    mutationFn: disconnectOpenAIOAuth,
+    onSuccess: async () => {
+      setDisconnectConfirmOpen(false);
       await statusQuery.refetch();
       toast({ tone: "success", message: "已断开 OpenAI 账号连接" });
-    } catch (error) {
-      toast(toErrorToast(error, "断开 OpenAI 账号失败"));
-    }
-  };
+    },
+    onError: (error) => toast(toErrorToast(error, "断开 OpenAI 账号失败")),
+  });
 
   const connected = Boolean(statusQuery.data?.data.connected);
   const accountId = statusQuery.data?.data.account_id;
 
   return (
-    <SettingsSection
-      id="openai-oauth"
-      title="OpenAI 账号连接"
-      description="用 ChatGPT 账号登录，免去手动配置 API Key。连接后可在 AI 服务里选择 Codex (OpenAI OAuth)。"
-      icon={<KeyRound className="h-5 w-5" />}
-    >
-      <div className="rounded-lg border bg-background p-4">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className={cn("h-2.5 w-2.5 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground")} />
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{connected ? "已连接" : "未连接"}</p>
-              {connected ? <p className="break-all text-xs text-muted-foreground">{accountId ?? "未知账号"}</p> : null}
+    <>
+      <SettingsSection
+        id="openai-oauth"
+        title="OpenAI 账号连接"
+        description="用 ChatGPT 账号登录，免去手动配置 API Key。连接后可在 AI 服务里选择 Codex (OpenAI OAuth)。"
+        icon={<KeyRound className="h-5 w-5" />}
+      >
+        <div className="rounded-lg border bg-background p-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className={cn("h-2.5 w-2.5 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground")} />
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{connected ? "已连接" : "未连接"}</p>
+                {connected ? <p className="break-all text-xs text-muted-foreground">{accountId ?? "未知账号"}</p> : null}
+              </div>
             </div>
-          </div>
 
-          {connected ? (
-            <Button type="button" variant="destructive" size="sm" onClick={disconnect}>
-              断开连接
-            </Button>
-          ) : (
-            <Button type="button" size="sm" onClick={connect} disabled={connecting || statusQuery.isLoading}>
-              <KeyRound className={cn("h-4 w-4", connecting && "animate-spin")} />
-              {connecting ? "等待登录..." : "登录 OpenAI 账号"}
-            </Button>
-          )}
+            {connected ? (
+              <Button type="button" variant="destructive" size="sm" onClick={() => setDisconnectConfirmOpen(true)}>
+                断开连接
+              </Button>
+            ) : (
+              <Button type="button" size="sm" onClick={connect} disabled={connecting || statusQuery.isLoading}>
+                <KeyRound className={cn("h-4 w-4", connecting && "animate-spin")} />
+                {connecting ? "等待登录..." : "登录 OpenAI 账号"}
+              </Button>
+            )}
+          </div>
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">
+            回调固定使用 localhost:1455 端口；如果提示端口占用，请先关闭正在执行登录的 Codex CLI 或其他占用程序。
+          </p>
         </div>
-        <p className="mt-3 text-xs leading-5 text-muted-foreground">
-          回调固定使用 localhost:1455 端口；如果提示端口占用，请先关闭正在执行登录的 Codex CLI 或其他占用程序。
-        </p>
-      </div>
-    </SettingsSection>
+      </SettingsSection>
+      {disconnectConfirmOpen && (
+        <SimpleConfirmDialog
+          title="确定断开 OpenAI 账号连接？"
+          description="断开后，Codex OAuth 服务将不能继续使用，已经保存的其他 AI 服务不受影响。"
+          busy={disconnectMutation.isPending}
+          confirmLabel="断开连接"
+          onCancel={() => setDisconnectConfirmOpen(false)}
+          onConfirm={() => disconnectMutation.mutate()}
+        />
+      )}
+    </>
   );
 }
 
@@ -1705,18 +1733,18 @@ function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="panel scroll-mt-8 overflow-hidden">
-      <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex gap-3">
+    <section id={id} className="panel min-w-0 scroll-mt-8 overflow-hidden">
+      <div className="flex min-w-0 flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</div>
-          <div>
-            <h2 className="text-base font-semibold">{title}</h2>
-            <p className="mt-1 text-sm leading-6 text-muted-foreground">{description}</p>
+          <div className="min-w-0">
+            <h2 className="break-words text-base font-semibold">{title}</h2>
+            <p className="mt-1 break-words text-sm leading-6 text-muted-foreground">{description}</p>
           </div>
         </div>
-        {action}
+        {action && <div className="sm:shrink-0">{action}</div>}
       </div>
-      <div className="p-5 text-base">{children}</div>
+      <div className="min-w-0 p-5 text-base">{children}</div>
     </section>
   );
 }
