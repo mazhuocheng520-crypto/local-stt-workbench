@@ -54,7 +54,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
-import { appTitle, useDocumentTitle } from "./_shared";
+import { appTitle, appVersion, useDocumentTitle } from "./_shared";
 
 type SettingField = {
   key: string;
@@ -695,7 +695,7 @@ export function SettingsPage() {
               <SettingsSection id="about" title="关于" description="当前本地版本信息。" icon={<ShieldCheck className="h-5 w-5" />}>
                 <div className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoCard label="项目" value="local-stt-workbench" />
-                  <InfoCard label="版本" value="0.1.0" />
+                  <InfoCard label="版本" value={appVersion} />
                   <InfoCard label="运行方式" value="本机 Vite + Fastify + SQLite" />
                   <InfoCard label="开源协议" value="MIT" />
                 </div>

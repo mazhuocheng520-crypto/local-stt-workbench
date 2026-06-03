@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { toUserErrorMessage } from "@/lib/error-messages";
 
 export const appTitle = "录音转写工作台";
+export const appVersion = "1.0.0";
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {

@@ -114,6 +114,7 @@ test("smoke 2: 设置页填写 mock 凭证后能测试连接", async ({ page }) 
   await page.goto("/app/settings");
 
   await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
+  await expect(page.getByText("1.0.0")).toBeVisible();
   await page.locator('input[type="password"]').first().fill("mock-api-key");
   await page.getByRole("button", { name: /测试连接|Test connection/ }).first().click();
 
