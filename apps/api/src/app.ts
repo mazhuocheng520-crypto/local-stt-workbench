@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { join } from "node:path";
 import { ZodError } from "zod";
-import { logsDir } from "./config/paths.js";
+import { logsDir, workspaceRoot } from "./config/paths.js";
 import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
@@ -37,9 +37,17 @@ import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 import { startTrashCleanupTimer } from "./services/trash.js";
 
-config({ path: "../../.env" });
+config({ path: join(workspaceRoot, ".env") });
 
-const maxFileBytes = 2 * 1024 * 1024 * 1024;
+const maxJsonBodyBytes = readPositiveIntegerEnv("API_JSON_BODY_LIMIT_BYTES", 5 * 1024 * 1024);
+const maxFileBytes = readPositiveIntegerEnv("API_UPLOAD_FILE_LIMIT_BYTES", 2 * 1024 * 1024 * 1024);
+export const allowedCorsOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+  "tauri://localhost",
+] as const;
 
 type Timer = ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>;
 
@@ -63,7 +71,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     childLoggerFactory(logger, bindings, opts) {
       return logger.child({ ...bindings, requestId: bindings.reqId }, opts);
     },
-    bodyLimit: maxFileBytes,
+    bodyLimit: maxJsonBodyBytes,
   });
 
   if (options.runMigrations ?? true) {
@@ -74,7 +82,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   }
 
   await app.register(cors, {
-    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+    origin: [...allowedCorsOrigins],
   });
 
   await app.register(multipart, {
@@ -134,10 +142,10 @@ export async function createApp(options: CreateAppOptions = {}) {
       });
     }
 
-    const message = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
-    createErrorReport({
+    const internalMessage = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
+    const report = createErrorReport({
       source: "api",
-      message,
+      message: internalMessage,
       stack: error instanceof Error ? error.stack : undefined,
       context: {
         method: _request.method,
@@ -148,7 +156,8 @@ export async function createApp(options: CreateAppOptions = {}) {
     return reply.status(500).send({
       error: {
         code: "INTERNAL_SERVER_ERROR",
-        message,
+        message: "服务端处理失败，请稍后重试；如需排查，请在设置页查看错误报告。",
+        reportId: report.id,
       },
     });
   });
@@ -168,6 +177,15 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   return app;
+}
+
+function readPositiveIntegerEnv(name: string, fallback: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function createDailyLogStream() {

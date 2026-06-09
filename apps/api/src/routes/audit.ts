@@ -18,6 +18,7 @@ const auditEntityTypeSchema = z.enum([
   "reference_material",
   "batch_job",
   "obsidian_config",
+  "llm_profile",
   "prompt_template",
   "personal_memory",
   "settings",

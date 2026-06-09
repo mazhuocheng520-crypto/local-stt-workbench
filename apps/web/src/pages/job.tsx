@@ -40,6 +40,7 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronDown,
+  Copy,
   FileDown,
   Info,
   Keyboard,
@@ -48,12 +49,14 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Settings,
   Sparkles,
   Star,
   Volume2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { QueryErrorState } from "@/components/query-error-state";
 import { useToast } from "@/lib/toast";
@@ -101,6 +104,7 @@ import { notifyRevisionDone } from "@/lib/notification";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode } from "@/lib/display-mode-core";
 import {
+  apiUrl,
   applyRevision,
   batchReplaceJobTerm,
   cancelRevision,
@@ -112,12 +116,14 @@ import {
   getJobSegments,
   getFrequentTerms,
   getObsidianConfig,
+  listJobPendingActions,
   listProjectTerms,
   listJobRevisions,
   listLlmProfiles,
   updateSegmentMark,
   updateSegment,
   updateRevisionDiff,
+  confirmPendingTermsToDictionary,
   createDictionaryEntry,
   listDictionaries,
   listProjectDictionaries,
@@ -214,6 +220,7 @@ type FrequentTermEditPrompt =
       source: "frequent_term";
       term: FrequentTerm;
       occurrence: FrequentTermOccurrence;
+      scope: "current" | "all";
       replacement: string;
     }
   | {
@@ -229,10 +236,172 @@ type FrequentTermEditPrompt =
 
 type PendingTermInput = {
   term: string;
+  dictionaryTerm?: string;
+  replacement?: {
+    from: string;
+    to: string;
+  };
   dictionaryId: string;
+  segmentId: string;
+  source: "frequent_term" | "doubt";
+};
+
+type PendingActionKeyInput = {
+  term: string;
   segmentId?: string;
   source: "frequent_term" | "doubt";
 };
+
+type PendingTermConfirmResult = {
+  items: PendingTermInput[];
+  created: number;
+  updated: number;
+  skipped: number;
+  updatedSegments?: TranscriptSegment[];
+  replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
+};
+
+type DoubtRevisionDiffItem = TranscriptRevisionDiffItem & {
+  term?: string | null;
+  suggestedTerm?: string | null;
+};
+
+function pendingItemKey(item: PendingActionKeyInput) {
+  return `${item.source}:${item.term}:${item.segmentId ?? ""}`;
+}
+
+const doubtTermMinLength = 2;
+const doubtTermMaxLength = 10;
+const doubtTermPunctuationPattern = /[\p{P}\p{S}]/u;
+const legacyDoubtPhrasePattern = /(的|了|着|过|就|我|你|他|她|它|咱|第一年|第二年|第三年|里面|情况下|说的|讲|给你|我们|你们|他们|这个|那个|就是|不是|然后|所以|因为|如果|可以|一下|一旦|时候|多少|怎么|什么|为什么|进行|出来|起来|下去|上面|下面|^不|^没|^用|^给|^把|^在|^从|^到|^是|^有|^做|^搞|^看|^说|^让|^要|^会|^能|^应该|^需要)/u;
+const commonDoubtTermSet = new Set(["场次", "下面", "上面", "利润", "时间", "情况", "问题", "东西", "事情", "这个事", "那个事"]);
+
+function normalizeDoubtTermCandidate(value: unknown) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const term = value.replace(/^[\s"'“”‘’「」《》【】()（）]+|[\s"'“”‘’「」《》【】()（）]+$/g, "").trim();
+  const length = Array.from(term).length;
+  if (length < doubtTermMinLength || length > doubtTermMaxLength || doubtTermPunctuationPattern.test(term)) {
+    return "";
+  }
+  if (legacyDoubtPhrasePattern.test(term)) {
+    return "";
+  }
+  if (commonDoubtTermSet.has(term)) {
+    return "";
+  }
+  return term;
+}
+
+function extractDoubtTermFromText(value: unknown) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const direct = normalizeDoubtTermCandidate(value);
+  if (direct) {
+    return direct;
+  }
+
+  const labeled = value.match(/(?:原词|疑似词|疑似名词|名词|术语|词)[：:]\s*([^\s，。；、,.!?！？]{1,10})/u);
+  const labeledTerm = normalizeDoubtTermCandidate(labeled?.[1]);
+  if (labeledTerm) {
+    return labeledTerm;
+  }
+
+  const quoted = value.match(/[「“《『【"']([^「」“”《》『』【】"'\n\r，。；、,.!?！？]{1,10})[」”》』】"']/u);
+  return normalizeDoubtTermCandidate(quoted?.[1]);
+}
+
+function getDoubtTerm(item: DoubtRevisionDiffItem) {
+  return extractDoubtTermFromText(item.term) || extractDoubtTermFromText(item.revisedText) || extractDoubtTermFromText(item.note);
+}
+
+function getDoubtSuggestedTerm(item: DoubtRevisionDiffItem) {
+  const originalTerm = getDoubtTerm(item);
+  const suggestedTerm = extractDoubtTermFromText(item.suggestedTerm);
+  return suggestedTerm && suggestedTerm !== originalTerm ? suggestedTerm : "";
+}
+
+function getDoubtContext(item: DoubtRevisionDiffItem, term = getDoubtTerm(item)) {
+  const revisedText = item.revisedText.trim();
+  if (revisedText && revisedText !== term) {
+    return revisedText;
+  }
+  return item.originalText.trim();
+}
+
+function doubtItemKey(item: DoubtRevisionDiffItem) {
+  return `doubt:${getDoubtTerm(item) || item.revisedText}:${item.segmentId}`;
+}
+
+function legacyDoubtItemKey(item: DoubtRevisionDiffItem) {
+  return `doubt:${item.revisedText}:${item.segmentId}`;
+}
+
+function hasProcessedDoubtItem(item: DoubtRevisionDiffItem, processedKeys: Set<string>) {
+  return processedKeys.has(doubtItemKey(item)) || processedKeys.has(legacyDoubtItemKey(item));
+}
+
+function getProcessedDoubtTerms(processedKeys: Set<string>) {
+  const terms = new Set<string>();
+  for (const key of processedKeys) {
+    const match = key.match(/^doubt:(.*):[0-9a-f-]{36}$/i);
+    if (match?.[1]) {
+      terms.add(match[1]);
+    }
+  }
+  return terms;
+}
+
+function getVisibleDoubtItems(items: TranscriptRevisionDiffItem[], processedKeys: Set<string>) {
+  const seen = new Set<string>();
+  const processedTerms = getProcessedDoubtTerms(processedKeys);
+  const result: TranscriptRevisionDiffItem[] = [];
+  for (const item of items) {
+    const term = getDoubtTerm(item);
+    if (!term || seen.has(term) || processedTerms.has(term) || hasProcessedDoubtItem(item, processedKeys)) {
+      continue;
+    }
+    seen.add(term);
+    result.push(item);
+  }
+  return result;
+}
+
+function formatPendingTermConfirmMessage(result: PendingTermConfirmResult) {
+  const total = result.items.length;
+  const parts = [`已确认 ${total} 个`];
+  if (result.created > 0) {
+    parts.push(`新入库 ${result.created} 个`);
+  }
+  if (result.skipped > 0) {
+    parts.push(`已存在 ${result.skipped} 个`);
+  }
+  if (result.updated > 0) {
+    parts.push(`更新 ${result.updated} 个`);
+  }
+  if (result.replacementMisses?.length) {
+    parts.push(`${result.replacementMisses.length} 个未自动改原文`);
+  }
+  return parts.join("，");
+}
+
+function resolveReplacementRange(current: string, term: string, start: number, end: number) {
+  if (current.slice(start, end) === term) {
+    return { start, end };
+  }
+
+  const relocatedStart = current.indexOf(term);
+  if (relocatedStart < 0) {
+    return null;
+  }
+  const nextStart = current.indexOf(term, relocatedStart + term.length);
+  if (nextStart >= 0) {
+    return null;
+  }
+  return { start: relocatedStart, end: relocatedStart + term.length };
+}
 
 type SummaryTermInput = {
   dictionaryId: string;
@@ -310,6 +479,7 @@ export function JobPage() {
   const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const lastAutoScrollIndex = useRef(-1);
   const autoScrollPausedUntil = useRef(0);
+  const autoConfirmedTermKeysRef = useRef(new Set<string>());
   const previousRevisionStatusesRef = useRef<RevisionStatusSnapshot[]>([]);
   const handledRevisionDoneIdRef = useRef<string | null>(null);
   const sseActiveRevisionIdRef = useRef<string | null>(null);
@@ -395,6 +565,11 @@ export function JobPage() {
           ? 2000
           : false,
   });
+  const pendingActionsQuery = useQuery({
+    queryKey: ["job", id, "pending-actions"],
+    queryFn: () => listJobPendingActions(id!),
+    enabled: Boolean(id),
+  });
   const frequentTermsQuery = useQuery({
     queryKey: ["job", id, "frequent-terms", frequentThreshold],
     queryFn: () => getFrequentTerms(id!, frequentThreshold),
@@ -476,6 +651,9 @@ export function JobPage() {
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
   const frequentTermsResult = frequentTermsQuery.data ?? null;
   const frequentTerms = useMemo(() => frequentTermsResult?.items ?? [], [frequentTermsResult]);
+  useEffect(() => {
+    setIgnoredPendingKeys([]);
+  }, [id]);
   const postCheckRevision = useMemo(
     () =>
       revisions.find(
@@ -531,7 +709,7 @@ export function JobPage() {
         return;
       }
       source?.close();
-      source = new EventSource(`/api/revisions/${revisionId}/events`);
+      source = new EventSource(apiUrl(`/api/revisions/${revisionId}/events`));
       source.addEventListener("revision", (event) => {
         if (cancelled) {
           return;
@@ -687,8 +865,17 @@ export function JobPage() {
     onError: (error) => toast(toErrorToast(error, "批量替换失败")),
   });
 
-  const singleTermReplaceMutation = useMutation({
+  const termReplaceMutation = useMutation({
     mutationFn: async (prompt: NonNullable<FrequentTermEditPrompt>) => {
+      if (prompt.source === "frequent_term" && prompt.scope === "all") {
+        return {
+          kind: "all" as const,
+          result: await batchReplaceJobTerm(id!, prompt.term.term, prompt.replacement),
+          prompt,
+          replacement: prompt.replacement,
+        };
+      }
+
       const segmentId = prompt.source === "frequent_term" ? prompt.occurrence.segmentId : prompt.segmentId;
       const segment = segments.find((item) => item.id === segmentId);
       if (!segment) {
@@ -697,10 +884,16 @@ export function JobPage() {
       const current = segmentText(segment);
       const termStart = prompt.source === "frequent_term" ? prompt.occurrence.termStart : prompt.termStart;
       const termEnd = prompt.source === "frequent_term" ? prompt.occurrence.termEnd : prompt.termEnd;
-      const before = current.slice(0, termStart);
-      const after = current.slice(termEnd);
+      const targetTerm = prompt.source === "frequent_term" ? prompt.term.term : prompt.term;
+      const range = resolveReplacementRange(current, targetTerm, termStart, termEnd);
+      if (!range) {
+        throw new Error("当前分段内容已变化，请重新定位后再替换");
+      }
+      const before = current.slice(0, range.start);
+      const after = current.slice(range.end);
       const nextText = `${before}${prompt.replacement}${after}`;
       return {
+        kind: "current" as const,
         updated: await updateSegment(segment.id, nextText),
         beforeText: current,
         afterText: nextText,
@@ -708,47 +901,72 @@ export function JobPage() {
         replacement: prompt.replacement,
       };
     },
-    onSuccess: async ({ updated, beforeText, prompt, replacement }) => {
-      updateSegmentCache(updated);
+    onSuccess: async (payload) => {
       setFrequentTermEditPrompt(null);
+      if (payload.kind === "all") {
+        updateSegmentCaches(payload.result.segments);
+        setActiveFrequentTerm(null);
+        toast({ tone: "success", message: `已全部替换 ${payload.result.updatedCount} 段` });
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
+        return;
+      }
+
+      const { updated, prompt } = payload;
+      updateSegmentCache(updated);
       if (prompt.source === "frequent_term") {
         setActiveFrequentTerm(prompt.term);
+      } else if (id) {
+        const key = pendingItemKey({ source: "doubt", term: prompt.term, segmentId: prompt.segmentId });
+        setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
+        await recordPendingAction(id, {
+          action: "ignore",
+          source: "doubt",
+          term: prompt.term,
+          segmentId: prompt.segmentId,
+        });
       }
+      toast({ tone: "success", message: prompt.source === "doubt" ? "已改写当前分段" : "已替换当前热词" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
-      if (prompt.source === "frequent_term" && beforeText.includes(prompt.term.term) && replacement && replacement !== prompt.term.term) {
-        const remainingCount = Math.max(0, prompt.term.count - 1);
-        if (remainingCount > 0) {
-          setBatchReplacePrompt({ from: prompt.term.term, to: replacement, remainingCount });
-        }
+      if (prompt.source === "doubt") {
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
       }
     },
-    onError: (error) => toast(toErrorToast(error, "修改待确认项失败")),
+    onError: (error) => toast(toErrorToast(error, "替换待确认项失败")),
   });
 
-  const addPendingTermMutation = useMutation({
-    mutationFn: async (input: PendingTermInput) => {
-      await createDictionaryEntry(input.dictionaryId, {
-        pattern: input.term,
-        replacement: input.term,
-        matchType: "exact",
-        enabled: true,
-        note: "来自工作台待确认",
-      });
-      await recordPendingAction(id!, {
-        action: "add_to_dictionary",
-        term: input.term,
-        segmentId: input.segmentId,
-        dictionaryId: input.dictionaryId,
-        source: input.source,
-      });
-      return input;
+  const confirmPendingTerms = useCallback(
+    async (items: PendingTermInput[]): Promise<PendingTermConfirmResult> => {
+      const result: PendingTermConfirmResult = { items, created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
+      if (items.length === 0) {
+        return result;
+      }
+      if (!id) {
+        throw new Error("找不到当前任务");
+      }
+
+      return confirmPendingTermsToDictionary(id, items);
     },
-    onSuccess: (input) => {
-      setIgnoredPendingKeys((current) => [...current, `${input.source}:${input.term}:${input.segmentId ?? ""}`]);
-      toast({ tone: "success", message: "已加入参考词库" });
+    [id]
+  );
+
+  const confirmPendingTermMutation = useMutation({
+    mutationFn: async (input: PendingTermInput) => confirmPendingTerms([input]),
+    onSuccess: (result) => {
+      if (result.updatedSegments?.length) {
+        updateSegmentCaches(result.updatedSegments);
+      }
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of result.items) {
+          next.add(pendingItemKey(item));
+        }
+        return Array.from(next);
+      });
+      toast({ tone: "success", message: formatPendingTermConfirmMessage(result) });
       void queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+      void queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
     },
-    onError: (error) => toast(toErrorToast(error, "加入词典失败")),
+    onError: (error) => toast(toErrorToast(error, "确认入库失败")),
   });
 
   const addSummaryTermMutation = useMutation({
@@ -774,38 +992,27 @@ export function JobPage() {
     onError: (error) => toast(toErrorToast(error, "术语入库失败")),
   });
 
-  const addPendingTermsInBatch = useCallback(
+  const confirmPendingTermsInBatch = useCallback(
     async (items: PendingTermInput[]) => {
-      if (!id || items.length === 0) {
+      if (items.length === 0) {
         return;
       }
-      for (const item of items) {
-        await createDictionaryEntry(item.dictionaryId, {
-          pattern: item.term,
-          replacement: item.term,
-          matchType: "exact",
-          enabled: true,
-          note: "来自工作台待确认",
-        });
-        await recordPendingAction(id, {
-          action: "add_to_dictionary",
-          term: item.term,
-          segmentId: item.segmentId,
-          dictionaryId: item.dictionaryId,
-          source: item.source,
-        });
+      const result = await confirmPendingTerms(items);
+      if (result.updatedSegments?.length) {
+        updateSegmentCaches(result.updatedSegments);
       }
       setIgnoredPendingKeys((current) => {
         const next = new Set(current);
-        for (const item of items) {
-          next.add(`${item.source}:${item.term}:${item.segmentId ?? ""}`);
+        for (const item of result.items) {
+          next.add(pendingItemKey(item));
         }
         return Array.from(next);
       });
-      toast({ tone: "success", message: `已加入 ${items.length} 个待确认词` });
+      toast({ tone: "success", message: formatPendingTermConfirmMessage(result) });
       await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
     },
-    [id, queryClient, toast]
+    [confirmPendingTerms, id, queryClient, toast, updateSegmentCaches]
   );
 
   const handleSegmentSaved = useCallback(
@@ -892,13 +1099,13 @@ export function JobPage() {
         dictionaryIds: selectedReferenceDictionaryIds,
         referenceIds: selectedReferenceMaterialIds,
       }),
-    onMutate: () => toast({ tone: "info", message: "正在生成前置名词核对，请稍等。" }),
+    onMutate: () => toast({ tone: "info", message: "正在生成前置词组核对，请稍等。" }),
     onSuccess: async () => {
       setFrequentPanelOpen(true);
-      toast({ tone: "info", message: "前置名词核对已开始，完成后请处理待确认项。" });
+      toast({ tone: "info", message: "前置词组核对已开始，完成后请处理待确认项。" });
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
-    onError: (error) => toast(toErrorToast(error, "前置名词核对失败")),
+    onError: (error) => toast(toErrorToast(error, "前置词组核对失败")),
   });
 
   const projectDictionarySelectionMutation = useMutation({
@@ -1023,20 +1230,60 @@ export function JobPage() {
   const anyRevisionBusy = revisions.some(
     (revision) => revision.status === "pending" || revision.status === "running"
   );
-  const ignoredPendingKeySet = useMemo(() => new Set(ignoredPendingKeys), [ignoredPendingKeys]);
+  const persistedPendingKeys = useMemo(
+    () => (pendingActionsQuery.data?.items ?? []).map((item) => pendingItemKey(item)),
+    [pendingActionsQuery.data?.items]
+  );
+  const processedPendingKeySet = useMemo(() => new Set([...persistedPendingKeys, ...ignoredPendingKeys]), [ignoredPendingKeys, persistedPendingKeys]);
+  const processedPendingKeys = useMemo(() => Array.from(processedPendingKeySet), [processedPendingKeySet]);
   const visiblePrecheckTerms = useMemo(
-    () => frequentTerms.filter((term) => !ignoredPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
-    [frequentTerms, ignoredPendingKeySet]
+    () => frequentTerms.filter((term) => term.category !== "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
+    [frequentTerms, processedPendingKeySet]
+  );
+  const autoConfirmableFrequentTerms = useMemo(
+    () => frequentTerms.filter((term) => term.category === "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
+    [frequentTerms, processedPendingKeySet]
   );
   const visiblePrecheckDoubts = useMemo(
     () =>
       doubtRevision
-        ? getRevisionDiffItems(doubtRevision)
-            .filter((item) => item.kind === "question")
-            .filter((item) => !ignoredPendingKeySet.has(`doubt:${item.revisedText}:${item.segmentId}`))
+        ? getVisibleDoubtItems(
+            getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question"),
+            processedPendingKeySet
+          )
         : [],
-    [doubtRevision, ignoredPendingKeySet]
+    [doubtRevision, processedPendingKeySet]
   );
+
+  useEffect(() => {
+    if (!targetDictionaryId || autoConfirmableFrequentTerms.length === 0) {
+      return;
+    }
+    const items = autoConfirmableFrequentTerms
+      .filter((term) => {
+        const key = `frequent_term:${term.term}:${term.firstSegmentId}`;
+        return !autoConfirmedTermKeysRef.current.has(key);
+      })
+      .map((term) => ({
+        term: term.term,
+        dictionaryId: targetDictionaryId,
+        segmentId: term.firstSegmentId,
+        source: "frequent_term" as const,
+      }));
+    if (items.length === 0) {
+      return;
+    }
+    for (const item of items) {
+      autoConfirmedTermKeysRef.current.add(pendingItemKey(item));
+    }
+    void confirmPendingTermsInBatch(items).catch((error) => {
+      for (const item of items) {
+        autoConfirmedTermKeysRef.current.delete(pendingItemKey(item));
+      }
+      toast(toErrorToast(error, "自动入库明确词组失败"));
+    });
+  }, [autoConfirmableFrequentTerms, confirmPendingTermsInBatch, targetDictionaryId, toast]);
+
   const pendingPrecheckCount = visiblePrecheckTerms.length + visiblePrecheckDoubts.length;
   const precheckStatus = doubtRevision?.status ?? null;
   const precheckSucceeded = doubtRevision?.status === "succeeded";
@@ -1260,14 +1507,18 @@ export function JobPage() {
         return;
       }
       const current = segmentText(segment);
-      const term = (item.revisedText || item.originalText).trim();
+      const term = getDoubtTerm(item);
       if (!term) {
-        toast({ tone: "error", message: "这个疑点没有可修改的文本" });
+        toast({ tone: "error", message: "这个疑点没有拆出单独词组，请重新核对或跳到片段手动处理" });
         return;
       }
-      const termStart = current.indexOf(term);
-      const start = termStart >= 0 ? termStart : 0;
-      const end = termStart >= 0 ? termStart + term.length : current.length;
+      const suggestedTerm = getDoubtSuggestedTerm(item);
+      const start = current.indexOf(term);
+      if (start < 0) {
+        toast({ tone: "error", message: "当前分段没有找到这个原词，请先跳到片段核对文本" });
+        return;
+      }
+      const end = start + term.length;
       setFrequentTermEditPrompt({
         source: "doubt",
         term,
@@ -1275,7 +1526,7 @@ export function JobPage() {
         termStart: start,
         termEnd: end,
         context: buildInlineEditContext(current, start, end),
-        replacement: term,
+        replacement: suggestedTerm || term,
       });
     },
     [segments, toast]
@@ -1285,10 +1536,12 @@ export function JobPage() {
     (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
       setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
       if (id) {
-        void recordPendingAction(id, { action: "ignore", ...input });
+        void recordPendingAction(id, { action: "ignore", ...input })
+          .then(() => queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] }))
+          .catch((error) => toast(toErrorToast(error, "忽略待确认项失败")));
       }
     },
-    [id]
+    [id, queryClient, toast]
   );
 
   const ignorePendingItemsInBatch = useCallback(
@@ -1306,9 +1559,10 @@ export function JobPage() {
       for (const item of items) {
         await recordPendingAction(id, { action: "ignore", ...item.input });
       }
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
       toast({ tone: "success", message: `已忽略 ${items.length} 个待确认项` });
     },
-    [id, toast]
+    [id, queryClient, toast]
   );
 
   useEffect(() => {
@@ -1452,6 +1706,24 @@ export function JobPage() {
   }
 
   const job = jobQuery.data;
+  const copyJobFailureDetails = async () => {
+    const details = [
+      `任务 ID：${job.id}`,
+      `项目 ID：${job.projectId ?? "未知"}`,
+      `媒体：${job.mediaName ?? job.mediaFileId}`,
+      `状态：${formatJobStatusName(job.status)}`,
+      `转写方式：${formatProviderName(job.provider)} / ${formatTransportName(job.transport)}`,
+      `错误：${job.errorMessage ?? "未返回具体错误"}`,
+      `进度：${job.progressMessage ?? "无"}`,
+      `更新时间：${job.updatedAt}`,
+    ].join("\n");
+    try {
+      await navigator.clipboard?.writeText(details);
+      toast({ tone: "success", message: "已复制失败诊断信息" });
+    } catch {
+      toast({ tone: "error", message: "复制失败，请手动选择错误信息复制" });
+    }
+  };
   const audioDuration = audioDurationSec || job.durationSec || 0;
   const progressValue = audioDuration > 0 ? Math.min(currentTimeMs / 1000, audioDuration) : 0;
   const revisionBusy =
@@ -1474,8 +1746,8 @@ export function JobPage() {
   const revisionStartDisabled = revisionStartBaseDisabled;
   const revisionStartTitle = revisionStartNeedsPrecheck
     ? !precheckReady
-      ? "请先到下方「待确认」区点「开始名词核对」"
-      : `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+      ? "请先到下方「待确认」区点「开始词组核对」"
+      : `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区确认入库、替换或忽略`
     : undefined;
   const addingSummaryTermKey = addSummaryTermMutation.isPending ? addSummaryTermMutation.variables?.key ?? null : null;
   const addSummaryTermToDictionary = (term: TranscriptSummaryResult["terms"][number]) => {
@@ -1661,13 +1933,15 @@ export function JobPage() {
         {hotwordSnapshotOpen && <JobHotwordSnapshotPanel job={job} />}
       </div>
 
-      {job.errorMessage && (
+      {job.status === "failed" ? (
+        <JobFailureRecoveryPanel job={job} onCopyDetails={copyJobFailureDetails} />
+      ) : job.errorMessage ? (
         <div>
           <p className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
             {job.errorMessage}
           </p>
         </div>
-      )}
+      ) : null}
 
       {job.status !== "succeeded" && (
         <div>
@@ -1705,9 +1979,9 @@ export function JobPage() {
         regenerateDisabled={job.status !== "succeeded" || segments.length === 0 || estimateMutation.isPending || revisionBusy}
         regenerateTitle={
           !precheckSucceeded
-            ? "请先到下方「待确认」区点「开始名词核对」"
+            ? "请先到下方「待确认」区点「开始词组核对」"
             : pendingPrecheckCount > 0
-              ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区加入词库或忽略`
+              ? `还有 ${pendingPrecheckCount} 个待确认项，先到下方「待确认」区确认入库、替换或忽略`
               : undefined
         }
         onJumpToSegment={jumpToSegment}
@@ -1733,7 +2007,7 @@ export function JobPage() {
             onToggle={() => setFrequentPanelOpen((current) => !current)}
             threshold={frequentThreshold}
             onThresholdChange={setFrequentThreshold}
-            terms={frequentTerms}
+            terms={visiblePrecheckTerms}
             loading={frequentTermsQuery.isLoading}
             highlightSeq={frequentPanelHighlightSeq}
             classifiedBy={frequentTermsResult?.classifiedBy ?? null}
@@ -1751,8 +2025,8 @@ export function JobPage() {
             activeTerm={activeFrequentTerm?.term ?? null}
             onLocate={locateFrequentTerm}
             onLocateOccurrence={locateFrequentOccurrence}
-            onEditOccurrence={(term, occurrence) =>
-              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, replacement: term.term })
+            onEditOccurrence={(term, occurrence, scope) =>
+              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, scope, replacement: term.term })
             }
             onEditDoubt={handleEditDoubt}
             doubtRevision={doubtRevision}
@@ -1764,11 +2038,11 @@ export function JobPage() {
             dictionaries={professionalDictionariesQuery.data ?? []}
             targetDictionaryId={targetDictionaryId}
             onTargetDictionaryChange={setTargetDictionaryId}
-            ignoredKeys={ignoredPendingKeys}
-            adding={addPendingTermMutation.isPending}
+            ignoredKeys={processedPendingKeys}
+            adding={confirmPendingTermMutation.isPending}
             hasSucceededRevision={hasSucceededContentRevision}
-            onAddToDictionary={(input) => addPendingTermMutation.mutateAsync(input).then(() => undefined)}
-            onAddManyToDictionary={addPendingTermsInBatch}
+            onAddToDictionary={(input) => confirmPendingTermMutation.mutateAsync(input).then(() => undefined)}
+            onAddManyToDictionary={confirmPendingTermsInBatch}
             onIgnore={ignorePendingItem}
             onIgnoreMany={ignorePendingItemsInBatch}
             onJumpToSegment={jumpToSegment}
@@ -2043,6 +2317,7 @@ export function JobPage() {
                     void projectReferencesQuery.refetch();
                   }}
                 />
+                <ExternalServiceDisclosure kind="ai-revision" compact className="basis-full" />
                 <Button
                   type="button"
                   size="sm"
@@ -2105,7 +2380,7 @@ export function JobPage() {
       <section className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-3 py-2 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur md:left-14 sm:px-4">
         <audio
           ref={audioRef}
-          src={`/api/media/${job.mediaFileId}/file`}
+          src={apiUrl(`/api/media/${job.mediaFileId}/file`)}
           preload="metadata"
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
@@ -2242,10 +2517,10 @@ export function JobPage() {
       {frequentTermEditPrompt && (
         <FrequentTermEditDialog
           prompt={frequentTermEditPrompt}
-          busy={singleTermReplaceMutation.isPending}
+          busy={termReplaceMutation.isPending}
           onChange={(replacement) => setFrequentTermEditPrompt({ ...frequentTermEditPrompt, replacement })}
           onCancel={() => setFrequentTermEditPrompt(null)}
-          onSubmit={() => singleTermReplaceMutation.mutate(frequentTermEditPrompt)}
+          onSubmit={() => termReplaceMutation.mutate(frequentTermEditPrompt)}
         />
       )}
       {precheckGuidance && (
@@ -2416,7 +2691,7 @@ function WaveformView({
     const abortController = new AbortController();
     const waveSurfer = WaveSurfer.create({
       container: containerRef.current,
-      url: `/api/media/${mediaFileId}/file`,
+      url: apiUrl(`/api/media/${mediaFileId}/file`),
       fetchParams: { signal: abortController.signal },
       height: 72,
       waveColor: "#93c5fd",
@@ -2520,7 +2795,7 @@ function WorkbenchProgressBar({
               onClick={precheckStep.action === "open_pending" ? onOpenPending : onRunPrecheck}
             >
               {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              {precheckStep.action === "open_pending" ? "处理疑点" : "开始名词核对"}
+              {precheckStep.action === "open_pending" ? "处理疑点" : "开始词组核对"}
             </Button>
           ) : null}
           {revisionStep?.status === "current" ? (
@@ -4134,7 +4409,7 @@ function FrequentTermsPanel({
   activeTerm: string | null;
   onLocate: (term: FrequentTerm) => void;
   onLocateOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
-  onEditOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
+  onEditOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence, scope: "current" | "all") => void;
   onEditDoubt: (item: TranscriptRevisionDiffItem) => void;
   doubtRevision: TranscriptRevision | null;
   postCheckRevision: TranscriptRevision | null;
@@ -4160,15 +4435,16 @@ function FrequentTermsPanel({
   const [highlightActive, setHighlightActive] = useState(false);
   const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
   const visibleTerms = terms.filter((term) => !ignoredKeys.includes(`frequent_term:${term.term}:${term.firstSegmentId}`));
-  const visibleDoubts = doubtItems.filter((item) => !ignoredKeys.includes(`doubt:${item.revisedText}:${item.segmentId}`));
+  const ignoredKeySet = useMemo(() => new Set(ignoredKeys), [ignoredKeys]);
+  const visibleDoubts = getVisibleDoubtItems(doubtItems, ignoredKeySet);
   const postCheckItems = postCheckRevision?.hallucinationSegments ?? [];
   const visibleTermIgnores: PendingIgnoreInput[] = visibleTerms.map((term) => ({
     key: `frequent_term:${term.term}:${term.firstSegmentId}`,
     input: { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" },
   }));
   const visibleDoubtIgnores: PendingIgnoreInput[] = visibleDoubts.map((item) => ({
-    key: `doubt:${item.revisedText}:${item.segmentId}`,
-    input: { term: item.revisedText, segmentId: item.segmentId, source: "doubt" },
+    key: doubtItemKey(item),
+    input: { term: getDoubtTerm(item) || item.revisedText, segmentId: item.segmentId, source: "doubt" },
   }));
   const visibleTermAdds: PendingTermInput[] = targetDictionaryId
     ? visibleTerms.map((term) => ({
@@ -4179,19 +4455,31 @@ function FrequentTermsPanel({
       }))
     : [];
   const visibleDoubtAdds: PendingTermInput[] = targetDictionaryId
-    ? visibleDoubts.map((item) => ({
-        term: item.revisedText,
-        dictionaryId: targetDictionaryId,
-        segmentId: item.segmentId,
-        source: "doubt",
-      }))
+    ? visibleDoubts
+        .flatMap((item): PendingTermInput[] => {
+          const term = getDoubtTerm(item);
+          const suggestedTerm = getDoubtSuggestedTerm(item);
+          return term
+            ? [
+                {
+                  term,
+                  dictionaryTerm: suggestedTerm || term,
+                  replacement: suggestedTerm ? { from: term, to: suggestedTerm } : undefined,
+                  dictionaryId: targetDictionaryId,
+                  segmentId: item.segmentId,
+                  source: "doubt",
+                },
+              ]
+            : [];
+        })
     : [];
+  const pendingReviewCount = visibleTerms.length + visibleDoubts.length + postCheckItems.length;
   const tabs = [
-    { key: "doubts" as const, label: "AI 名词核对", count: visibleDoubts.length },
-    { key: "terms" as const, label: "高频疑似", count: visibleTerms.length },
-    { key: "postcheck" as const, label: "后置自检", count: postCheckItems.length },
+    { key: "doubts" as const, label: "词组疑点", count: visibleDoubts.length },
+    { key: "terms" as const, label: "高频热词", count: visibleTerms.length },
+    { key: "postcheck" as const, label: "整理自检", count: postCheckItems.length },
   ];
-  const currentTabLabel = tabs.find((tab) => tab.key === activeTab)?.label ?? "当前 tab";
+  const currentTabLabel = tabs.find((tab) => tab.key === activeTab)?.label ?? "当前分组";
   const postCheckIgnoreItems =
     postCheckRevision
       ? postCheckItems
@@ -4202,10 +4490,10 @@ function FrequentTermsPanel({
     activeTab === "doubts" ? visibleDoubtIgnores.length : activeTab === "terms" ? visibleTermIgnores.length : postCheckIgnoreItems.length;
   const currentAddItems = activeTab === "doubts" ? visibleDoubtAdds : activeTab === "terms" ? visibleTermAdds : [];
   const canAddCurrentTab = activeTab === "doubts" || activeTab === "terms";
-  const addDisabledTitle = !targetDictionaryId
+  const confirmDisabledTitle = !targetDictionaryId
     ? "先到上方“参考词库”下拉选择一个目标词库"
     : adding || bulkBusy
-      ? "正在加入..."
+      ? "正在确认..."
       : undefined;
 
   useEffect(() => {
@@ -4255,6 +4543,8 @@ function FrequentTermsPanel({
       setBulkBusy(false);
     }
   };
+  const bulkReplacementCount =
+    confirmAction?.kind === "add" ? confirmAction.items.filter((item) => Boolean(item.replacement)).length : 0;
   return (
     <section
       className={cn(
@@ -4264,17 +4554,17 @@ function FrequentTermsPanel({
     >
       <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={onToggle}>
         <div>
-          <p className="font-medium">待确认</p>
-          <p className="mt-1 text-xs text-muted-foreground">按来源拆开处理：先核对名词，再看高频疑似，整理后检查后置自检。</p>
+          <p className="font-medium">热词/疑点待处理</p>
+          <p className="mt-1 text-xs text-muted-foreground">确认正确词，替换错误词；处理完再开始 AI 整理。</p>
         </div>
-        <Badge variant="outline">{visibleTerms.length + visibleDoubts.length} 项</Badge>
+        <Badge variant="outline">{pendingReviewCount} 项</Badge>
       </button>
       {open && (
         <div className="border-t px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" size="sm" disabled={precheckBusy} onClick={onRunPrecheck}>
               {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
-              {precheckStatus === "succeeded" ? "重新核对名词" : "开始名词核对"}
+              {precheckStatus === "succeeded" ? "重新核对词组" : "开始词组核对"}
             </Button>
             {classifiedBy ? (
               <Badge variant={classifiedBy === "ai" ? "secondary" : "outline"}>
@@ -4334,7 +4624,7 @@ function FrequentTermsPanel({
                 <div className="min-w-0">
                   <p className="flex items-center gap-2 font-medium">
                     <AlertCircle className="h-4 w-4" />
-                    名词核对部分批次失败
+                    词组核对部分批次失败
                   </p>
                   <p className="mt-1 text-xs leading-5 text-amber-900">
                     LLM 在 {precheckFailureCount || "部分"} 个批次中没能成功识别。已识别到的疑点仍然有效，但完整性不能保证。
@@ -4378,7 +4668,7 @@ function FrequentTermsPanel({
               disabled={currentIgnoreCount === 0 || bulkBusy || postCheckActionBusy}
               onClick={requestIgnoreCurrentTab}
             >
-              忽略当前 tab 全部
+              忽略当前分组全部
             </Button>
             {canAddCurrentTab && (
               <Button
@@ -4386,10 +4676,10 @@ function FrequentTermsPanel({
                 size="sm"
                 variant="outline"
                 disabled={!targetDictionaryId || currentAddItems.length === 0 || adding || bulkBusy}
-                title={addDisabledTitle}
+                title={confirmDisabledTitle}
                 onClick={requestAddCurrentTab}
               >
-                {adding || bulkBusy ? "正在加入..." : "全部加入词库"}
+                {adding || bulkBusy ? "正在确认..." : "全部确认入库"}
               </Button>
             )}
             <span className="text-xs text-muted-foreground">
@@ -4400,37 +4690,60 @@ function FrequentTermsPanel({
             {activeTab === "doubts" && (
               visibleDoubts.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">
-                  {precheckBusy ? "AI 名词核对进行中..." : "当前没有 AI 名词核对疑点。"}
+                  {precheckBusy ? "AI 词组核对进行中..." : "当前没有 AI 词组核对疑点。"}
                 </p>
               ) : (
                 <div className="divide-y">
                   {visibleDoubts.map((item) => {
-                    const key = `doubt:${item.revisedText}:${item.segmentId}`;
+                    const term = getDoubtTerm(item);
+                    const suggestedTerm = getDoubtSuggestedTerm(item);
+                    const dictionaryTerm = suggestedTerm || term;
+                    const context = getDoubtContext(item, term);
+                    const key = doubtItemKey(item);
+                    const addTitle = dictionaryTerm ? confirmDisabledTitle : "旧核对结果没有拆出可入库词组，请重新核对词组或跳到片段处理";
+                    const replaceTitle = suggestedTerm ? `将「${term}」替换为「${suggestedTerm}」` : "手动填写替换词";
                     return (
                       <div key={key} className="grid gap-2 border-l-4 border-red-400 bg-red-50 px-3 py-3 text-sm md:grid-cols-[minmax(0,1fr)_auto]">
                         <div>
-                          <Badge variant="destructive">AI 名词核对</Badge>
-                          <p className="mt-2 font-medium">{item.revisedText}</p>
+                          <Badge variant="destructive">AI 词组核对</Badge>
+                          <dl className="mt-2 grid gap-1 text-sm sm:grid-cols-[72px_minmax(0,1fr)]">
+                            <dt className="text-xs text-muted-foreground">原词</dt>
+                            <dd className="break-words font-semibold">{term || "未拆出"}</dd>
+                            <dt className="text-xs text-muted-foreground">建议改成</dt>
+                            <dd className="break-words font-semibold text-red-700">{suggestedTerm || "待确认"}</dd>
+                          </dl>
+                          {context ? <p className="mt-1 text-xs leading-5 text-muted-foreground">上下文：{context}</p> : null}
+                          {!term ? <p className="mt-1 text-xs leading-5 text-muted-foreground">旧核对结果没有可入库词组，建议重新核对词组或跳到片段手动处理。</p> : null}
+                          {term && !suggestedTerm ? <p className="mt-1 text-xs leading-5 text-muted-foreground">旧核对结果没有建议词；重新核对词组后会显示“建议改成”。</p> : null}
                           {item.note ? <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.note}</p> : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 md:justify-end">
-                          <Button type="button" size="sm" onClick={() => onEditDoubt(item)}>
-                            修改
-                          </Button>
-                          <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", item.revisedText)}>
-                            跳到那段
-                          </Button>
                            <Button
                              type="button"
                              size="sm"
-                             variant="outline"
-                             disabled={!targetDictionaryId || adding}
-                             title={addDisabledTitle}
-                             onClick={() => void onAddToDictionary({ term: item.revisedText, dictionaryId: targetDictionaryId, segmentId: item.segmentId, source: "doubt" })}
+                             disabled={!dictionaryTerm || !targetDictionaryId || adding}
+                             title={addTitle}
+                             onClick={() =>
+                               dictionaryTerm &&
+                               void onAddToDictionary({
+                                 term: term || dictionaryTerm,
+                                 dictionaryTerm,
+                                 replacement: suggestedTerm && term ? { from: term, to: suggestedTerm } : undefined,
+                                 dictionaryId: targetDictionaryId,
+                                 segmentId: item.segmentId,
+                                 source: "doubt",
+                               })
+                             }
                            >
-                             {adding ? "正在加入..." : "加入词库"}
+                             {adding ? "正在确认..." : suggestedTerm ? "确认并改原文" : "确认入库"}
                            </Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(key, { term: item.revisedText, segmentId: item.segmentId, source: "doubt" })}>
+                          <Button type="button" size="sm" variant="outline" disabled={!term} title={replaceTitle} onClick={() => onEditDoubt(item)}>
+                            {suggestedTerm ? "手动调整" : "手动改原文"}
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId, undefined, "doubt", term || item.revisedText)}>
+                            跳到片段
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(key, { term: term || item.revisedText, segmentId: item.segmentId, source: "doubt" })}>
                             忽略
                           </Button>
                         </div>
@@ -4442,54 +4755,74 @@ function FrequentTermsPanel({
             )}
             {activeTab === "terms" && (
               loading ? (
-                <p className="p-3 text-sm text-muted-foreground">正在统计并 AI 二筛...</p>
+                <p className="p-3 text-sm text-muted-foreground">正在统计高频热词并筛除常用词...</p>
               ) : visibleTerms.length === 0 ? (
-                <p className="p-3 text-sm text-muted-foreground">当前阈值下暂无高频疑似名词。</p>
+                <p className="p-3 text-sm text-muted-foreground">当前阈值下暂无高频热词。</p>
               ) : (
                 <div className="divide-y">
-                  {visibleTerms.map((term) => (
-                    <div key={term.term} className={cn("border-l-4 border-yellow-400 bg-yellow-50", activeTerm === term.term && "bg-yellow-100")}>
-                      <div className="grid gap-3 px-3 py-2 text-sm md:grid-cols-[minmax(0,1fr)_80px_280px] md:items-center">
-                        <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
-                          <span className="mr-2 text-xs">高频疑似</span>
-                          {term.term}
-                          {term.category === "uncertain" ? <Badge variant="outline" className="ml-2">不确定</Badge> : null}
-                        </button>
-                        <span className="text-muted-foreground">{term.count} 次</span>
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>跳到那段</Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!targetDictionaryId || adding}
-                            title={addDisabledTitle}
-                            onClick={() => void onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}
-                          >
-                            {adding ? "正在加入..." : "加入词库"}
-                          </Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
+                  {visibleTerms.map((term) => {
+                    const firstOccurrence = term.occurrences[0];
+                    return (
+                      <div key={term.term} className={cn("border-l-4 border-yellow-400 bg-yellow-50", activeTerm === term.term && "bg-yellow-100")}>
+                        <div className="grid gap-3 px-3 py-2 text-sm lg:grid-cols-[minmax(0,1fr)_80px_minmax(360px,auto)] lg:items-center">
+                          <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => setExpandedTerm(expandedTerm === term.term ? null : term.term)}>
+                            <span className="mr-2 text-xs">高频热词</span>
+                            {term.term}
+                            {term.category === "uncertain" ? <Badge variant="outline" className="ml-2">不确定</Badge> : null}
+                          </button>
+                          <span className="text-muted-foreground">{term.count} 次</span>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={!targetDictionaryId || adding}
+                              title={confirmDisabledTitle}
+                              onClick={() => void onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}
+                            >
+                              {adding ? "正在确认..." : "确认入库"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!firstOccurrence}
+                              onClick={() => firstOccurrence && onEditOccurrence(term, firstOccurrence, "current")}
+                            >
+                              替换当前
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!firstOccurrence}
+                              onClick={() => firstOccurrence && onEditOccurrence(term, firstOccurrence, "all")}
+                            >
+                              全部替换
+                            </Button>
+                            <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>跳到片段</Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
+                          </div>
                         </div>
-                      </div>
-                      {expandedTerm === term.term && (
-                        <div className="space-y-2 border-t bg-background/80 p-3">
-                          {term.reason ? <p className="text-xs text-muted-foreground">AI 判断：{term.reason}</p> : null}
-                          {term.occurrences.map((occurrence, index) => (
-                            <div key={`${term.term}-${occurrence.segmentId}-${occurrence.termStart}-${index}`} className="rounded-md border p-3 text-sm">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-medium">位置 {index + 1} · 第 {occurrence.segmentIdx + 1} 段</span>
-                                <div className="flex gap-2">
-                                  <Button type="button" size="sm" variant="outline" onClick={() => onLocateOccurrence(term, occurrence)}>跳转音频</Button>
-                                  <Button type="button" size="sm" onClick={() => onEditOccurrence(term, occurrence)}>行内修改</Button>
+                        {expandedTerm === term.term && (
+                          <div className="space-y-2 border-t bg-background/80 p-3">
+                            {term.reason ? <p className="text-xs text-muted-foreground">AI 判断：{term.reason}</p> : null}
+                            {term.occurrences.map((occurrence, index) => (
+                              <div key={`${term.term}-${occurrence.segmentId}-${occurrence.termStart}-${index}`} className="rounded-md border p-3 text-sm">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-medium">位置 {index + 1} · 第 {occurrence.segmentIdx + 1} 段</span>
+                                  <div className="flex gap-2">
+                                    <Button type="button" size="sm" variant="outline" onClick={() => onLocateOccurrence(term, occurrence)}>跳转音频</Button>
+                                    <Button type="button" size="sm" onClick={() => onEditOccurrence(term, occurrence, "current")}>替换当前</Button>
+                                  </div>
                                 </div>
+                                <p className="mt-2 text-xs leading-5 text-muted-foreground">{renderTermContext(occurrence.context)}</p>
                               </div>
-                              <p className="mt-2 text-xs leading-5 text-muted-foreground">{renderTermContext(occurrence.context)}</p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )
             )}
@@ -4519,7 +4852,7 @@ function FrequentTermsPanel({
                       <div className="flex flex-wrap items-center gap-2 md:justify-end">
                         {item.segmentId ? (
                           <Button type="button" size="sm" variant="outline" onClick={() => onJumpToSegment(item.segmentId!, undefined, undefined, item.text)}>
-                            跳到那段
+                            跳到片段
                           </Button>
                         ) : null}
                         {item.segmentId ? (
@@ -4540,15 +4873,17 @@ function FrequentTermsPanel({
       )}
       {confirmAction && (
         <SimpleConfirmDialog
-          title={confirmAction.kind === "add" ? `全部加入词库` : `忽略 ${confirmAction.label}`}
+          title={confirmAction.kind === "add" ? (bulkReplacementCount > 0 ? `全部确认并改原文` : `全部确认入库`) : `忽略 ${confirmAction.label}`}
           description={
             confirmAction.kind === "add"
-              ? `把 ${confirmAction.items.length} 个${confirmAction.label}加入当前目标词库？会逐条写入词库并从待确认里移除。`
+              ? bulkReplacementCount > 0
+                ? `确认 ${confirmAction.items.length} 个${confirmAction.label}并写入当前目标词库，其中 ${bulkReplacementCount} 个会同步替换原文转写分段。已存在的词会跳过。`
+                : `确认 ${confirmAction.items.length} 个${confirmAction.label}并写入当前目标词库？已存在的词会跳过，待确认项会从列表移除。`
               : `忽略 ${confirmAction.items.length} 个${confirmAction.label}？此操作不可恢复。`
           }
           busy={bulkBusy}
           busyLabel="处理中..."
-          confirmLabel={confirmAction.kind === "add" ? "全部加入词库" : "确认忽略"}
+          confirmLabel={confirmAction.kind === "add" ? (bulkReplacementCount > 0 ? "确认并改原文" : "全部确认入库") : "确认忽略"}
           onCancel={() => setConfirmAction(null)}
           onConfirm={() => void confirmBulkAction()}
         />
@@ -4607,21 +4942,29 @@ function FrequentTermEditDialog({
   onSubmit: () => void;
 }) {
   const isDoubt = prompt.source === "doubt";
+  const isReplaceAll = prompt.source === "frequent_term" && prompt.scope === "all";
   const term = prompt.source === "frequent_term" ? prompt.term.term : prompt.term;
   const context = prompt.source === "frequent_term" ? prompt.occurrence.context : prompt.context;
+  const title = isDoubt ? "替换词组疑点" : isReplaceAll ? "全部替换高频热词" : "替换当前热词";
+  const description = isReplaceAll
+    ? `会把这个任务里所有「${term}」替换为下面的新词。`
+    : "这里只替换当前片段里标出的这一处。";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
-        <h2 className="text-lg font-semibold">{isDoubt ? "修改名词疑点" : "修改高频词"}</h2>
+        <h2 className="text-lg font-semibold">{title}</h2>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          当前要处理「{term}」。{isDoubt ? "这里会只修改当前这一段。" : "先改这一处，保存后可选择是否批量替换剩余位置。"}
+          {"当前要处理「"}
+          {term}
+          {"」。"}
+          {description}
         </p>
         <div className="mt-4 rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
           {renderTermContext(context)}
         </div>
         <label className="mt-4 block">
-          <span className="text-sm font-medium">改成</span>
+          <span className="text-sm font-medium">替换为</span>
           <textarea
             className="mt-2 min-h-24 w-full resize-y rounded-md border px-3 py-2 text-sm leading-6 outline-none focus:ring-2 focus:ring-ring"
             value={prompt.replacement}
@@ -4634,7 +4977,7 @@ function FrequentTermEditDialog({
             取消
           </Button>
           <Button type="button" disabled={busy || !prompt.replacement.trim()} onClick={onSubmit}>
-            {busy ? "保存中..." : "保存当前这一处"}
+            {busy ? "替换中..." : isReplaceAll ? "全部替换" : "替换当前"}
           </Button>
         </div>
       </div>
@@ -4686,6 +5029,48 @@ function SegmentRevisionModeDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+function JobFailureRecoveryPanel({ job, onCopyDetails }: { job: TranscriptJob; onCopyDetails: () => void }) {
+  return (
+    <section className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="destructive">转写失败</Badge>
+            <span className="text-xs text-muted-foreground">
+              {formatProviderName(job.provider)} / {formatTransportName(job.transport)}
+            </span>
+          </div>
+          <h2 className="mt-3 font-semibold text-destructive">这次转写没有完成</h2>
+          <p className="mt-2 break-words leading-6 text-muted-foreground">
+            {job.errorMessage ?? "服务没有返回具体错误。请先检查设置，再回到项目重新发起转写。"}
+          </p>
+          {job.progressMessage && job.progressMessage !== job.errorMessage ? (
+            <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{job.progressMessage}</p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-2 lg:justify-end">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/settings">
+              <Settings className="mr-2 h-4 w-4" />
+              检查设置
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to={job.projectId ? `/app/projects/${job.projectId}` : "/app"}>
+              <RotateCcw className="mr-2 h-4 w-4" />
+              回项目重试
+            </Link>
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={onCopyDetails}>
+            <Copy className="mr-2 h-4 w-4" />
+            复制诊断
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -5170,7 +5555,10 @@ function revisionToMarkdown(revision: TranscriptRevision) {
   }
   const rows = getRevisionDiffItems(revision).map((item, index) => {
     if (revision.mode === "doubts") {
-      return `## 疑点 ${index + 1}\n\n原文：${item.originalText}\n\n建议：${item.revisedText}\n\n说明：${item.note ?? "无"}\n`;
+      const term = getDoubtTerm(item);
+      const suggestedTerm = getDoubtSuggestedTerm(item);
+      const context = getDoubtContext(item, term);
+      return `## 疑点 ${index + 1}\n\n原文：${item.originalText}\n\n原词：${term || "未拆出"}\n\n建议改成：${suggestedTerm || "待确认"}\n\n上下文：${context || "无"}\n\n说明：${item.note ?? "无"}\n`;
     }
     return `## 第 ${index + 1} 段\n\n原文：${item.originalText}\n\n整理后：${item.revisedText}\n`;
   });

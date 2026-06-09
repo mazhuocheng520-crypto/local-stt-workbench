@@ -39,6 +39,8 @@ export const hotwordSourceSchema = z.enum(["common_dictionary", "selected_dictio
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 export const batchJobTypeSchema = z.enum(["upload", "transcribe", "export", "delete"]);
 export const batchJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
+export const pendingActionSchema = z.enum(["add_to_dictionary", "ignore"]);
+export const pendingActionSourceSchema = z.enum(["frequent_term", "doubt"]);
 
 export const hotwordSnapshotItemSchema = z.object({
   word: z.string(),
@@ -176,6 +178,8 @@ export const transcriptRevisionDiffItemSchema = z.object({
   segmentId: z.string().uuid(),
   originalText: z.string(),
   revisedText: z.string(),
+  term: z.string().nullable().optional(),
+  suggestedTerm: z.string().nullable().optional(),
   accepted: z.boolean().nullable(),
   kind: z.enum(["revision", "question"]).optional(),
   note: z.string().nullable().optional(),
@@ -535,6 +539,22 @@ export const frequentTermsResponseSchema = z.object({
   filteredCount: z.number().int().nonnegative().optional().default(0),
 });
 
+export const pendingReviewActionSchema = z.object({
+  id: z.string().uuid(),
+  jobId: z.string().uuid(),
+  action: pendingActionSchema,
+  source: pendingActionSourceSchema,
+  term: z.string(),
+  segmentId: z.string().uuid(),
+  dictionaryId: z.string().uuid().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const pendingReviewActionsResponseSchema = z.object({
+  items: z.array(pendingReviewActionSchema),
+});
+
 export const batchReplaceRequestSchema = z.object({
   from: z.string().min(1),
   to: z.string(),
@@ -642,6 +662,8 @@ export type MediaStatus = z.infer<typeof mediaStatusSchema>;
 export type TranscriptTransport = z.infer<typeof transcriptTransportSchema>;
 export type FrequentTerm = z.infer<typeof frequentTermSchema>;
 export type FrequentTermsResponse = z.infer<typeof frequentTermsResponseSchema>;
+export type PendingReviewAction = z.infer<typeof pendingReviewActionSchema>;
+export type PendingReviewActionsResponse = z.infer<typeof pendingReviewActionsResponseSchema>;
 export type TranscriptJobStatus = z.infer<typeof transcriptJobStatusSchema>;
 export type TranscriptChapter = z.infer<typeof transcriptChapterSchema>;
 export type TranscriptJob = z.infer<typeof transcriptJobSchema>;

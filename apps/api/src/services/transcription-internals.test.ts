@@ -54,4 +54,13 @@ describe("transcription internal helpers", () => {
     expect(__transcriptionTestInternals.normalizeTranscriptionError(new Error("Bucket not found"))).toContain("TOS");
     expect(__transcriptionTestInternals.normalizeTranscriptionError(new Error("plain error"))).toBe("plain error");
   });
+
+  it("批量替换只返回可定位的词项范围", () => {
+    expect(__transcriptionTestInternals.findReplaceRanges("玉米新品种介绍，新品种发布", "新品种")).toEqual([
+      { start: 2, end: 5 },
+      { start: 8, end: 11 },
+    ]);
+    expect(__transcriptionTestInternals.findReplaceRanges("AIGC 不是 AI", "AI")).toEqual([{ start: 8, end: 10 }]);
+    expect(__transcriptionTestInternals.findReplaceRanges("哈哈哈", "哈哈")).toEqual([{ start: 0, end: 2 }]);
+  });
 });

@@ -6,12 +6,14 @@ import { db } from "../db/client.js";
 import {
   dictEntries,
   dictionaries,
+  jobPendingActions,
   mediaFiles,
   projects,
   transcriptJobs,
   transcriptRevisions,
   transcriptSegments,
   type TranscriptJobRow,
+  type TranscriptSegmentRow,
 } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
@@ -452,10 +454,11 @@ export function batchReplaceTranscriptTerm(jobId: string, from: string, to: stri
   db.transaction((tx) => {
     for (const segment of segments) {
       const currentText = segmentText(segment);
-      if (!currentText.includes(source)) {
+      const ranges = findReplaceRanges(currentText, source);
+      if (ranges.length === 0) {
         continue;
       }
-      const nextText = currentText.split(source).join(to);
+      const nextText = applyRanges(currentText, ranges, to);
       tx.update(transcriptSegments)
         .set({
           editedText: nextText,
@@ -474,6 +477,379 @@ export function batchReplaceTranscriptTerm(jobId: string, from: string, to: stri
   });
 
   return { updatedCount: updated.length, segments: updated };
+}
+
+function findReplaceRanges(text: string, source: string) {
+  const ranges = extractNgramsWithPositions(text)
+    .filter((token) => token.term === source)
+    .map((token) => ({ start: token.start, end: token.end }));
+  if (ranges.length > 0) {
+    return nonOverlappingRanges(ranges);
+  }
+
+  if (Array.from(source).length <= 4 && !/[A-Za-z0-9]/.test(source)) {
+    return [];
+  }
+
+  return findLiteralRanges(text, source);
+}
+
+function nonOverlappingRanges(ranges: Array<{ start: number; end: number }>) {
+  const result: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  for (const range of [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    if (range.start < cursor) {
+      continue;
+    }
+    result.push(range);
+    cursor = range.end;
+  }
+  return result;
+}
+
+function findLiteralRanges(text: string, source: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let index = text.indexOf(source);
+  while (index >= 0) {
+    const end = index + source.length;
+    if (hasTextBoundary(text, index, end)) {
+      ranges.push({ start: index, end });
+    }
+    index = text.indexOf(source, Math.max(index + source.length, index + 1));
+  }
+  return ranges;
+}
+
+function hasTextBoundary(text: string, start: number, end: number) {
+  return !isWordLikeCodeUnit(text.charCodeAt(start - 1)) && !isWordLikeCodeUnit(text.charCodeAt(end));
+}
+
+function isWordLikeCodeUnit(value: number) {
+  return (
+    (value >= 48 && value <= 57) ||
+    (value >= 65 && value <= 90) ||
+    (value >= 97 && value <= 122) ||
+    (value >= 0x4e00 && value <= 0x9fff)
+  );
+}
+
+function applyRanges(text: string, ranges: Array<{ start: number; end: number }>, replacement: string) {
+  let cursor = 0;
+  let output = "";
+  for (const range of ranges) {
+    output += text.slice(cursor, range.start);
+    output += replacement;
+    cursor = range.end;
+  }
+  return output + text.slice(cursor);
+}
+
+type PendingActionInput = {
+  action: "add_to_dictionary" | "ignore" | "jump";
+  term?: string;
+  segmentId?: string;
+  dictionaryId?: string;
+  source?: "frequent_term" | "doubt";
+};
+
+type PendingTermDictionaryInput = {
+  term: string;
+  dictionaryTerm?: string;
+  replacement?: {
+    from: string;
+    to: string;
+  };
+  segmentId: string;
+  dictionaryId: string;
+  source: "frequent_term" | "doubt";
+};
+
+type PendingTermDictionaryResult = {
+  items: PendingTermDictionaryInput[];
+  created: number;
+  updated: number;
+  skipped: number;
+  updatedSegments: TranscriptSegmentRow[];
+  replacementMisses: Array<{ segmentId: string; from: string; to: string }>;
+};
+
+export function listPendingReviewActions(jobId: string) {
+  requireJobExists(jobId);
+  return db
+    .select()
+    .from(jobPendingActions)
+    .where(eq(jobPendingActions.jobId, jobId))
+    .orderBy(desc(jobPendingActions.updatedAt))
+    .all();
+}
+
+export function recordPendingReviewAction(jobId: string, input: PendingActionInput) {
+  requireJobExists(jobId);
+  if (input.action === "jump") {
+    return null;
+  }
+  const term = input.term?.trim();
+  if (!term || !input.segmentId || !input.source) {
+    throw badRequest("待确认操作缺少词、分段或来源");
+  }
+
+  const segment = db
+    .select({ id: transcriptSegments.id })
+    .from(transcriptSegments)
+    .where(and(eq(transcriptSegments.id, input.segmentId), eq(transcriptSegments.transcriptJobId, jobId)))
+    .get();
+  if (!segment) {
+    throw badRequest("待确认操作的分段不属于当前任务");
+  }
+
+  if (input.dictionaryId) {
+    const dictionary = db.select({ id: dictionaries.id }).from(dictionaries).where(eq(dictionaries.id, input.dictionaryId)).get();
+    if (!dictionary) {
+      throw badRequest("目标词库不存在");
+    }
+  }
+
+  const timestamp = nowIso();
+  const existing = db
+    .select()
+    .from(jobPendingActions)
+    .where(
+      and(
+        eq(jobPendingActions.jobId, jobId),
+        eq(jobPendingActions.source, input.source),
+        eq(jobPendingActions.term, term),
+        eq(jobPendingActions.segmentId, input.segmentId)
+      )
+    )
+    .get();
+
+  if (existing) {
+    db.update(jobPendingActions)
+      .set({
+        action: input.action,
+        dictionaryId: input.dictionaryId ?? null,
+        updatedAt: timestamp,
+      })
+      .where(eq(jobPendingActions.id, existing.id))
+      .run();
+    return db.select().from(jobPendingActions).where(eq(jobPendingActions.id, existing.id)).get();
+  }
+
+  const row = {
+    id: randomUUID(),
+    jobId,
+    action: input.action,
+    source: input.source,
+    term,
+    segmentId: input.segmentId,
+    dictionaryId: input.dictionaryId ?? null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  db.insert(jobPendingActions).values(row).run();
+  return row;
+}
+
+export function confirmPendingTermsToDictionary(jobId: string, input: PendingTermDictionaryInput[]): PendingTermDictionaryResult {
+  requireJobExists(jobId);
+  if (input.length === 0) {
+    return { items: [], created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
+  }
+
+  const items = input.map((item) => {
+    const term = item.term.trim();
+    const dictionaryTerm = (item.dictionaryTerm ?? item.term).trim();
+    validatePendingDictionaryTerm(term);
+    validatePendingDictionaryTerm(dictionaryTerm);
+    const replacement = item.replacement
+      ? {
+          from: item.replacement.from.trim(),
+          to: item.replacement.to.trim(),
+        }
+      : undefined;
+    if (replacement) {
+      validatePendingDictionaryTerm(replacement.from);
+      validatePendingDictionaryTerm(replacement.to);
+    }
+    return { ...item, term, dictionaryTerm, replacement };
+  });
+
+  ensurePendingTermSegmentsBelongToJob(jobId, items.map((item) => item.segmentId));
+  ensurePendingTermDictionariesExist(items.map((item) => item.dictionaryId));
+
+  const result: PendingTermDictionaryResult = { items: [], created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
+  const timestamp = nowIso();
+  const corrections: Array<{ segment: TranscriptSegmentRow; editedText: string }> = [];
+
+  db.transaction((tx) => {
+    for (const item of items) {
+      let segmentToUpdate: TranscriptSegmentRow | null = null;
+      let replacementText: string | null = null;
+      if (item.replacement && item.replacement.from !== item.replacement.to) {
+        const segment = tx
+          .select()
+          .from(transcriptSegments)
+          .where(and(eq(transcriptSegments.id, item.segmentId), eq(transcriptSegments.transcriptJobId, jobId)))
+          .get();
+        if (!segment) {
+          throw badRequest("待确认操作的分段不属于当前任务");
+        }
+        const currentText = segmentText(segment);
+        const nextText = replaceFirstPendingTerm(currentText, item.replacement.from, item.replacement.to);
+        if (!nextText) {
+          result.replacementMisses.push({ segmentId: item.segmentId, from: item.replacement.from, to: item.replacement.to });
+          continue;
+        }
+        if (nextText !== currentText) {
+          segmentToUpdate = segment;
+          replacementText = nextText;
+        }
+      }
+
+      const existingEntry = tx
+        .select({ id: dictEntries.id })
+        .from(dictEntries)
+        .where(and(eq(dictEntries.dictId, item.dictionaryId), eq(dictEntries.pattern, item.dictionaryTerm), eq(dictEntries.matchType, "exact")))
+        .get();
+
+      if (existingEntry) {
+        result.skipped += 1;
+      } else {
+        tx.insert(dictEntries)
+          .values({
+            id: randomUUID(),
+            dictId: item.dictionaryId,
+            pattern: item.dictionaryTerm,
+            replacement: item.dictionaryTerm,
+            matchType: "exact",
+            caseSensitive: true,
+            priority: 100,
+            enabled: true,
+            note: "来自工作台待确认",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        result.created += 1;
+      }
+
+      const existingAction = tx
+        .select({ id: jobPendingActions.id })
+        .from(jobPendingActions)
+        .where(
+          and(
+            eq(jobPendingActions.jobId, jobId),
+            eq(jobPendingActions.source, item.source),
+            eq(jobPendingActions.term, item.term),
+            eq(jobPendingActions.segmentId, item.segmentId)
+          )
+        )
+        .get();
+
+      if (existingAction) {
+        tx.update(jobPendingActions)
+          .set({
+            action: "add_to_dictionary",
+            dictionaryId: item.dictionaryId,
+            updatedAt: timestamp,
+          })
+          .where(eq(jobPendingActions.id, existingAction.id))
+          .run();
+      } else {
+        tx.insert(jobPendingActions)
+          .values({
+            id: randomUUID(),
+            jobId,
+            action: "add_to_dictionary",
+            source: item.source,
+            term: item.term,
+            segmentId: item.segmentId,
+            dictionaryId: item.dictionaryId,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+      }
+      result.items.push(item);
+
+      if (segmentToUpdate && replacementText !== null) {
+        const updatedSegment = {
+          ...segmentToUpdate,
+          editedText: replacementText,
+          edited: true,
+          updatedAt: timestamp,
+        };
+        tx.update(transcriptSegments)
+          .set({
+            editedText: replacementText,
+            edited: true,
+            updatedAt: timestamp,
+          })
+          .where(eq(transcriptSegments.id, segmentToUpdate.id))
+          .run();
+        result.updatedSegments.push(updatedSegment);
+        corrections.push({ segment: segmentToUpdate, editedText: replacementText });
+      }
+    }
+  });
+
+  for (const correction of corrections) {
+    try {
+      recordErrorCorrection(correction.segment, correction.editedText);
+    } catch (error) {
+      console.error("Failed to record pending term replacement:", error);
+    }
+  }
+
+  return result;
+}
+
+function replaceFirstPendingTerm(text: string, source: string, replacement: string) {
+  const start = text.indexOf(source);
+  if (start < 0) {
+    return null;
+  }
+  return `${text.slice(0, start)}${replacement}${text.slice(start + source.length)}`;
+}
+
+function validatePendingDictionaryTerm(term: string) {
+  const length = Array.from(term).length;
+  if (length < 1 || length > maxHotwordLength) {
+    throw badRequest(`专业词“${term}”长度必须是 1-10 个字`);
+  }
+  if (hotwordPunctuationPattern.test(term)) {
+    throw badRequest(`专业词“${term}”不能包含标点或符号`);
+  }
+}
+
+function ensurePendingTermSegmentsBelongToJob(jobId: string, segmentIds: string[]) {
+  const uniqueSegmentIds = Array.from(new Set(segmentIds));
+  if (uniqueSegmentIds.length === 0) {
+    return;
+  }
+  const rows = db
+    .select({ id: transcriptSegments.id })
+    .from(transcriptSegments)
+    .where(and(eq(transcriptSegments.transcriptJobId, jobId), inArray(transcriptSegments.id, uniqueSegmentIds)))
+    .all();
+  if (rows.length !== uniqueSegmentIds.length) {
+    throw badRequest("待确认操作的分段不属于当前任务");
+  }
+}
+
+function ensurePendingTermDictionariesExist(dictionaryIds: string[]) {
+  const uniqueDictionaryIds = Array.from(new Set(dictionaryIds));
+  if (uniqueDictionaryIds.length === 0) {
+    return;
+  }
+  const rows = db
+    .select({ id: dictionaries.id })
+    .from(dictionaries)
+    .where(inArray(dictionaries.id, uniqueDictionaryIds))
+    .all();
+  if (rows.length !== uniqueDictionaryIds.length) {
+    throw badRequest("目标词库不存在");
+  }
 }
 
 export type TranscriptExportOptions = {
@@ -1357,6 +1733,7 @@ export const __transcriptionTestInternals = {
   buildRawResultJson,
   extractNgramsWithPositions,
   filterContainedFrequentTermSubstrings,
+  findReplaceRanges,
   formatSpeakerId,
   normalizeTranscriptionError,
   parseChapters,

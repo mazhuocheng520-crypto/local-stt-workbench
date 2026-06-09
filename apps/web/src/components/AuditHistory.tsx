@@ -1,8 +1,9 @@
-import { Clock, Download, Filter, RefreshCw } from "lucide-react";
+import { AlertCircle, Clock, Download, Filter, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { exportAuditLogsCsv, getAuditLogStats, listAuditLogs, type AuditAction, type AuditLog, type EntityType } from "@/lib/api";
 import { triggerBrowserDownload } from "@/lib/download";
 import { Button } from "./ui/button";
+import { formatAuditHistoryError, formatAuditRelativeTime } from "./audit-history-helpers";
 
 const actionLabels: Record<string, string> = {
   create: "创建",
@@ -25,6 +26,11 @@ const entityTypeLabels: Record<string, string> = {
   error_correction: "错词",
   project_asset: "项目资料",
   project_term: "项目术语",
+  reference_material: "参考资料",
+  batch_job: "批量任务",
+  obsidian_config: "本地笔记配置",
+  llm_profile: "AI 配置",
+  prompt_template: "提示词模板",
   personal_memory: "个人记忆",
   settings: "设置",
 };
@@ -63,6 +69,11 @@ const entityFilterOptions: Array<{ value: "all" | EntityType; label: string }> =
   { value: "error_correction", label: "错词" },
   { value: "project_asset", label: "项目资料" },
   { value: "project_term", label: "项目术语" },
+  { value: "reference_material", label: "参考资料" },
+  { value: "batch_job", label: "批量任务" },
+  { value: "obsidian_config", label: "本地笔记配置" },
+  { value: "llm_profile", label: "AI 配置" },
+  { value: "prompt_template", label: "提示词模板" },
   { value: "personal_memory", label: "个人记忆" },
   { value: "settings", label: "设置" },
 ];
@@ -77,6 +88,9 @@ export function AuditHistory({ open, onClose }: Props) {
   const [stats, setStats] = useState<{ total: number; byAction: Record<string, number>; byEntityType: Record<string, number> } | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [logsError, setLogsError] = useState("");
+  const [statsError, setStatsError] = useState("");
+  const [exportError, setExportError] = useState("");
   const [entityFilter, setEntityFilter] = useState<"all" | EntityType>("all");
   const [actionFilter, setActionFilter] = useState<"all" | AuditAction>("all");
   const [dateFrom, setDateFrom] = useState("");
@@ -84,6 +98,7 @@ export function AuditHistory({ open, onClose }: Props) {
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
+    setLogsError("");
     try {
       const result = await listAuditLogs({
         limit: 50,
@@ -94,18 +109,19 @@ export function AuditHistory({ open, onClose }: Props) {
       });
       setLogs(result.logs);
     } catch (error) {
-      console.error("加载历史记录失败:", error);
+      setLogsError(formatAuditHistoryError(error, "操作历史加载失败，请稍后重试"));
     } finally {
       setLoading(false);
     }
   }, [actionFilter, dateFrom, dateTo, entityFilter]);
 
   const loadStats = useCallback(async () => {
+    setStatsError("");
     try {
       const result = await getAuditLogStats();
       setStats(result);
     } catch (error) {
-      console.error("加载统计失败:", error);
+      setStatsError(formatAuditHistoryError(error, "统计加载失败"));
     }
   }, []);
 
@@ -118,6 +134,7 @@ export function AuditHistory({ open, onClose }: Props) {
 
   async function handleExportCsv() {
     setExporting(true);
+    setExportError("");
     try {
       const result = await exportAuditLogsCsv({
         entityType: entityFilter === "all" ? undefined : entityFilter,
@@ -127,31 +144,10 @@ export function AuditHistory({ open, onClose }: Props) {
       });
       triggerBrowserDownload(result.blob, result.filename);
     } catch (error) {
-      console.error("导出操作历史失败:", error);
+      setExportError(formatAuditHistoryError(error, "导出操作历史失败，请稍后重试"));
     } finally {
       setExporting(false);
     }
-  }
-
-  function formatTime(isoString: string) {
-    const date = new Date(isoString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMs / 3600000);
-    const diffDays = Math.floor(diffMs / 86400000);
-
-    if (diffMins < 1) return "刚刚";
-    if (diffMins < 60) return `${diffMins} 分钟前`;
-    if (diffHours < 24) return `${diffHours} 小时前`;
-    if (diffDays < 7) return `${diffDays} 天前`;
-
-    return date.toLocaleString("zh-CN", {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
   }
 
   function formatChanges(log: AuditLog) {
@@ -254,10 +250,38 @@ export function AuditHistory({ open, onClose }: Props) {
           />
         </div>
 
+        {(statsError || exportError) && (
+          <div className="border-b border-rose-100 bg-rose-50 px-6 py-3 text-sm text-rose-700">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="space-y-1">
+                {statsError && <p>{statsError}</p>}
+                {exportError && <p>{exportError}</p>}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-y-auto max-h-[60vh] p-4">
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <div className="h-8 w-8 animate-spin rounded-full border-3 border-slate-200 border-t-slate-900" />
+            </div>
+          ) : logsError ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-1 gap-2">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-medium">操作历史加载失败</p>
+                    <p className="mt-1 text-sm leading-6 text-rose-700">{logsError}</p>
+                  </div>
+                </div>
+                <Button type="button" variant="outline" size="sm" onClick={() => void loadLogs()}>
+                  <RefreshCw className="mr-2 h-4 w-4" />
+                  重试
+                </Button>
+              </div>
             </div>
           ) : logs.length === 0 ? (
             <div className="text-center py-12 text-slate-500">
@@ -289,7 +313,7 @@ export function AuditHistory({ open, onClose }: Props) {
                     {formatChanges(log) && (
                       <p className="text-sm text-slate-500 mt-0.5">{formatChanges(log)}</p>
                     )}
-                    <p className="text-xs text-slate-400 mt-1">{formatTime(log.createdAt)}</p>
+                    <p className="text-xs text-slate-400 mt-1">{formatAuditRelativeTime(log.createdAt)}</p>
                   </div>
                 </div>
               ))}

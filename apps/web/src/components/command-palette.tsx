@@ -6,6 +6,8 @@ import {
   Cloud,
   FileText,
   FolderPlus,
+  LifeBuoy,
+  ListChecks,
   Loader2,
   Moon,
   Search,
@@ -16,6 +18,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/kbd";
+import { apiUrl } from "@/lib/api";
 import { useTheme } from "@/lib/use-theme";
 import { cn } from "@/lib/utils";
 
@@ -126,7 +129,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       }
       setLoading(true);
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}&limit=8`, {
+        const response = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(trimmed)}&limit=8`), {
           signal: abortController.signal,
         });
         if (!response.ok) {
@@ -190,6 +193,22 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         group: "操作",
         icon: <Settings className="h-4 w-4" />,
         onSelect: () => navigate("/app/settings"),
+      },
+      {
+        id: "setup",
+        title: "打开首次配置",
+        description: "按配置、建项目、上传、转写 4 步跑通第一次使用",
+        group: "操作",
+        icon: <ListChecks className="h-4 w-4" />,
+        onSelect: () => navigate("/app#setup"),
+      },
+      {
+        id: "support-diagnostics",
+        title: "打开支持诊断",
+        description: "下载诊断包、查看最近错误并发给维护者",
+        group: "操作",
+        icon: <LifeBuoy className="h-4 w-4" />,
+        onSelect: () => navigate("/app/settings#errors"),
       },
       {
         id: "theme",

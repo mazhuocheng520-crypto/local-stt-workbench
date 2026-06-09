@@ -9,6 +9,7 @@ import type {
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { cn } from "@/lib/utils";
 
 function isRevisionArticleDiff(diff: TranscriptRevision["diff"]): diff is TranscriptRevisionArticle {
@@ -496,6 +497,7 @@ export function RevisionEstimateDialog({
           <p className="font-medium">预计花费：¥{formatMoney(estimate.estimatedCost)}</p>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">费用按当前模型和 token 档位保守估算，实际费用以最终消耗为准，可能与估算略有偏差。</p>
+        <ExternalServiceDisclosure kind="ai-estimate" compact className="mt-3" />
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             取消

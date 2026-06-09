@@ -6,6 +6,7 @@ import { getProjectAudioDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { mediaFiles } from "../db/schema.js";
 import { nowIso } from "../utils/time.js";
+import { resolveRuntimeToolBinary } from "./runtime-tools.js";
 
 type RunningJob = {
   abortController: AbortController;
@@ -88,9 +89,14 @@ async function convertMedia(mediaId: string, abortController: AbortController) {
   }
 }
 
-function runFfprobe(inputPath: string, signal: AbortSignal) {
+async function runFfprobe(inputPath: string, signal: AbortSignal) {
+  const ffprobe = await resolveRuntimeToolBinary("ffprobe");
+  if (!ffprobe) {
+    throw new Error("未检测到 FFprobe。请安装 FFmpeg 或使用包含 FFmpeg 的桌面安装包");
+  }
+
   return new Promise<number>((resolve, reject) => {
-    const child = spawn("ffprobe", buildFfprobeArgs(inputPath), { signal });
+    const child = spawn(ffprobe, buildFfprobeArgs(inputPath), { signal, windowsHide: true });
 
     let stdout = "";
     let stderr = "";
@@ -122,9 +128,14 @@ function runFfprobe(inputPath: string, signal: AbortSignal) {
   });
 }
 
-function runFfmpeg(inputPath: string, outputPath: string, signal: AbortSignal) {
+async function runFfmpeg(inputPath: string, outputPath: string, signal: AbortSignal) {
+  const ffmpeg = await resolveRuntimeToolBinary("ffmpeg");
+  if (!ffmpeg) {
+    throw new Error("未检测到 FFmpeg。请安装 FFmpeg 或使用包含 FFmpeg 的桌面安装包");
+  }
+
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("ffmpeg", buildFfmpegArgs(inputPath, outputPath), { signal });
+    const child = spawn(ffmpeg, buildFfmpegArgs(inputPath, outputPath), { signal, windowsHide: true });
 
     let stderr = "";
 

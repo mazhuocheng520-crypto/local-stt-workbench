@@ -1,7 +1,7 @@
 {
   "name": "@local-stt/web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
@@ -27,7 +27,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-i18next": "^17.0.8",
-    "react-router-dom": "^6.30.1",
+    "react-router-dom": "^6.30.4",
     "tailwind-merge": "^2.6.0",
     "wavesurfer.js": "^7.12.7",
     "zustand": "^5.0.8"

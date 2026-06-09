@@ -9,7 +9,7 @@
 
 听课记是一个本地优先的音视频转写、校对和笔记整理工作台。它在你的电脑里管理项目、上传录音或视频、转成 MP3、调用豆包语音识别生成逐字稿，再让你边听边改、导出笔记格式，或同步到 Obsidian 本地笔记文件夹。
 
-![听课记首页桌面截图](artifacts/m6-home-desktop.png)
+![听课记校对工作台截图](docs/screenshots/workbench.png)
 
 ## 适合谁
 
@@ -94,9 +94,14 @@ pnpm test
 pnpm test:coverage
 pnpm build
 pnpm docs:build
+pnpm docs:screenshots
 pnpm e2e
+pnpm smoke:api
 pnpm verify
+pnpm verify:full
 ```
+
+`pnpm verify` 是日常开发检查；发布或交付前请跑 `pnpm verify:full`，它会额外覆盖文档构建、浏览器冒烟、临时数据库 API 健康检查和依赖审计。`pnpm smoke:api` 使用临时 `DATA_DIR`，不会读写仓库里的 `data/app.db`。
 
 数据工具：
 
@@ -136,14 +141,19 @@ scripts/     备份、恢复、完整性检查、迁移和验收脚本
 
 ## 截图和 DEMO
 
-当前已放入首页桌面截图。更多截图整理和 DEMO GIF 录制步骤见 [docs/SCREENSHOTS_TODO.md](docs/SCREENSHOTS_TODO.md)。
+当前已放入 3 张可追踪截图，后续可运行 `pnpm docs:screenshots` 重新生成。DEMO GIF 录制步骤见 [docs/SCREENSHOTS_TODO.md](docs/SCREENSHOTS_TODO.md)。
+
+![设置页截图](docs/screenshots/settings.png)
+
+![项目详情截图](docs/screenshots/project-detail.png)
+
+![校对工作台截图](docs/screenshots/workbench.png)
 
 ## 已知局限
 
 - 当前仍是单机版，不提供账号体系和多人协作。
 - Tauri 只完成开发壳试水，未发布 Windows/macOS 安装包。
 - 图片参考资料当前标记为暂不提词，OCR 接入仍需后续单独做。
-- `@volcengine/tos-sdk` 的传递依赖存在安全审计告警，后续需要跟进上游 SDK。
 
 完整列表见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)。
 

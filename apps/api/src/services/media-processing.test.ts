@@ -11,6 +11,10 @@ vi.mock("../config/paths.js", () => ({
   getProjectAudioDir: (projectId: string) => `C:/tmp/audio/${projectId}`,
 }));
 
+vi.mock("./runtime-tools.js", () => ({
+  resolveRuntimeToolBinary: vi.fn((tool: string) => Promise.resolve(tool)),
+}));
+
 vi.mock("../db/client.js", () => {
   const createSelectBuilder = () => {
     const builder: Record<string, unknown> = {};

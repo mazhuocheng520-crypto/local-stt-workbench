@@ -60,7 +60,9 @@ describe("revision prompt construction", () => {
     expect(doubts).toContain("在处理改写或总结之前");
     expect(doubts).toContain("地址：街道、城市、邮编");
     expect(doubts).toContain("产品名称 / 品牌名称");
-    expect(doubts).toContain("不要自行假设正确写法");
+    expect(doubts).toContain("term 只能放 2-10 个字的原词/词组");
+    expect(doubts).toContain("suggestedTerm 只能放建议改成的词组");
+    expect(doubts).toContain("系统自动入库");
     expect(doubts).toContain("metadata.completeCheck");
 
     const summary = revisionPromptTestUtils.buildSystemPrompt("summary", "openai", null, "segments");
@@ -88,8 +90,45 @@ describe("revision prompt construction", () => {
       schema: {
         type: "object",
         required: ["items", "metadata"],
+        properties: {
+          items: {
+            items: {
+              required: ["segmentId", "term", "suggestedTerm", "revisedText", "note"],
+            },
+          },
+        },
       },
     });
+  });
+
+  it("keeps doubts as term-first items instead of sentence-only suggestions", () => {
+    const segmentId = randomUUID();
+    const items = revisionPromptTestUtils.parseRevisionResponse(
+      JSON.stringify({
+        items: [
+          {
+            segmentId,
+            term: "状元398",
+            suggestedTerm: "状元 398",
+            revisedText: "今天讲状元398的种植表现。",
+            note: "疑似作物品种，需要确认。",
+          },
+        ],
+        metadata: { completeCheck: true, uncoveredReason: null },
+      }),
+      "doubts"
+    );
+
+    expect(items).toEqual([
+      {
+        segmentId,
+        term: "状元398",
+        suggestedTerm: "状元 398",
+        revisedText: "今天讲状元398的种植表现。",
+        kind: "question",
+        note: "疑似作物品种，需要确认。",
+      },
+    ]);
   });
 
   it("merges summaries without corrupted prefix text", () => {

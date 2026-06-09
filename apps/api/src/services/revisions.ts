@@ -35,6 +35,8 @@ export type RevisionDiffItem = {
   segmentId: string;
   originalText: string;
   revisedText: string;
+  term?: string | null;
+  suggestedTerm?: string | null;
   accepted: boolean | null;
   kind?: "revision" | "question";
   note?: string | null;
@@ -1543,7 +1545,9 @@ function parseTextRevisionResponse(content: string, input: ReviseBatchInput): Re
       diff.push({
         segmentId: segment.id,
         originalText: segment.text,
-        revisedText: item.revisedText || segment.text,
+        revisedText: item.revisedText || item.term || segment.text,
+        term: item.term ?? null,
+        suggestedTerm: item.suggestedTerm ?? null,
         accepted: null,
         kind: "question",
         note: item.note ?? "AI 标记此处需要人工确认",
@@ -2533,13 +2537,18 @@ const revisionPromptTemplates = {
   polish_fluent: polishedPrompt,
   summary_outline: summaryPrompt,
   mark_doubts: [
-    "你是专业的录音转写名词核对助手。在处理改写或总结之前，请先主动核对以下内容，并以列表形式让用户确认。",
+    "你是专业的录音转写术语/固定词组核对助手。在处理改写或总结之前，请先主动核对以下内容，并以列表形式让用户确认。",
     "- 地址：街道、城市、邮编、门店、地块、区域名称",
     "- 人名：中文、英文或其他语言姓名、老师/学员称呼",
     "- 产品名称 / 品牌名称 / 公司名称 / 型号 / 作物品种",
-    "- 无法确认含义的词汇或缩写",
+    "- 无法确认含义的词汇、固定词组或缩写",
     "- 你认为可能有误、听错或表达奇怪的词组",
-    "不要直接修改原稿，不要自行假设正确写法；只输出需要人工确认的原词、上下文和原因。",
+    "每条只核对一个最小术语或固定词组：term 只能放 2-10 个字的原词/词组，不要把整句放进 term。",
+    "suggestedTerm 只能放建议改成的词组；如果没有明确建议改成什么词，就不要输出这一条。",
+    "已经明显是正确专名、品牌、产品名或固定术语的，不要作为待核对项输出；它们会由系统自动入库。",
+    "不是术语/固定词组的口语片段、半句话、普通动词短语、普通表达，不要输出。",
+    "revisedText 只放包含该 term 的原文短句或上下文，方便用户回看；不要直接修改原稿，suggestedTerm 只是给用户确认的建议。",
+    "如果只能定位到整句、无法拆出具体术语/词组，不要输出这一条。",
     "没有疑点时 items 输出空数组。",
   ].join("\n"),
 } as const;
@@ -2645,7 +2654,7 @@ function buildSystemPrompt(
       "模式：疑点标注。",
       revisionPromptTemplates.mark_doubts,
       "不要直接修改原稿。没有疑点时 items 输出空数组。",
-      "输出格式：输出严格的 JSON object：{\"items\":[{\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}],\"metadata\":{\"completeCheck\":true,\"uncoveredReason\":null}}。",
+      "输出格式：输出严格的 JSON object：{\"items\":[{\"segmentId\":\"原 segmentId\",\"term\":\"原词或原词组\",\"suggestedTerm\":\"建议改成的词组\",\"revisedText\":\"包含原词组的原文短句\",\"note\":\"为什么建议这样改\"}],\"metadata\":{\"completeCheck\":true,\"uncoveredReason\":null}}。",
       "metadata.completeCheck 表示本批是否已完整核对；如果某些段落信息太短、格式破碎或无法判断，completeCheck=false，并在 uncoveredReason 里说明未覆盖原因。",
       absoluteForbiddenBlock,
     ].filter(Boolean).join("\n\n");
@@ -2728,10 +2737,12 @@ function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">, outputFormat
               additionalProperties: false,
               properties: {
                 segmentId: { type: "string" },
+                term: { type: "string" },
+                suggestedTerm: { type: "string" },
                 revisedText: { type: "string" },
                 note: { type: "string" },
               },
-              required: ["segmentId", "revisedText", "note"],
+              required: ["segmentId", "term", "suggestedTerm", "revisedText", "note"],
             },
           },
           metadata: {
@@ -2850,6 +2861,8 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       }
       const record = item as Record<string, unknown>;
       const segmentId = record.segmentId;
+      const term = record.term;
+      const suggestedTerm = record.suggestedTerm;
       const revisedText = record.revisedText;
       const note = record.note;
       if (typeof segmentId !== "string" || typeof revisedText !== "string") {
@@ -2858,12 +2871,14 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       return {
         segmentId,
         revisedText,
+        term: typeof term === "string" ? term : null,
+        suggestedTerm: typeof suggestedTerm === "string" ? suggestedTerm : null,
         kind: mode === "doubts" ? ("question" as const) : ("revision" as const),
         note: typeof note === "string" ? note : null,
       };
     })
     .filter(
-      (item): item is { segmentId: string; revisedText: string; kind: "revision" | "question"; note: string | null } =>
+      (item): item is { segmentId: string; revisedText: string; term: string | null; suggestedTerm: string | null; kind: "revision" | "question"; note: string | null } =>
         Boolean(item)
     );
 }

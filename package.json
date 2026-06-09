@@ -1,6 +1,6 @@
 {
   "name": "local-stt-workbench",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "private": true,
   "packageManager": "pnpm@10.12.1",
   "engines": {
@@ -10,39 +10,63 @@
     "dev": "node -e \"const major=parseInt(process.versions.node.split('.')[0]); if (major !== 20) { console.error('\\n❌ 需要 Node 20.x，当前 '+process.versions.node+'\\n用 nvm use 20.18.1 切换后重试\\n'); process.exit(1); }\" && concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web dev\" \"pnpm --filter @local-stt/api dev\"",
     "dev:docker": "concurrently -k -n web,api -c cyan,magenta \"pnpm --filter @local-stt/web exec vite --host 0.0.0.0 --port 5173\" \"pnpm --filter @local-stt/api dev\"",
     "build": "pnpm --filter @local-stt/shared build && pnpm --filter @local-stt/api build && pnpm --filter @local-stt/web build",
+    "build:desktop-api-payload": "tsx scripts/build-desktop-api-payload.ts",
+    "fetch:ffmpeg": "tsx scripts/fetch-ffmpeg.ts",
+    "fetch:yt-dlp": "tsx scripts/fetch-yt-dlp.ts",
     "desktop:build": "pnpm --filter @local-stt/desktop build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @local-stt/shared build && pnpm -r typecheck",
     "lint": "pnpm --filter @local-stt/web lint",
-    "test": "pnpm -r test",
+    "test": "pnpm --filter @local-stt/shared build && pnpm -r test",
     "test:watch": "pnpm -r test:watch",
     "test:coverage": "pnpm -r test:coverage",
     "docs:dev": "pnpm --filter @local-stt/docs-site docs:dev",
     "docs:build": "pnpm --filter @local-stt/docs-site docs:build",
+    "docs:screenshots": "tsx scripts/capture-doc-screenshots.ts",
     "e2e": "playwright test",
     "e2e:flow": "tsx scripts/e2e-flow.ts",
     "acceptance:ai-self-check": "node scripts/acceptance-ai-self-check-ui.mjs",
+    "smoke:api": "tsx scripts/smoke-api-health.ts",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "verify:full": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm docs:build && pnpm e2e && pnpm smoke:api && pnpm audit",
+    "quality:gate": "tsx scripts/quality-gate.ts",
+    "quality:gate:full": "tsx scripts/quality-gate.ts --full",
+    "quality:gate:release": "tsx scripts/quality-gate.ts --release",
+    "release:artifacts": "tsx scripts/prepare-release-artifacts.ts",
     "backup": "tsx scripts/backup.ts",
     "restore": "tsx scripts/restore.ts",
     "migrate:data-dir": "tsx scripts/migrate-data-dir.ts",
     "check-integrity": "tsx scripts/check-integrity.ts",
     "benchmark": "tsx scripts/benchmark.ts",
     "stability:check": "tsx scripts/stability-check.ts",
-    "release": "tsx scripts/release.ts",
+    "check:runtime-compliance": "tsx scripts/check-runtime-compliance.ts",
+    "check:distribution": "tsx scripts/check-distribution.ts",
+    "check:installer-smoke": "tsx scripts/check-installer-smoke.ts",
+    "check:upgrade-smoke": "tsx scripts/check-upgrade-smoke.ts",
+    "check:windows-signing": "tsx scripts/check-windows-signing.ts",
+    "check:release-draft-artifacts": "tsx scripts/check-release-draft-artifacts.ts",
+    "release": "tsx scripts/quality-gate.ts --release",
     "prepare": "simple-git-hooks"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm typecheck && pnpm lint",
     "pre-push": "pnpm typecheck && pnpm lint && pnpm test"
   },
+  "pnpm": {
+    "overrides": {
+      "@volcengine/tos-sdk>axios": "0.32.0",
+      "axios-adapter-uniapp>axios": "0.32.0",
+      "@esbuild-kit/core-utils>esbuild": "0.25.12",
+      "vitepress>vite": "6.4.2"
+    }
+  },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
-    "@vitest/coverage-v8": "^4.1.7",
+    "@vitest/coverage-v8": "^4.1.8",
     "concurrently": "^9.2.1",
     "dotenv": "^16.6.1",
     "simple-git-hooks": "^2.13.1",
-    "tsx": "^4.22.0",
+    "tsx": "^4.22.4",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.7"
+    "vitest": "^4.1.8"
   }
 }

@@ -26,7 +26,7 @@ describe("url-import helpers", () => {
     spawnMock.mockReset();
   });
 
-  it("识别常见平台，并把其他 http(s) 链接交给 yt-dlp 通用兜底", () => {
+  it("识别常见平台，并默认拒绝未知 http(s) 链接", () => {
     expect(detectImportUrlPlatform("https://www.youtube.com/watch?v=test")).toBe("youtube");
     expect(detectImportUrlPlatform("https://youtu.be/test")).toBe("youtube");
     expect(detectImportUrlPlatform("https://www.bilibili.com/video/BV123")).toBe("bilibili");
@@ -38,14 +38,30 @@ describe("url-import helpers", () => {
     expect(detectImportUrlPlatform("https://www.ximalaya.com/sound/test")).toBe("ximalaya");
     expect(detectImportUrlPlatform("https://www.zhihu.com/zvideo/test")).toBe("zhihu");
     expect(detectImportUrlPlatform("https://zhi.hu/test")).toBe("zhihu");
-    expect(detectImportUrlPlatform("https://example.com/video")).toBe("generic");
+    expect(detectImportUrlPlatform("https://example.com/video")).toBeNull();
+    expect(detectImportUrlPlatform("https://youtube.com.evil.test/watch?v=test")).toBeNull();
     expect(detectImportUrlPlatform("not-a-url")).toBeNull();
+  });
+
+  it("显式启用后才允许 generic URL", () => {
+    process.env.URL_IMPORT_ALLOW_GENERIC = "true";
+    try {
+      expect(detectImportUrlPlatform("https://example.com/video")).toBe("generic");
+    } finally {
+      delete process.env.URL_IMPORT_ALLOW_GENERIC;
+    }
   });
 
   it("规范化导入链接时去掉 hash 并拒绝非 HTTP 协议", () => {
     expect(normalizeImportUrl(" https://youtu.be/test#section ")).toBe("https://youtu.be/test");
     expect(() => normalizeImportUrl("not-a-url")).toThrow("请输入有效链接");
     expect(() => normalizeImportUrl("ftp://example.com/file.mp3")).toThrow();
+  });
+
+  it("拒绝本机和内网地址", async () => {
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://127.0.0.1:5174/api/health")).rejects.toThrow("内网地址");
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://[::1]/")).rejects.toThrow("内网地址");
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://192.168.1.10/video.mp3")).rejects.toThrow("内网地址");
   });
 
   it("构造 yt-dlp 下载参数并带上浏览器 cookies", () => {
