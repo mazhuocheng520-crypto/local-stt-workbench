@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  confirmPendingTermsToDictionary,
   createTranscriptJob,
   exportTranscriptHighlights,
   exportTranscriptJob,
@@ -9,6 +10,8 @@ import {
   getJob,
   getJobSegments,
   getMarkedSegments,
+  listPendingReviewActions,
+  recordPendingReviewAction,
   updateTranscriptSegmentMark,
   updateTranscriptSegment,
 } from "../services/transcription.js";
@@ -82,6 +85,24 @@ const pendingActionBodySchema = z.object({
   segmentId: z.string().uuid().optional(),
   dictionaryId: z.string().uuid().optional(),
   source: z.enum(["frequent_term", "doubt"]).optional(),
+});
+
+const confirmPendingTermItemSchema = z.object({
+  term: z.string().trim().min(1).max(500),
+  dictionaryTerm: z.string().trim().min(1).max(500).optional(),
+  replacement: z
+    .object({
+      from: z.string().trim().min(1).max(500),
+      to: z.string().trim().min(1).max(500),
+    })
+    .optional(),
+  segmentId: z.string().uuid(),
+  dictionaryId: z.string().uuid(),
+  source: z.enum(["frequent_term", "doubt"]),
+});
+
+const confirmPendingTermsBodySchema = z.object({
+  items: z.array(confirmPendingTermItemSchema).min(1).max(200),
 });
 
 export async function registerTranscriptionRoutes(app: FastifyInstance) {
@@ -195,9 +216,15 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
       .send(result.content);
   });
 
+  app.get("/api/jobs/:id/pending-actions", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    return { items: listPendingReviewActions(params.id) };
+  });
+
   app.post("/api/jobs/:id/pending-actions", async (request, reply) => {
     const params = idParamsSchema.parse(request.params);
     const body = pendingActionBodySchema.parse(request.body);
+    const result = recordPendingReviewAction(params.id, body);
     createAuditLog({
       action: "update",
       entityType: "transcript",
@@ -210,6 +237,25 @@ export async function registerTranscriptionRoutes(app: FastifyInstance) {
         dictionaryId: body.dictionaryId,
       },
     });
-    return reply.send({ ok: true });
+    return reply.send({ ok: true, item: result });
+  });
+
+  app.post("/api/jobs/:id/pending-actions/confirm-to-dictionary", async (request) => {
+    const params = idParamsSchema.parse(request.params);
+    const body = confirmPendingTermsBodySchema.parse(request.body);
+    const result = confirmPendingTermsToDictionary(params.id, body.items);
+    createAuditLog({
+      action: "import",
+      entityType: "transcript",
+      entityId: params.id,
+      changes: {
+        pendingAction: "add_to_dictionary",
+        total: result.items.length,
+        created: result.created,
+        skipped: result.skipped,
+        dictionaryIds: Array.from(new Set(result.items.map((item) => item.dictionaryId))),
+      },
+    });
+    return result;
   });
 }

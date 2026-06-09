@@ -10,6 +10,7 @@ import {
   Cloud,
   FileText,
   FolderOpen,
+  LifeBuoy,
   ListChecks,
   Menu,
   Plus,
@@ -150,11 +151,19 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
       <div className={cn("space-y-2 border-t border-border p-3", collapsed && "px-2")}>
         <SidebarMenuLink
           collapsed={collapsed}
-          active={location.pathname.startsWith("/app/settings")}
+          active={location.pathname.startsWith("/app/settings") && location.hash !== "#errors"}
           to="/app/settings"
           onNavigate={onNavigate}
           title={t("nav.settings")}
           icon={<Settings className="h-4 w-4" />}
+        />
+        <SidebarMenuLink
+          collapsed={collapsed}
+          active={location.pathname.startsWith("/app/settings") && location.hash === "#errors"}
+          to="/app/settings#errors"
+          onNavigate={onNavigate}
+          title="支持诊断"
+          icon={<LifeBuoy className="h-4 w-4" />}
         />
         <SidebarMenuLink
           collapsed={collapsed}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Bell, CheckCircle2, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, ClipboardList, Database, Eye, EyeOff, FileDown, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
 import type { LlmProfile, LlmProviderKind, PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
@@ -23,6 +23,7 @@ import {
   type BrowserNotificationPermission,
   type RevisionNotificationPreference,
 } from "@/lib/notification";
+import { triggerBrowserDownload } from "@/lib/download";
 import {
   clearErrorReports,
   authorizeOpenAIOAuth,
@@ -32,6 +33,7 @@ import {
   deletePromptTemplate,
   disconnectOpenAIOAuth,
   duplicatePromptTemplate,
+  getHealth,
   getMetrics,
   getOpenAIOAuthStatus,
   getSettings,
@@ -54,6 +56,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
+import { buildSettingsDiagnosticFilename, buildSettingsDiagnosticText } from "./settings-diagnostics";
 import { appTitle, appVersion, useDocumentTitle } from "./_shared";
 
 type SettingField = {
@@ -322,6 +325,7 @@ export function SettingsPage() {
   const { toast } = useToast();
   const displayMode = useDisplayMode();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
   const llmProfilesQuery = useQuery({ queryKey: ["llm-profiles"], queryFn: listLlmProfiles });
   const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
@@ -358,6 +362,34 @@ export function SettingsPage() {
       setForm(settingsQuery.data.settings);
     }
   }, [settingsQuery.data]);
+
+  useEffect(() => {
+    if (!settingsQuery.isSuccess) {
+      return;
+    }
+
+    const scrollToCurrentHash = () => {
+      const rawHash = window.location.hash.slice(1);
+      if (!rawHash) {
+        return;
+      }
+
+      let targetId = rawHash;
+      try {
+        targetId = decodeURIComponent(rawHash);
+      } catch {
+        targetId = rawHash;
+      }
+
+      window.requestAnimationFrame(() => {
+        document.getElementById(targetId)?.scrollIntoView({ block: "start" });
+      });
+    };
+
+    scrollToCurrentHash();
+    window.addEventListener("hashchange", scrollToCurrentHash);
+    return () => window.removeEventListener("hashchange", scrollToCurrentHash);
+  }, [settingsQuery.isSuccess]);
 
   const saveMutation = useMutation({
     mutationFn: () => saveSettings(form),
@@ -512,6 +544,57 @@ export function SettingsPage() {
     onError: (error) => toast(toErrorToast(error, "清空最近错误失败")),
   });
 
+  const buildDiagnostics = async () => {
+    const [healthResult, metricsResult, settingsResult, errorReportsResult, profilesResult] = await Promise.allSettled([
+      healthQuery.refetch(),
+      metricsQuery.refetch(),
+      settingsQuery.refetch(),
+      errorReportsQuery.refetch(),
+      llmProfilesQuery.refetch(),
+    ]);
+    const generatedAt = new Date().toISOString();
+    const diagnostic = buildSettingsDiagnosticText({
+      appVersion,
+      generatedAt,
+      url: window.location.href,
+      userAgent: navigator.userAgent,
+      health: queryData(healthResult, healthQuery.data),
+      healthError: queryError(healthResult, healthQuery.error),
+      metrics: queryData(metricsResult, metricsQuery.data),
+      metricsError: queryError(metricsResult, metricsQuery.error),
+      settings: queryData(settingsResult, settingsQuery.data)?.settings ?? settingsQuery.data?.settings ?? null,
+      settingsError: queryError(settingsResult, settingsQuery.error),
+      errorReports: queryData(errorReportsResult, errorReportsQuery.data),
+      errorReportsError: queryError(errorReportsResult, errorReportsQuery.error),
+      llmProfiles: queryData(profilesResult, llmProfilesQuery.data),
+      llmProfilesError: queryError(profilesResult, llmProfilesQuery.error),
+    });
+    return { diagnostic, generatedAt };
+  };
+
+  const copyDiagnostics = async () => {
+    const { diagnostic } = await buildDiagnostics();
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("当前浏览器不支持复制到剪贴板");
+      }
+      await navigator.clipboard.writeText(diagnostic);
+      toast({ tone: "success", message: "已复制诊断信息，敏感密钥已脱敏" });
+    } catch {
+      toast({ tone: "error", message: "复制诊断失败，请在浏览器允许剪贴板权限后重试" });
+    }
+  };
+
+  const downloadDiagnostics = async () => {
+    try {
+      const { diagnostic, generatedAt } = await buildDiagnostics();
+      triggerBrowserDownload(new Blob([diagnostic], { type: "text/plain;charset=utf-8" }), buildSettingsDiagnosticFilename(generatedAt));
+      toast({ tone: "success", message: "已下载诊断包，敏感密钥已脱敏" });
+    } catch {
+      toast({ tone: "error", message: "下载诊断包失败，请稍后重试" });
+    }
+  };
+
   return (
     <div className="min-w-0 space-y-6 overflow-x-hidden animate-fade-in">
       <PageHeader
@@ -519,9 +602,19 @@ export function SettingsPage() {
         title="设置"
         description="连接你的语音识别、火山云盘和 AI 服务。敏感字段只保存在本机数据库里。"
         actions={
-          <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? "正在保存..." : "保存设置"}
-          </Button>
+          <>
+            <Button type="button" variant="outline" onClick={() => void downloadDiagnostics()}>
+              <FileDown className="h-4 w-4" />
+              下载诊断包
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void copyDiagnostics()}>
+              <ClipboardList className="h-4 w-4" />
+              复制诊断
+            </Button>
+            <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "正在保存..." : "保存设置"}
+            </Button>
+          </>
         }
       />
 
@@ -1200,6 +1293,14 @@ function OpenAIOAuthSection() {
       )}
     </>
   );
+}
+
+function queryData<T>(result: PromiseSettledResult<{ data: T | undefined }>, current: T | undefined): T | undefined {
+  return result.status === "fulfilled" ? result.value.data ?? current : current;
+}
+
+function queryError(result: PromiseSettledResult<{ error: unknown }>, current: unknown): unknown {
+  return result.status === "fulfilled" ? result.value.error ?? current : result.reason;
 }
 
 function LlmSettingsSection({

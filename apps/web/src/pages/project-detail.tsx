@@ -17,6 +17,7 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
+import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { SimpleConfirmDialog } from "@/components/shared-dialogs";
@@ -31,6 +32,7 @@ import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
 import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import {
+  apiUrl,
   bulkProjectTermsToDictionary,
   createBatchJob,
   createProjectTerms,
@@ -1546,6 +1548,7 @@ function MediaUploadArea({
       <h2 className="mt-4 text-lg font-medium">上传音视频文件</h2>
       <p className="mt-2 text-sm text-muted-foreground">支持 MP4、MOV、MKV、MP3、WAV、M4A，单文件上限 2GB。</p>
       <p className="mt-1 text-xs text-muted-foreground">大文件上传时请保持本页打开，进度条完成前不要刷新页面。</p>
+      <ExternalServiceDisclosure kind="media-ingest" className="mx-auto mt-4 max-w-2xl" />
       <div className="mt-5 flex flex-wrap justify-center gap-2">
         <Button type="button" disabled={disabled || importBusy} onClick={() => inputRef.current?.click()}>
           {disabled ? "正在上传..." : "本地上传"}
@@ -1894,6 +1897,7 @@ function ReferenceTranscribeCard({
           热词
         </Button>
       </div>
+      <ExternalServiceDisclosure kind="transcription" compact className="mt-3" />
       {open && (
         <div className="mt-3 border-t pt-3">
           <ReferenceDictionarySelector
@@ -1969,6 +1973,7 @@ function ReferenceTranscribeDialog({
             onSelectedIdsChange={onSelectedIdsChange}
           />
         </div>
+        <ExternalServiceDisclosure kind="transcription" className="mt-4" />
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
             取消
@@ -2120,7 +2125,7 @@ function MiniAudioPlayer({ mediaId }: { mediaId: string }) {
 
   return (
     <div className="border-t bg-muted/40 px-5 py-4">
-      <audio ref={audioRef} src={`/api/media/${mediaId}/file`} preload="metadata" />
+      <audio ref={audioRef} src={apiUrl(`/api/media/${mediaId}/file`)} preload="metadata" />
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
         <Button type="button" size="icon" variant="outline" onClick={toggle} aria-label={playing ? "暂停" : "播放"}>
           {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}

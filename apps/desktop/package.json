@@ -1,12 +1,12 @@
 {
   "name": "@local-stt/desktop",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "pnpm --dir ../.. build:desktop-api-payload && tauri build",
     "typecheck": "echo \"desktop shell has no TypeScript sources\"",
     "test": "echo \"desktop shell has no tests\"",
     "test:coverage": "echo \"desktop shell has no coverage\""

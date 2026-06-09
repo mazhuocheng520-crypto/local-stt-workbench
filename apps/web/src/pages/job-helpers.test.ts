@@ -174,17 +174,17 @@ describe("job page helpers", () => {
 
   it("builds guidance for missing precheck", () => {
     expect(buildPrecheckGuidance(false, 0)).toEqual({
-      title: "名词核对还没完成",
-      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名等。预计 30-60 秒。",
-      primaryLabel: "先核对名词",
+      title: "词组核对还没完成",
+      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名、固定术语等。预计 30-60 秒。",
+      primaryLabel: "先核对词组",
       primaryAction: "start_precheck",
     });
   });
 
   it("builds guidance for pending precheck items", () => {
     expect(buildPrecheckGuidance(true, 3)).toEqual({
-      title: "名词核对还没完成",
-      description: "还有 3 个待确认项没处理，建议先「加入词库」或「忽略」，再开始整理。",
+      title: "词组核对还没完成",
+      description: "还有 3 个待确认项没处理，建议先「确认入库」「替换」或「忽略」，再开始整理。",
       primaryLabel: "去处理疑点",
       primaryAction: "open_pending",
     });
@@ -192,7 +192,7 @@ describe("job page helpers", () => {
 
   it("builds guidance for completed precheck", () => {
     expect(buildPrecheckGuidance(true, 0)).toEqual({
-      title: "名词核对已完成",
+      title: "词组核对已完成",
       description: "当前没有待确认项，可以开始整理。",
       primaryLabel: "查看待确认",
       primaryAction: "open_pending",

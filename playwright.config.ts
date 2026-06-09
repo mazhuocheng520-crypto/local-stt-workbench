@@ -9,7 +9,8 @@ export default defineConfig({
   expect: {
     timeout: 8_000,
   },
-  fullyParallel: true,
+  fullyParallel: false,
+  workers: 1,
   reporter: [["list"], ["html", { outputFolder: "output/playwright-report", open: "never" }]],
   use: {
     baseURL: e2eBaseUrl,

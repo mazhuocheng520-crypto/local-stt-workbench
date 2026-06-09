@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
+import { apiUrl, cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useDocumentTitle } from "./_shared";
 
@@ -123,7 +123,7 @@ export function BatchJobsPage() {
                   <div className="flex flex-wrap justify-start gap-2 md:justify-end">
                     {job.type === "export" && payload.result && (
                       <Button asChild type="button" size="sm">
-                        <a href={`/api/batch-jobs/${job.id}/download`} download>
+                        <a href={apiUrl(`/api/batch-jobs/${job.id}/download`)} download>
                           下载 zip
                         </a>
                       </Button>

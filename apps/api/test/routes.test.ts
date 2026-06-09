@@ -49,6 +49,14 @@ describe("api routes", () => {
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, service: "api", db: "ok" });
 
+    const tauriHealth = await app.inject({
+      method: "GET",
+      url: "/api/health",
+      headers: { origin: "http://tauri.localhost" },
+    });
+    expect(tauriHealth.statusCode).toBe(200);
+    expect(tauriHealth.headers["access-control-allow-origin"]).toBe("http://tauri.localhost");
+
     const createProject = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -350,6 +358,110 @@ describe("api routes", () => {
     expect(frequentTerms.json()).toMatchObject({ classifiedBy: "fallback" });
     expect(Array.isArray(frequentTerms.json<{ items: unknown[] }>().items)).toBe(true);
 
+    const emptyPendingActions = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/pending-actions` });
+    expect(emptyPendingActions.statusCode).toBe(200);
+    expect(emptyPendingActions.json()).toEqual({ items: [] });
+
+    const invalidPendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "ignore", source: "frequent_term", term: "invalid", segmentId: "missing-segment" },
+    });
+    expect(invalidPendingAction.statusCode).toBe(400);
+
+    const ignorePendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "ignore", source: "frequent_term", term: "新品种", segmentId: ids.segmentId },
+    });
+    expect(ignorePendingAction.statusCode).toBe(200);
+
+    const confirmPendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "add_to_dictionary", source: "frequent_term", term: "新品种", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId },
+    });
+    expect(confirmPendingAction.statusCode).toBe(200);
+
+    const confirmPendingToDictionary = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [{ source: "doubt", term: "入库词", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId }],
+      },
+    });
+    expect(confirmPendingToDictionary.statusCode).toBe(200);
+    expect(confirmPendingToDictionary.json()).toMatchObject({ created: 1, skipped: 0 });
+
+    const confirmPendingToDictionaryAgain = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [{ source: "doubt", term: "入库词", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId }],
+      },
+    });
+    expect(confirmPendingToDictionaryAgain.statusCode).toBe(200);
+    expect(confirmPendingToDictionaryAgain.json()).toMatchObject({ created: 0, skipped: 1 });
+
+    const confirmPendingWithReplacement = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [
+          {
+            source: "doubt",
+            term: "玉米",
+            dictionaryTerm: "甜玉米",
+            segmentId: ids.segmentId,
+            dictionaryId: ids.dictionaryId,
+            replacement: { from: "玉米", to: "甜玉米" },
+          },
+        ],
+      },
+    });
+    expect(confirmPendingWithReplacement.statusCode).toBe(200);
+    expect(confirmPendingWithReplacement.json()).toMatchObject({
+      created: 1,
+      skipped: 0,
+      updatedSegments: [expect.objectContaining({ id: ids.segmentId, editedText: "甜玉米新品种介绍" })],
+    });
+
+    const confirmPendingWithMissingReplacement = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [
+          {
+            source: "doubt",
+            term: "熟手运营",
+            dictionaryTerm: "资深运营",
+            segmentId: ids.segmentId,
+            dictionaryId: ids.dictionaryId,
+            replacement: { from: "熟手运营", to: "资深运营" },
+          },
+        ],
+      },
+    });
+    expect(confirmPendingWithMissingReplacement.statusCode).toBe(200);
+    expect(confirmPendingWithMissingReplacement.json()).toMatchObject({
+      items: [],
+      created: 0,
+      skipped: 0,
+      updatedSegments: [],
+      replacementMisses: [{ segmentId: ids.segmentId, from: "熟手运营", to: "资深运营" }],
+    });
+
+    const confirmedDictionaryEntry = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/entries?q=入库词` });
+    expect(confirmedDictionaryEntry.statusCode).toBe(200);
+    expect(confirmedDictionaryEntry.json()).toMatchObject({ total: 1 });
+
+    const pendingActions = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/pending-actions` });
+    expect(pendingActions.statusCode).toBe(200);
+    expect(pendingActions.json<{ items: Array<{ action: string; term: string }> }>().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "add_to_dictionary", term: "新品种" }),
+      expect.objectContaining({ action: "add_to_dictionary", term: "入库词" }),
+    ]));
+
     const batchReplace = await app.inject({
       method: "POST",
       url: `/api/jobs/${ids.jobId}/segments/batch-replace`,
@@ -586,6 +698,10 @@ describe("api routes", () => {
     expect(filteredLogs.statusCode).toBe(200);
     expect(filteredLogs.json()).toMatchObject({ limit: 10, offset: 0 });
 
+    const llmProfileLogs = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=llm_profile&limit=10" });
+    expect(llmProfileLogs.statusCode).toBe(200);
+    expect(llmProfileLogs.json()).toMatchObject({ limit: 10, offset: 0 });
+
     const exportCsv = await app.inject({ method: "GET", url: "/api/audit-logs/export?action=update" });
     expect(exportCsv.statusCode).toBe(200);
     expect(exportCsv.headers["content-type"]).toContain("text/csv");
@@ -630,6 +746,7 @@ describe("api routes", () => {
       disk: expect.objectContaining({ totalBytes: expect.any(Number) }),
       system: expect.objectContaining({ nodeVersion: expect.stringMatching(/^v20\./) }),
     });
+    expect(metrics.json<{ system: { dataDir: string } }>().system.dataDir).toBe("custom DATA_DIR");
   });
 });
 

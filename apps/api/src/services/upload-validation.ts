@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import { unsupportedMediaType } from "../http/errors.js";
 
@@ -15,8 +15,14 @@ export async function assertUploadMagicBytes(filePath: string, fileName: string,
 }
 
 async function readFileHeader(filePath: string) {
-  const content = await readFile(filePath);
-  return content.subarray(0, 512);
+  const handle = await open(filePath, "r");
+  try {
+    const header = Buffer.alloc(512);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    return header.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
 }
 
 function isValidMediaFile(header: Buffer, extension: string, mimeType: string): boolean {

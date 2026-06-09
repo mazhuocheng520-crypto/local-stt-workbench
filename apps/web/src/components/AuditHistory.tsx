@@ -26,6 +26,11 @@ const entityTypeLabels: Record<string, string> = {
   error_correction: "错词",
   project_asset: "项目资料",
   project_term: "项目术语",
+  reference_material: "参考资料",
+  batch_job: "批量任务",
+  obsidian_config: "本地笔记配置",
+  llm_profile: "AI 配置",
+  prompt_template: "提示词模板",
   personal_memory: "个人记忆",
   settings: "设置",
 };
@@ -64,6 +69,11 @@ const entityFilterOptions: Array<{ value: "all" | EntityType; label: string }> =
   { value: "error_correction", label: "错词" },
   { value: "project_asset", label: "项目资料" },
   { value: "project_term", label: "项目术语" },
+  { value: "reference_material", label: "参考资料" },
+  { value: "batch_job", label: "批量任务" },
+  { value: "obsidian_config", label: "本地笔记配置" },
+  { value: "llm_profile", label: "AI 配置" },
+  { value: "prompt_template", label: "提示词模板" },
   { value: "personal_memory", label: "个人记忆" },
   { value: "settings", label: "设置" },
 ];

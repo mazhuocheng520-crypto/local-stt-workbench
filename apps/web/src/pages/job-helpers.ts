@@ -56,7 +56,7 @@ export function deriveWorkbenchProgress(input: {
       },
       {
         id: "precheck",
-        label: "名词核对",
+        label: "词组核对",
         status: precheckDone ? "done" : transcriptionDone ? "current" : "pending",
         action: precheckDone ? "none" : precheckAction,
       },
@@ -166,24 +166,24 @@ export function getWorkbenchSummarySections(result: TranscriptSummaryResult | nu
 export function buildPrecheckGuidance(precheckSucceeded: boolean, pendingPrecheckCount: number): PrecheckGuidance {
   if (!precheckSucceeded) {
     return {
-      title: "名词核对还没完成",
-      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名等。预计 30-60 秒。",
-      primaryLabel: "先核对名词",
+      title: "词组核对还没完成",
+      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名、固定术语等。预计 30-60 秒。",
+      primaryLabel: "先核对词组",
       primaryAction: "start_precheck",
     };
   }
 
   if (pendingPrecheckCount > 0) {
     return {
-      title: "名词核对还没完成",
-      description: `还有 ${pendingPrecheckCount} 个待确认项没处理，建议先「加入词库」或「忽略」，再开始整理。`,
+      title: "词组核对还没完成",
+      description: `还有 ${pendingPrecheckCount} 个待确认项没处理，建议先「确认入库」「替换」或「忽略」，再开始整理。`,
       primaryLabel: "去处理疑点",
       primaryAction: "open_pending",
     };
   }
 
   return {
-    title: "名词核对已完成",
+    title: "词组核对已完成",
     description: "当前没有待确认项，可以开始整理。",
     primaryLabel: "查看待确认",
     primaryAction: "open_pending",

@@ -421,6 +421,30 @@ export const dictEntries = sqliteTable(
   })
 );
 
+export const jobPendingActions = sqliteTable(
+  "job_pending_actions",
+  {
+    id: text("id").primaryKey(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+    action: text("action", { enum: ["add_to_dictionary", "ignore"] }).notNull(),
+    source: text("source", { enum: ["frequent_term", "doubt"] }).notNull(),
+    term: text("term").notNull(),
+    segmentId: text("segment_id")
+      .notNull()
+      .references(() => transcriptSegments.id, { onDelete: "cascade" }),
+    dictionaryId: text("dictionary_id").references(() => dictionaries.id, { onDelete: "set null" }),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    uniquePendingAction: uniqueIndex("job_pending_actions_unique").on(table.jobId, table.source, table.term, table.segmentId),
+    jobIdx: index("job_pending_actions_job_id_idx").on(table.jobId),
+    segmentIdx: index("job_pending_actions_segment_id_idx").on(table.segmentId),
+  })
+);
+
 export const errorCorrections = sqliteTable(
   "error_corrections",
   {
@@ -596,6 +620,21 @@ export const dictEntriesRelations = relations(dictEntries, ({ one }) => ({
   }),
 }));
 
+export const jobPendingActionsRelations = relations(jobPendingActions, ({ one }) => ({
+  transcriptJob: one(transcriptJobs, {
+    fields: [jobPendingActions.jobId],
+    references: [transcriptJobs.id],
+  }),
+  segment: one(transcriptSegments, {
+    fields: [jobPendingActions.segmentId],
+    references: [transcriptSegments.id],
+  }),
+  dictionary: one(dictionaries, {
+    fields: [jobPendingActions.dictionaryId],
+    references: [dictionaries.id],
+  }),
+}));
+
 export const errorCorrectionsRelations = relations(errorCorrections, ({ one }) => ({
   segment: one(transcriptSegments, {
     fields: [errorCorrections.segmentId],
@@ -651,6 +690,7 @@ export type ProjectReferenceAssociationRow = typeof projectReferenceAssociations
 export type TranscriptJobRow = typeof transcriptJobs.$inferSelect;
 export type TranscriptSegmentRow = typeof transcriptSegments.$inferSelect;
 export type FrequentTermClassificationRow = typeof frequentTermClassifications.$inferSelect;
+export type JobPendingActionRow = typeof jobPendingActions.$inferSelect;
 export type TranscriptRevisionRow = typeof transcriptRevisions.$inferSelect;
 export type TranscriptRevisionBatchRow = typeof transcriptRevisionBatches.$inferSelect;
 export type PersonalMemoryRow = typeof personalMemories.$inferSelect;
