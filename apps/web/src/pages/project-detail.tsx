@@ -203,10 +203,12 @@ export function ProjectDetailPage() {
         <>
           <ProjectFlowTrail
             hasProject
+            hasHotwords={projectTermCount > 0}
             hasMedia={mediaFiles.length > 0}
             hasConvertedMedia={hasConvertedMedia}
             hasTranscriptJob={hasTranscriptJob}
             hasFinishedTranscript={hasFinishedTranscript}
+            onOpenAssets={() => setProjectTab("assets")}
           />
 
           <div className="panel flex w-fit flex-wrap p-1">
@@ -365,19 +367,24 @@ function buildBatchDeleteDescription(files: MediaFile[]) {
 
 function ProjectFlowTrail({
   hasProject,
+  hasHotwords,
   hasMedia,
   hasConvertedMedia,
   hasTranscriptJob,
   hasFinishedTranscript,
+  onOpenAssets,
 }: {
   hasProject: boolean;
+  hasHotwords: boolean;
   hasMedia: boolean;
   hasConvertedMedia: boolean;
   hasTranscriptJob: boolean;
   hasFinishedTranscript: boolean;
+  onOpenAssets: () => void;
 }) {
   const steps = [
     { label: "创建项目", done: hasProject },
+    { label: "准备热词", done: hasHotwords, onClick: onOpenAssets },
     { label: "上传文件", done: hasMedia },
     { label: "转码完成", done: hasConvertedMedia },
     { label: "开始转写", done: hasTranscriptJob },
@@ -387,20 +394,38 @@ function ProjectFlowTrail({
   return (
     <section className="panel p-4">
       <div className="flex flex-wrap items-center gap-3">
-        {steps.map((step, index) => (
-          <div key={step.label} className="flex items-center gap-3">
-            <span
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs font-semibold",
-                step.done ? "border-emerald-500 bg-emerald-500 text-white" : "border-border bg-muted text-muted-foreground"
+        {steps.map((step, index) => {
+          const content = (
+            <>
+              <span
+                className={cn(
+                  "inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs font-semibold",
+                  step.done ? "border-emerald-500 bg-emerald-500 text-white" : "border-border bg-muted text-muted-foreground"
+                )}
+              >
+                {step.done ? <CheckCircle2 className="h-4 w-4" /> : index + 1}
+              </span>
+              <span className={cn("text-sm", step.done ? "text-foreground" : "text-muted-foreground")}>{step.label}</span>
+            </>
+          );
+
+          return (
+            <div key={step.label} className="flex items-center gap-3">
+              {step.onClick ? (
+                <button
+                  type="button"
+                  className="flex items-center gap-3 rounded-md focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                  onClick={step.onClick}
+                >
+                  {content}
+                </button>
+              ) : (
+                <div className="flex items-center gap-3">{content}</div>
               )}
-            >
-              {step.done ? <CheckCircle2 className="h-4 w-4" /> : index + 1}
-            </span>
-            <span className={cn("text-sm", step.done ? "text-foreground" : "text-muted-foreground")}>{step.label}</span>
-            {index < steps.length - 1 && <span className="hidden h-px w-8 bg-border sm:block" />}
-          </div>
-        ))}
+              {index < steps.length - 1 && <span className="hidden h-px w-8 bg-border sm:block" />}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
