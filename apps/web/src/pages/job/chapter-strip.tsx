@@ -79,7 +79,13 @@ export function ChapterStrip({
     <div>
       <div className="mb-3 flex items-center justify-between gap-3">
         <p className="text-sm font-medium">章节自动划分</p>
-        <Badge variant="outline">{chapters.length} 段</Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline">{chapters.length} 段</Badge>
+          <Button type="button" size="sm" variant="outline" onClick={() => setExpanded(false)}>
+            收起
+            <ChevronDown className="ml-2 h-4 w-4 rotate-180" />
+          </Button>
+        </div>
       </div>
       {chapters.length === 0 ? (
         <p className="text-sm text-muted-foreground">生成全文总结后显示章节横条。</p>
