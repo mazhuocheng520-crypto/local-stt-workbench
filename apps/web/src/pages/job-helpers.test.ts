@@ -137,6 +137,17 @@ describe("job page helpers", () => {
     });
     expect(readyToExport.steps.map((step) => step.status)).toEqual(["done", "done", "done", "current"]);
     expect(readyToExport.steps[3]?.action).toBe("export");
+
+    const exportAvailableBeforePrecheckDone = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: null,
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: true,
+    });
+    expect(exportAvailableBeforePrecheckDone.steps.map((step) => step.status)).toEqual(["done", "current", "done", "pending"]);
+    expect(exportAvailableBeforePrecheckDone.steps[3]?.action).toBe("export");
   });
 
   it("treats partial failure with no pending items as completed precheck", () => {

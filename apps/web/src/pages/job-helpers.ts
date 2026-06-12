@@ -36,6 +36,11 @@ export function deriveWorkbenchProgress(input: {
   const precheckCompleted = input.precheckStatus === "succeeded" || input.precheckStatus === "partial_failure";
   const precheckDone = Boolean(precheckCompleted && pendingPrecheckCount === 0);
   const revisionDone = input.hasSucceededRevision;
+  const transcriptionStatus: WorkbenchProgressStepStatus = transcriptionDone ? "done" : "current";
+  const precheckStatus: WorkbenchProgressStepStatus = precheckDone ? "done" : transcriptionDone ? "current" : "pending";
+  const revisionStatus: WorkbenchProgressStepStatus = revisionDone ? "done" : precheckDone ? "current" : "pending";
+  const hasEarlierCurrentStep = transcriptionStatus === "current" || precheckStatus === "current" || revisionStatus === "current";
+  const exportStatus: WorkbenchProgressStepStatus = revisionDone && !hasEarlierCurrentStep ? "current" : "pending";
 
   const precheckAction =
     input.precheckBusy || !precheckCompleted
@@ -51,25 +56,25 @@ export function deriveWorkbenchProgress(input: {
       {
         id: "transcription",
         label: "转写完成",
-        status: transcriptionDone ? "done" : "current",
+        status: transcriptionStatus,
         action: "none",
       },
       {
         id: "precheck",
         label: "词组核对",
-        status: precheckDone ? "done" : transcriptionDone ? "current" : "pending",
+        status: precheckStatus,
         action: precheckDone ? "none" : precheckAction,
       },
       {
         id: "revision",
         label: "整理改写",
-        status: revisionDone ? "done" : precheckDone ? "current" : "pending",
+        status: revisionStatus,
         action: revisionDone ? "none" : precheckDone ? "start_revision" : "none",
       },
       {
         id: "export",
         label: "导出笔记",
-        status: revisionDone ? "current" : "pending",
+        status: exportStatus,
         action: revisionDone ? "export" : "none",
       },
     ] satisfies WorkbenchProgressStep[],

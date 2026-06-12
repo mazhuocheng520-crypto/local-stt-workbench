@@ -69,7 +69,7 @@ export function WorkbenchProgressBar({
               开始整理
             </Button>
           ) : null}
-          {exportStep?.status === "current" ? (
+          {exportStep?.action === "export" ? (
             <Button type="button" size="sm" title="格式可在右上「导出」菜单调整" onClick={onExport}>
               按偏好导出
             </Button>
