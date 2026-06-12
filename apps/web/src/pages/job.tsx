@@ -1479,20 +1479,30 @@ export function JobPage() {
 
   const jumpToSegment = useCallback(
     (segmentId: string, startMs?: number, source: "frequent_term" | "doubt" = "doubt", term?: string) => {
-      const index = deferredSegments.findIndex((segment) => segment.id === segmentId);
-      if (index >= 0) {
-        rowVirtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
-        const segment = deferredSegments[index];
-        seekToMs(startMs ?? segment?.startMs ?? 0);
-        window.setTimeout(() => textareaRefs.current.get(segmentId)?.focus(), 80);
-      } else if (typeof startMs === "number") {
-        seekToMs(startMs);
+      setTranscriptViewMode("segments");
+
+      const scrollAndFocus = () => {
+        const index = deferredSegments.findIndex((segment) => segment.id === segmentId);
+        if (index >= 0) {
+          rowVirtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
+          const segment = deferredSegments[index];
+          seekToMs(startMs ?? segment?.startMs ?? 0);
+          window.setTimeout(() => textareaRefs.current.get(segmentId)?.focus(), 80);
+        } else if (typeof startMs === "number") {
+          seekToMs(startMs);
+        }
+      };
+
+      if (transcriptViewMode === "continuous") {
+        window.setTimeout(scrollAndFocus, 80);
+      } else {
+        scrollAndFocus();
       }
       if (id) {
         void recordPendingAction(id, { action: "jump", segmentId, term, source });
       }
     },
-    [deferredSegments, id, rowVirtualizer, seekToMs]
+    [deferredSegments, id, rowVirtualizer, seekToMs, setTranscriptViewMode, transcriptViewMode]
   );
 
   const jumpToPolishedArticleChapter = useCallback(
