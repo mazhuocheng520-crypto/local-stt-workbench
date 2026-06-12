@@ -288,6 +288,48 @@ function correctionPairKey(pair: { from: string; to: string }) {
   return JSON.stringify([pair.from, pair.to]);
 }
 
+function correctionStatsStorageKey(jobId: string) {
+  return `workbench.correctionStats.${jobId}`;
+}
+
+function readCorrectionStats(jobId: string) {
+  const raw = safeReadStorage(correctionStatsStorageKey(jobId));
+  if (!raw) {
+    return new Map<string, CorrectionLearningStat>();
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Map<string, CorrectionLearningStat>();
+    }
+
+    const stats = new Map<string, CorrectionLearningStat>();
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        continue;
+      }
+      const stat = value as Partial<CorrectionLearningStat>;
+      const count = Number(stat.count);
+      if (!Number.isFinite(count) || count < 0) {
+        continue;
+      }
+      stats.set(key, { count: Math.floor(count), prompted: stat.prompted === true });
+    }
+    return stats;
+  } catch {
+    return new Map<string, CorrectionLearningStat>();
+  }
+}
+
+function writeCorrectionStats(jobId: string, stats: Map<string, CorrectionLearningStat>) {
+  const value: Record<string, CorrectionLearningStat> = {};
+  for (const [key, stat] of stats) {
+    value[key] = { count: stat.count, prompted: stat.prompted };
+  }
+  safeWriteStorage(correctionStatsStorageKey(jobId), JSON.stringify(value));
+}
+
 function getRemainingCorrectionOccurrences(segments: TranscriptSegment[], from: string, excludeSegmentId: string) {
   let remainingCount = 0;
   let sampleSegmentId: string | null = null;
@@ -579,7 +621,7 @@ export function JobPage() {
   const frequentTerms = useMemo(() => frequentTermsResult?.items ?? [], [frequentTermsResult]);
   useEffect(() => {
     setIgnoredPendingKeys([]);
-    correctionStatsRef.current.clear();
+    correctionStatsRef.current = id ? readCorrectionStats(id) : new Map<string, CorrectionLearningStat>();
     setCorrectionPrompt(null);
   }, [id]);
   const postCheckRevision = useMemo(
@@ -1023,6 +1065,9 @@ export function JobPage() {
           }
 
           correctionStatsRef.current.set(key, nextStat);
+          if (id) {
+            writeCorrectionStats(id, correctionStatsRef.current);
+          }
         }
       }
 
@@ -1045,7 +1090,7 @@ export function JobPage() {
         });
       }
     },
-    [activeFrequentTerm, batchReplacePrompt, correctionPrompt, frequentTerms, segments, updateSegmentCache]
+    [activeFrequentTerm, batchReplacePrompt, correctionPrompt, frequentTerms, id, segments, updateSegmentCache]
   );
 
   const exportSelectedMutation = useMutation({
