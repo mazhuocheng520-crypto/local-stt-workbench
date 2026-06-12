@@ -13,6 +13,8 @@ const idParamsSchema = z.object({
 
 const listQuerySchema = z.object({
   status: z.enum(["pending", "ignored", "added"]).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 export async function registerErrorCorrectionRoutes(app: FastifyInstance) {

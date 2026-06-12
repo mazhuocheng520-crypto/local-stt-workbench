@@ -539,10 +539,8 @@ function countEntries(dictId: string) {
 }
 
 function escapeCsvCell(value: string) {
-  if (!/[",\r\n]/.test(value)) {
-    return value;
-  }
-  return `"${value.replace(/"/g, '""')}"`;
+  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safeValue.replace(/"/g, '""')}"`;
 }
 
 function parseCsvRows(content: string) {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, type SQL } from "drizzle-orm";
 import { addErrorCorrectionToDictRequestSchema, errorCorrectionStatusSchema } from "@local-stt/shared";
 import { db } from "../db/client.js";
 import {
@@ -70,14 +70,36 @@ export function recordErrorCorrection(segment: TranscriptSegmentRow, editedText:
   return getErrorCorrection(row.id);
 }
 
-export function listErrorCorrections(options: { status?: ErrorCorrectionStatus } = {}) {
+export function listErrorCorrections(options: { status?: ErrorCorrectionStatus; limit?: number; offset?: number } = {}) {
   const status = options.status ? errorCorrectionStatusSchema.parse(options.status) : undefined;
-  const query = db.select().from(errorCorrections).orderBy(desc(errorCorrections.createdAt));
-  const rows = status ? query.where(eq(errorCorrections.status, status)).all() : query.all();
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  const conditions: SQL[] = [];
+  if (status) {
+    conditions.push(eq(errorCorrections.status, status));
+  }
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  const rows = whereClause
+    ? db
+        .select()
+        .from(errorCorrections)
+        .where(whereClause)
+        .orderBy(desc(errorCorrections.createdAt))
+        .limit(limit)
+        .offset(offset)
+        .all()
+    : db.select().from(errorCorrections).orderBy(desc(errorCorrections.createdAt)).limit(limit).offset(offset).all();
+  const total = Number(
+    (whereClause
+      ? db.select({ total: count() }).from(errorCorrections).where(whereClause).get()?.total
+      : db.select({ total: count() }).from(errorCorrections).get()?.total) ?? 0
+  );
 
   return {
-    items: rows.map(enrichCorrection),
-    total: rows.length,
+    items: enrichCorrections(rows),
+    total,
+    limit,
+    offset,
   };
 }
 
@@ -123,13 +145,28 @@ function getErrorCorrection(id: string) {
 }
 
 function enrichCorrection(row: ErrorCorrectionRow) {
-  const project = row.projectId ? db.select().from(projects).where(eq(projects.id, row.projectId)).get() : null;
-  const media = row.mediaFileId ? db.select().from(mediaFiles).where(eq(mediaFiles.id, row.mediaFileId)).get() : null;
-  return {
+  return enrichCorrections([row])[0]!;
+}
+
+function enrichCorrections(rows: ErrorCorrectionRow[]) {
+  const projectIds = Array.from(new Set(rows.map((row) => row.projectId).filter((id): id is string => Boolean(id))));
+  const mediaIds = Array.from(new Set(rows.map((row) => row.mediaFileId).filter((id): id is string => Boolean(id))));
+  const projectRows =
+    projectIds.length > 0
+      ? db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, projectIds)).all()
+      : [];
+  const mediaRows =
+    mediaIds.length > 0
+      ? db.select({ id: mediaFiles.id, originalName: mediaFiles.originalName }).from(mediaFiles).where(inArray(mediaFiles.id, mediaIds)).all()
+      : [];
+  const projectNameById = new Map(projectRows.map((project) => [project.id, project.name]));
+  const mediaNameById = new Map(mediaRows.map((media) => [media.id, media.originalName]));
+
+  return rows.map((row) => ({
     ...row,
-    projectName: project?.name ?? null,
-    mediaName: media?.originalName ?? null,
-  };
+    projectName: row.projectId ? projectNameById.get(row.projectId) ?? null : null,
+    mediaName: row.mediaFileId ? mediaNameById.get(row.mediaFileId) ?? null : null,
+  }));
 }
 
 function pruneErrorCorrections() {

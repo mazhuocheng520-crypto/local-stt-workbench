@@ -25,8 +25,8 @@ const auditEntityTypeSchema = z.enum([
 ]);
 
 const listQuerySchema = z.object({
-  limit: z.coerce.number().min(1).max(200).default(50),
-  offset: z.coerce.number().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
   action: z.optional(auditActionSchema),
   entityType: z.optional(auditEntityTypeSchema),
   from: z.optional(z.string().min(1)),
@@ -34,6 +34,7 @@ const listQuerySchema = z.object({
 });
 
 type AuditListQuery = z.infer<typeof listQuerySchema>;
+const maxAuditExportRows = 5000;
 
 export async function registerAuditRoutes(app: FastifyInstance) {
   app.get("/api/audit-logs", async (request) => {
@@ -63,25 +64,33 @@ export async function registerAuditRoutes(app: FastifyInstance) {
     const conditions = buildAuditConditions(query);
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const logs = whereClause
-      ? db.select().from(auditLogs).where(whereClause).orderBy(desc(auditLogs.createdAt)).all()
-      : db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).all();
+      ? db.select().from(auditLogs).where(whereClause).orderBy(desc(auditLogs.createdAt)).limit(maxAuditExportRows).all()
+      : db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(maxAuditExportRows).all();
 
     const csv = buildAuditCsv(logs);
     const filename = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
     return reply
       .header("Content-Type", "text/csv; charset=utf-8")
       .header("Content-Disposition", `attachment; filename="${filename}"`)
+      .header("X-Export-Row-Limit", String(maxAuditExportRows))
       .send(`\uFEFF${csv}`);
   });
 
   app.get("/api/audit-logs/stats", async () => {
-    const logs = db.select().from(auditLogs).all();
+    const total = Number(db.select({ total: count() }).from(auditLogs).get()?.total ?? 0);
+    const byActionRows = db.select({ key: auditLogs.action, total: count() }).from(auditLogs).groupBy(auditLogs.action).all();
+    const byEntityTypeRows = db
+      .select({ key: auditLogs.entityType, total: count() })
+      .from(auditLogs)
+      .groupBy(auditLogs.entityType)
+      .all();
+    const recent = db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(10).all();
 
-    const stats = {
-      total: logs.length,
-      byAction: {} as Record<string, number>,
-      byEntityType: {} as Record<string, number>,
-      recent: logs.slice(0, 10).map((log) => ({
+    return {
+      total,
+      byAction: rowsToCountMap(byActionRows),
+      byEntityType: rowsToCountMap(byEntityTypeRows),
+      recent: recent.map((log) => ({
         id: log.id,
         action: log.action,
         entityType: log.entityType,
@@ -89,13 +98,6 @@ export async function registerAuditRoutes(app: FastifyInstance) {
         createdAt: log.createdAt,
       })),
     };
-
-    for (const log of logs) {
-      stats.byAction[log.action] = (stats.byAction[log.action] || 0) + 1;
-      stats.byEntityType[log.entityType] = (stats.byEntityType[log.entityType] || 0) + 1;
-    }
-
-    return stats;
   });
 }
 
@@ -147,6 +149,17 @@ function buildAuditCsv(logs: AuditLogRow[]) {
   return [headers, ...rows].map((row) => row.map(escapeCsvCell).join(",")).join("\n");
 }
 
+function rowsToCountMap<T extends string>(rows: Array<{ key: T | null; total: number }>) {
+  const result: Record<string, number> = {};
+  for (const row of rows) {
+    if (row.key) {
+      result[row.key] = Number(row.total);
+    }
+  }
+  return result;
+}
+
 function escapeCsvCell(value: string) {
-  return `"${value.replaceAll("\"", "\"\"")}"`;
+  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safeValue.replaceAll("\"", "\"\"")}"`;
 }
