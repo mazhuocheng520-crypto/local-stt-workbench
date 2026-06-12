@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { QueryErrorState } from "@/components/query-error-state";
+import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 import { useToast } from "@/lib/toast";
 import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { useStoredState } from "@/lib/use-stored-state";
@@ -429,6 +430,7 @@ export function JobPage() {
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<CorrectionLearningPrompt | null>(null);
+  const [applyRevisionConfirm, setApplyRevisionConfirm] = useState<{ revision: TranscriptRevision; changedCount: number } | null>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
   const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
@@ -1160,6 +1162,7 @@ export function JobPage() {
       return applyRevision(revision.id);
     },
     onSuccess: async (result) => {
+      setApplyRevisionConfirm(null);
       toast({ tone: "success", message: `已应用 ${result.applied} 条修订` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] }),
@@ -2284,7 +2287,7 @@ export function JobPage() {
                         selectedRevisionChangedCount === 0
                       }
                       title={selectedRevisionApplyTitle}
-                      onClick={() => applyRevisionMutation.mutate(selectedRevision)}
+                      onClick={() => setApplyRevisionConfirm({ revision: selectedRevision, changedCount: selectedRevisionChangedCount })}
                     >
                       {selectedRevisionApplyLabel}
                     </Button>
@@ -2584,6 +2587,17 @@ export function JobPage() {
       </section>
 
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {applyRevisionConfirm && (
+        <SimpleConfirmDialog
+          title={`确认应用 ${applyRevisionConfirm.changedCount} 条修订?`}
+          description="会把整理稿内容写入原文分段,覆盖这些分段的当前文本(包括手工修改),操作不可撤销。建议先用「导出此整理稿」或顶部「导出」备份当前内容。"
+          busy={applyRevisionMutation.isPending}
+          busyLabel="应用中..."
+          confirmLabel="应用修订"
+          onCancel={() => setApplyRevisionConfirm(null)}
+          onConfirm={() => applyRevisionMutation.mutate(applyRevisionConfirm.revision)}
+        />
+      )}
       {batchReplacePrompt && (
         <BatchReplaceDialog
           prompt={batchReplacePrompt}
