@@ -1,6 +1,8 @@
 import type { TranscriptJob } from "@local-stt/shared";
 import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { formatTransportName } from "../_shared";
+import { formatProviderName } from "./shared";
 
 export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
   const snapshot = job.hotwordSnapshot;
@@ -11,6 +13,7 @@ export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
           <Info className="mt-0.5 h-4 w-4 text-muted-foreground" />
           <div>
             <p className="font-medium">本次热词快照</p>
+            <JobRuntimeBadges job={job} />
             <p className="mt-1 text-muted-foreground">
               这个任务只记录到热词数量 {job.hotwordCount ?? 0}，没有完整快照。新创建的任务会保存“本次实际使用了哪些已确认热词”。
             </p>
@@ -34,6 +37,7 @@ export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <p className="text-sm font-medium">本次热词快照</p>
+          <JobRuntimeBadges job={job} />
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             创建任务时已固定快照，只把已确认热词传给识别引擎。后续词库变化不会改写这次任务的记录。
           </p>
@@ -71,6 +75,22 @@ export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
         </div>
       )}
     </section>
+  );
+}
+
+function JobRuntimeBadges({ job }: { job: TranscriptJob }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Badge variant="outline" className="font-normal">
+        {formatProviderName(job.provider)}
+      </Badge>
+      <Badge variant={job.transport === "flash" ? "info" : "secondary"} className="font-normal">
+        {formatTransportName(job.transport)}
+      </Badge>
+      <Badge variant="outline" className="font-normal">
+        已应用 {job.hotwordCount ?? 0} 个热词
+      </Badge>
+    </div>
   );
 }
 

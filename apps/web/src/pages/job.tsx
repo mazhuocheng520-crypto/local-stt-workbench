@@ -1845,15 +1845,9 @@ export function JobPage() {
             <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto] lg:col-span-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <JobStatusBadge status={job.status} />
-                <Badge variant="outline" className="hidden sm:inline-flex">{formatProviderName(job.provider)}</Badge>
-                <Badge variant={job.transport === "flash" ? "info" : "secondary"} className="hidden sm:inline-flex">{formatTransportName(job.transport)}</Badge>
-                <Badge variant="outline" className="hidden font-normal md:inline-flex">
-                  已应用 {job.hotwordCount ?? 0} 个热词
-                </Badge>
-                <span className="text-xs text-muted-foreground">
+                <Badge variant="outline" className="font-normal">
                   已编辑 {editedCount} / {segments.length}
-                </span>
-                <Badge variant="outline" className="font-normal">自动保存</Badge>
+                </Badge>
                 <Badge variant={markedSegments.length > 0 ? "warning" : "outline"} className="font-normal">
                   精华 {markedSegments.length}
                 </Badge>
