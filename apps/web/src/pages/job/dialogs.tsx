@@ -53,6 +53,7 @@ export function SegmentRevisionModeDialog({
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const shortcuts = [
     ["Space", "播放 / 暂停（焦点不在文本框时）"],
+    ["← / →", "快退 / 快进 15 秒"],
     ["Tab / Shift+Tab", "切换上一段 / 下一段文本框"],
     ["Ctrl+Enter", "跳转音频到当前编辑段"],
     ["Ctrl+↑ / Ctrl+↓", "调整倍速"],

@@ -1701,6 +1701,19 @@ export function JobPage() {
         return;
       }
 
+      const hasModifier = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+      if (!hasModifier && event.key === "ArrowLeft") {
+        event.preventDefault();
+        jumpAudioBySeconds(-15);
+        return;
+      }
+
+      if (!hasModifier && event.key === "ArrowRight") {
+        event.preventDefault();
+        jumpAudioBySeconds(15);
+        return;
+      }
+
       if (event.ctrlKey && event.key === "ArrowUp") {
         event.preventDefault();
         changePlaybackRate(1);
@@ -1715,7 +1728,7 @@ export function JobPage() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [changePlaybackRate, togglePlayback]);
+  }, [changePlaybackRate, jumpAudioBySeconds, togglePlayback]);
 
   useEffect(() => {
     if (!contextMenu) {
