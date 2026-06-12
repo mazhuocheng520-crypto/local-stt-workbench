@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ChevronDown, Loader2, MoreHorizontal, Pause, Play, Upload } from "lucide-react";
@@ -56,6 +56,24 @@ const flashMaxDurationSec = 90 * 60;
 const flashMaxBytes = 80 * 1024 * 1024;
 const flashTooltip = "极速转写返回更快，仅支持 ≤90分钟 且 ≤80MB 的 MP3；重要内容建议使用标准转写。";
 
+type UploadQueueStatus = "pending" | "uploading" | "succeeded" | "failed";
+
+type UploadQueueItem = {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  progress: number;
+  status: UploadQueueStatus;
+  error?: string;
+};
+
+type UploadBatchResult = {
+  uploaded: MediaFile[];
+  failed: number;
+  total: number;
+};
+
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
@@ -68,6 +86,7 @@ export function ProjectDetailPage() {
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
   const [importUrl, setImportUrl] = useState("");
   const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
 
   const projectQuery = useQuery({
     queryKey: ["project", id],
@@ -87,18 +106,45 @@ export function ProjectDetailPage() {
 
   const uploadMutation = useMutation({
     mutationFn: async (files: File[]) => {
+      const queue = files.map(createUploadQueueItem);
+      setUploadQueue(queue);
+      setUploadProgress(0);
       const uploaded: MediaFile[] = [];
-      for (let index = 0; index < files.length; index += 1) {
-        const uploadedFile = await uploadMedia(id!, files[index], (progress) => {
-          const totalProgress = Math.round(((index + progress / 100) / files.length) * 100);
-          setUploadProgress(totalProgress);
-        });
-        uploaded.push(uploadedFile);
+      let failed = 0;
+
+      for (let index = 0; index < queue.length; index += 1) {
+        const item = queue[index]!;
+        updateUploadQueueItem(setUploadQueue, item.id, { status: "uploading", progress: 0, error: undefined });
+        try {
+          const uploadedFile = await uploadMedia(id!, item.file, (progress) => {
+            updateUploadQueueItem(setUploadQueue, item.id, { progress });
+            const completedBefore = index;
+            const totalProgress = Math.round(((completedBefore + progress / 100) / queue.length) * 100);
+            setUploadProgress(totalProgress);
+          });
+          uploaded.push(uploadedFile);
+          updateUploadQueueItem(setUploadQueue, item.id, { status: "succeeded", progress: 100 });
+        } catch (error) {
+          failed += 1;
+          updateUploadQueueItem(setUploadQueue, item.id, {
+            status: "failed",
+            error: toUserErrorMessage(error, "上传失败，请稍后重试"),
+          });
+        }
       }
-      return uploaded;
+
+      return { uploaded, failed, total: queue.length } satisfies UploadBatchResult;
     },
-    onSuccess: (files) => {
-      toast({ tone: "success", message: files.length > 1 ? `已上传 ${files.length} 个文件` : "上传完成" });
+    onSuccess: (result) => {
+      if (result.failed > 0 && result.uploaded.length > 0) {
+        toast({ tone: "warning", message: `已上传 ${result.uploaded.length} 个文件，${result.failed} 个失败，可在队列中重试` });
+        return;
+      }
+      if (result.failed > 0) {
+        toast({ tone: "error", message: "本次文件都没有上传成功，请检查失败原因后重试" });
+        return;
+      }
+      toast({ tone: "success", message: result.total > 1 ? `已上传 ${result.total} 个文件` : "上传完成" });
     },
     onSettled: async () => {
       setUploadProgress(null);
@@ -184,6 +230,35 @@ export function ProjectDetailPage() {
   const hasTranscriptJob = mediaFiles.some((media) => Boolean(media.latestJob));
   const hasFinishedTranscript = mediaFiles.some((media) => media.latestJob?.status === "succeeded");
 
+  const retryUploadQueueItem = (itemId: string) => {
+    const item = uploadQueue.find((queueItem) => queueItem.id === itemId);
+    if (!item || !id) {
+      return;
+    }
+
+    void (async () => {
+      updateUploadQueueItem(setUploadQueue, item.id, { status: "uploading", progress: 0, error: undefined });
+      setUploadProgress(0);
+      try {
+        await uploadMedia(id, item.file, (progress) => {
+          updateUploadQueueItem(setUploadQueue, item.id, { progress });
+          setUploadProgress(progress);
+        });
+        updateUploadQueueItem(setUploadQueue, item.id, { status: "succeeded", progress: 100 });
+        toast({ tone: "success", message: `已重新上传：${item.name}` });
+        await queryClient.invalidateQueries({ queryKey: ["project", id] });
+      } catch (error) {
+        updateUploadQueueItem(setUploadQueue, item.id, {
+          status: "failed",
+          error: toUserErrorMessage(error, "上传失败，请稍后重试"),
+        });
+        toast(toErrorToast(error, "重试上传失败"));
+      } finally {
+        setUploadProgress(null);
+      }
+    })();
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
@@ -239,13 +314,12 @@ export function ProjectDetailPage() {
                 importError={importUrlMutation.isError ? toUserErrorMessage(importUrlMutation.error, "链接导入失败") : null}
                 ytDlpAvailable={ytDlpAvailable}
                 cookiesConfigured={cookiesConfigured}
+                uploadQueue={uploadQueue}
                 onUpload={(files) => uploadMutation.mutate(files)}
+                onRetryUpload={retryUploadQueueItem}
                 onImportUrlChange={setImportUrl}
                 onImportUrlSubmit={() => importUrlMutation.mutate({ url: importUrl.trim() })}
               />
-              {uploadMutation.isError && (
-                <p className="text-sm text-destructive">{toUserErrorMessage(uploadMutation.error, "上传失败，请稍后重试")}</p>
-              )}
 
               {!standardReady && (
                 <Link
@@ -985,7 +1059,9 @@ function MediaUploadArea({
   importError,
   ytDlpAvailable,
   cookiesConfigured,
+  uploadQueue,
   onUpload,
+  onRetryUpload,
   onImportUrlChange,
   onImportUrlSubmit,
 }: {
@@ -996,7 +1072,9 @@ function MediaUploadArea({
   importError: string | null;
   ytDlpAvailable: boolean;
   cookiesConfigured: boolean;
+  uploadQueue: UploadQueueItem[];
   onUpload: (files: File[]) => void;
+  onRetryUpload: (itemId: string) => void;
   onImportUrlChange: (value: string) => void;
   onImportUrlSubmit: () => void;
 }) {
@@ -1098,8 +1176,71 @@ function MediaUploadArea({
           <div className="h-full bg-primary transition-all" style={{ width: `${progress}%` }} />
         </div>
       )}
+      {uploadQueue.length > 0 && (
+        <div className="mx-auto mt-5 max-w-2xl rounded-lg border bg-background p-3 text-left">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium">上传队列</p>
+            <p className="text-xs text-muted-foreground">
+              {uploadQueue.filter((item) => item.status === "succeeded").length}/{uploadQueue.length} 已完成
+            </p>
+          </div>
+          <div className="mt-3 space-y-2">
+            {uploadQueue.map((item) => (
+              <div key={item.id} className="rounded-md border bg-muted/20 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{item.name}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{formatBytes(item.size)} · {formatUploadQueueStatus(item.status)}</p>
+                  </div>
+                  {item.status === "failed" && (
+                    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onRetryUpload(item.id)}>
+                      重试
+                    </Button>
+                  )}
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded bg-muted">
+                  <div
+                    className={cn(
+                      "h-full transition-all",
+                      item.status === "failed" ? "bg-destructive" : item.status === "succeeded" ? "bg-emerald-500" : "bg-primary"
+                    )}
+                    style={{ width: `${item.status === "failed" ? Math.max(item.progress, 8) : item.progress}%` }}
+                  />
+                </div>
+                {item.error && <p className="mt-1 text-xs text-destructive">{item.error}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
+}
+
+function createUploadQueueItem(file: File): UploadQueueItem {
+  return {
+    id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    file,
+    name: file.name,
+    size: file.size,
+    progress: 0,
+    status: "pending",
+  };
+}
+
+function updateUploadQueueItem(
+  setQueue: Dispatch<SetStateAction<UploadQueueItem[]>>,
+  itemId: string,
+  patch: Partial<UploadQueueItem>
+) {
+  setQueue((current) => current.map((item) => (item.id === itemId ? { ...item, ...patch } : item)));
+}
+
+function formatUploadQueueStatus(status: UploadQueueStatus) {
+  if (status === "pending") return "等待上传";
+  if (status === "uploading") return "上传中";
+  if (status === "succeeded") return "已完成";
+  return "失败";
 }
 
 function detectUrlPlatformInfo(value: string) {

@@ -483,6 +483,7 @@ export function JobPage() {
     parseStoredBoolean,
     serializeStoredBoolean
   );
+  const [playerAutoCompact, setPlayerAutoCompact] = useState(false);
   const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
   const [addedTermSet, setAddedTermSet] = useState<Set<string>>(() => new Set());
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
@@ -1220,9 +1221,7 @@ export function JobPage() {
   const markSegmentMutation = useMutation({
     mutationFn: (input: { segmentId: string; isMarked?: boolean; reviewerNote?: string | null }) =>
       updateSegmentMark(input.segmentId, { isMarked: input.isMarked, reviewerNote: input.reviewerNote }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] });
-    },
+    onSuccess: (updated) => updateSegmentCache(updated),
     onError: (error) => toast(toErrorToast(error, "标记保存失败")),
   });
 
@@ -1715,6 +1714,13 @@ export function JobPage() {
   }, [exportPreference]);
 
   useEffect(() => {
+    const updatePlayerCompactState = () => setPlayerAutoCompact(window.scrollY > 240);
+    updatePlayerCompactState();
+    window.addEventListener("scroll", updatePlayerCompactState, { passive: true });
+    return () => window.removeEventListener("scroll", updatePlayerCompactState);
+  }, []);
+
+  useEffect(() => {
     if (targetDictionaryId || !professionalDictionariesQuery.data?.length) {
       return;
     }
@@ -1826,6 +1832,15 @@ export function JobPage() {
   };
   const audioDuration = audioDurationSec || job.durationSec || 0;
   const progressValue = audioDuration > 0 ? Math.min(currentTimeMs / 1000, audioDuration) : 0;
+  const playerDetailsVisible = playerDetailsOpen && !playerAutoCompact;
+  const togglePlayerDetails = () => {
+    if (playerAutoCompact) {
+      setPlayerDetailsOpen(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setPlayerDetailsOpen((current) => !current);
+  };
   const revisionBusy =
     fullRevisionMutation.isPending ||
     anyRevisionBusy;
@@ -1988,8 +2003,8 @@ export function JobPage() {
                           开始导出
                         </Button>
                       </div>
-                      {canSyncToObsidian && (
-                        <div className="px-2 pb-2">
+                      <div className="px-2 pb-2">
+                        {canSyncToObsidian ? (
                           <Button
                             type="button"
                             variant="outline"
@@ -1999,8 +2014,12 @@ export function JobPage() {
                           >
                             {obsidianSyncMutation.isPending ? "正在同步到 Obsidian..." : "同步到 Obsidian"}
                           </Button>
-                        </div>
-                      )}
+                        ) : (
+                          <Button asChild type="button" variant="outline" className="w-full">
+                            <Link to="/app/obsidian">配置 Obsidian 后同步</Link>
+                          </Button>
+                        )}
+                      </div>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <DropdownMenu>
@@ -2554,12 +2573,20 @@ export function JobPage() {
                 </p>
               </div>
             </div>
-            <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => setPlayerDetailsOpen((current) => !current)}>
-              {playerDetailsOpen ? "收起上下文" : "展开上下文"}
-              <ChevronDown className={cn("ml-2 h-4 w-4 transition-transform", playerDetailsOpen && "rotate-180")} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              aria-expanded={playerDetailsVisible}
+              title={playerAutoCompact ? "滚动后播放器保持紧凑，回到顶部可展开上下文" : undefined}
+              onClick={togglePlayerDetails}
+            >
+              {playerAutoCompact ? "回到顶部看上下文" : playerDetailsVisible ? "收起上下文" : "展开上下文"}
+              <ChevronDown className={cn("ml-2 h-4 w-4 transition-transform", playerDetailsVisible && "rotate-180")} />
             </Button>
           </div>
-          {playerDetailsOpen && (
+          {playerDetailsVisible && (
             <div className="grid max-h-[50dvh] gap-4 overflow-y-auto border-t pt-3 xl:grid-cols-[minmax(0,1fr)_360px]">
               <div className="min-w-0">
                 <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />

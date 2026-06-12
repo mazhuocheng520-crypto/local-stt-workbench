@@ -25,6 +25,7 @@ import { OfflineBanner } from "@/components/offline-banner";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Kbd, ModKey } from "@/components/kbd";
 import { listBatchJobs, listProjects, listRecentTranscriptJobs } from "@/lib/api";
+import { useDisplayMode } from "@/lib/display-mode-core";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
@@ -35,10 +36,15 @@ function openQuickSearch() {
 function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const { t } = useTranslation();
   const location = useLocation();
+  const displayMode = useDisplayMode();
   const projectsQuery = useQuery({ queryKey: ["projects", "sidebar"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["recent-jobs", "sidebar"], queryFn: listRecentTranscriptJobs });
   const projects = projectsQuery.data ?? [];
   const recentJobs = (recentJobsQuery.data ?? []).slice(0, 5);
+  const showAdvancedNavigation =
+    displayMode.mode !== "simple" ||
+    location.pathname.startsWith("/app/batch-jobs") ||
+    location.pathname.startsWith("/app/obsidian");
 
   return (
     <div className="flex h-full flex-col">
@@ -173,22 +179,26 @@ function SidebarContent({ collapsed = false, onNavigate }: { collapsed?: boolean
           title={t("nav.memory")}
           icon={<BookOpen className="h-4 w-4" />}
         />
-        <SidebarMenuLink
-          collapsed={collapsed}
-          active={location.pathname.startsWith("/app/batch-jobs")}
-          to="/app/batch-jobs"
-          onNavigate={onNavigate}
-          title={t("nav.batchJobs")}
-          icon={<ListChecks className="h-4 w-4" />}
-        />
-        <SidebarMenuLink
-          collapsed={collapsed}
-          active={location.pathname.startsWith("/app/obsidian")}
-          to="/app/obsidian"
-          onNavigate={onNavigate}
-          title={t("nav.obsidian")}
-          icon={<Cloud className="h-4 w-4" />}
-        />
+        {showAdvancedNavigation && (
+          <>
+            <SidebarMenuLink
+              collapsed={collapsed}
+              active={location.pathname.startsWith("/app/batch-jobs")}
+              to="/app/batch-jobs"
+              onNavigate={onNavigate}
+              title={t("nav.batchJobs")}
+              icon={<ListChecks className="h-4 w-4" />}
+            />
+            <SidebarMenuLink
+              collapsed={collapsed}
+              active={location.pathname.startsWith("/app/obsidian")}
+              to="/app/obsidian"
+              onNavigate={onNavigate}
+              title={t("nav.obsidian")}
+              icon={<Cloud className="h-4 w-4" />}
+            />
+          </>
+        )}
         <LanguageSwitcher compact={collapsed} />
         <ThemeSwitcher compact={collapsed} />
       </div>
