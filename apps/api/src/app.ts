@@ -29,6 +29,7 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTranscriptionRoutes } from "./routes/transcription.js";
 import { registerTrashRoutes } from "./routes/trash.js";
+import { scheduleStartupAutoBackup } from "./services/auto-backup.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
@@ -120,6 +121,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;
   const trashCleanupTimers = (options.startPoller ?? true) ? startTrashCleanupTimer(app.log) : [];
   const logCleanupTimers = (options.cleanLogs ?? true) ? startLogCleanup(app) : [];
+  const autoBackupTimer = (options.runMigrations ?? true) ? scheduleStartupAutoBackup(app.log) : null;
 
   app.setErrorHandler((error, _request, reply) => {
     app.log.error(error);
@@ -171,6 +173,9 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
     for (const timer of logCleanupTimers) {
       clearTimeout(timer);
+    }
+    if (autoBackupTimer) {
+      clearTimeout(autoBackupTimer);
     }
     closeDatabase();
     logStream?.close();

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { dataDir, databasePath, migrationsDir } from "../config/paths.js";
+import { createAutoBackupSync, shouldRunAutoBackupHooks } from "../services/auto-backup.js";
 import {
   encryptedSettingKeys,
   encryptCredentialValue,
@@ -25,8 +26,21 @@ export function applyMigrations() {
   markSoftDeleteMigrationAppliedIfPartiallyPresent();
   markLlmProfilesMigrationAppliedIfPresent();
   markHotwordReviewMigrationAppliedIfPartiallyPresent();
+  createAutoBackupBeforeMigrations();
   migrate(db, { migrationsFolder: migrationsDir });
   applyCompatMigrations();
+}
+
+function createAutoBackupBeforeMigrations() {
+  if (!shouldRunAutoBackupHooks()) {
+    return;
+  }
+
+  try {
+    createAutoBackupSync({ skipIfTodayExists: true });
+  } catch (error) {
+    console.warn("Auto database backup before migrations failed:", error);
+  }
 }
 
 function markSoftDeleteMigrationAppliedIfPartiallyPresent() {

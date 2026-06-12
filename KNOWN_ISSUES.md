@@ -2,6 +2,8 @@
 
 > 本文件是当前未决事项的唯一入口。根目录其他审计/清单文件（FINAL_AUDIT_BACKLOG、FOLLOWUP_PROPOSALS、PRODUCT_SIMULATION_AUDIT 等）为历史快照，其中大部分条目已完成，文件顶部均有状态标注。
 
+> 数据库自动备份：API 启动和迁移前会在 `data/backups/auto/` 写入仅包含 `app.db` / `app.db-wal` / `app.db-shm` 的每日快照，并只保留最近 14 份；用户手动备份不参与轮换。
+
 ## 1. Phase 3 图片参考资料 OCR 暂时降级
 
 - 发现方式：实施 spec 第 6 节「图片走 OCR」时评估依赖限制。
