@@ -1309,6 +1309,22 @@ export function JobPage() {
     hasSucceededRevision: hasSucceededContentRevision,
   });
 
+  const revisionContext = useMemo<RevisionContextSelection>(
+    () => ({
+      dictionaryIds: selectedReferenceDictionaryIds,
+      referenceIds: selectedReferenceMaterialIds,
+    }),
+    [selectedReferenceDictionaryIds, selectedReferenceMaterialIds]
+  );
+  const revealFrequentPanel = useCallback(() => {
+    setFrequentPanelOpen(true);
+    setMobilePane("pending");
+    setFrequentPanelHighlightSeq((current) => current + 1);
+    window.setTimeout(() => {
+      frequentPanelContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }, [setFrequentPanelOpen]);
+
   useEffect(() => {
     if (
       !id ||
@@ -1328,24 +1344,8 @@ export function JobPage() {
     }
 
     safeWriteStorage(storageKey, "true");
-    setFrequentPanelOpen(true);
-  }, [id, jobQuery.data?.status, precheckStatus, segmentsQuery.data, segmentsQuery.isLoading, setFrequentPanelOpen]);
-
-  const revisionContext = useMemo<RevisionContextSelection>(
-    () => ({
-      dictionaryIds: selectedReferenceDictionaryIds,
-      referenceIds: selectedReferenceMaterialIds,
-    }),
-    [selectedReferenceDictionaryIds, selectedReferenceMaterialIds]
-  );
-  const revealFrequentPanel = useCallback(() => {
-    setFrequentPanelOpen(true);
-    setMobilePane("pending");
-    setFrequentPanelHighlightSeq((current) => current + 1);
-    window.setTimeout(() => {
-      frequentPanelContainerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 0);
-  }, [setFrequentPanelOpen]);
+    revealFrequentPanel();
+  }, [id, jobQuery.data?.status, precheckStatus, revealFrequentPanel, segmentsQuery.data, segmentsQuery.isLoading]);
   const beginFullRevision = useCallback(
     (mode: TranscriptRevisionMode, confirm = true, templateId?: string, options: { bypassPrecheck?: boolean } = {}) => {
       if (!options.bypassPrecheck && mode !== "doubts" && precheckGateActive) {
