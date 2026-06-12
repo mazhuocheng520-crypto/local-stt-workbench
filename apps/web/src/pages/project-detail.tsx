@@ -13,7 +13,7 @@ import type {
   TranscriptJob,
   TranscriptTransport,
 } from "@local-stt/shared";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
@@ -1185,6 +1185,7 @@ function MediaRow({
   const [activeJobId, setActiveJobId] = useState(media.latestJob?.id ?? null);
   const [retryPanelOpen, setRetryPanelOpen] = useState(false);
   const [hotwordsOpen, setHotwordsOpen] = useState(false);
+  const [pendingTranscribeTransport, setPendingTranscribeTransport] = useState<TranscriptTransport | null>(null);
   const [selectedDictionaryIds, setSelectedDictionaryIds] = useState<string[]>([]);
   const [includeProjectTerms, setIncludeProjectTerms] = useState(true);
   const liveMediaQuery = useQuery({
@@ -1251,8 +1252,16 @@ function MediaRow({
   const disabledTitle = !standardReady ? "请先到设置页填写豆包语音识别和火山云盘接入信息" : undefined;
   const latestJobIsFinished = latestJob?.status === "succeeded";
   const latestJobIsActive = latestJob?.status === "pending" || latestJob?.status === "running";
-  const startTranscribe = (transport: TranscriptTransport) => {
+  const suggestedHotwordCount = getSuggestedHotwordCount(hotwordPreviewQuery.data);
+  const submitTranscription = (transport: TranscriptTransport) => {
     transcribeMutation.mutate({ transport, dictionaryIds: selectedDictionaryIds, includeProjectTerms });
+  };
+  const startTranscribe = (transport: TranscriptTransport) => {
+    if (suggestedHotwordCount >= 5) {
+      setPendingTranscribeTransport(transport);
+      return;
+    }
+    submitTranscription(transport);
   };
 
   return (
@@ -1377,8 +1386,27 @@ function MediaRow({
           onFlash={() => startTranscribe("flash")}
         />
       )}
+      {pendingTranscribeTransport && (
+        <SimpleConfirmDialog
+          title={`还有 ${suggestedHotwordCount} 个热词待确认`}
+          description="待确认热词不会传入识别引擎，确认后识别更准。可以先到「关联参考资料」页确认，也可以直接转写。"
+          busy={transcribeMutation.isPending}
+          busyLabel="正在创建..."
+          confirmLabel="直接转写"
+          onCancel={() => setPendingTranscribeTransport(null)}
+          onConfirm={() => {
+            const transport = pendingTranscribeTransport;
+            setPendingTranscribeTransport(null);
+            submitTranscription(transport);
+          }}
+        />
+      )}
     </div>
   );
+}
+
+function getSuggestedHotwordCount(hotwordPreview: HotwordPreviewResponse | null | undefined) {
+  return hotwordPreview?.groups.reduce((total, group) => total + group.suggestedCount, 0) ?? 0;
 }
 
 function ReferenceTranscribeCard({
@@ -1416,9 +1444,21 @@ function ReferenceTranscribeCard({
   onStandard: () => void;
   onFlash: () => void;
 }) {
+  const suggestedHotwordCount = getSuggestedHotwordCount(hotwordPreview);
+
   return (
     <div className="min-w-[260px] rounded-lg border bg-muted/20 p-3">
       <div className="flex flex-wrap justify-end gap-2">
+        {suggestedHotwordCount > 0 && (
+          <button
+            type="button"
+            className={cn(badgeVariants({ variant: "warning" }), "cursor-pointer")}
+            onClick={onToggleOpen}
+            aria-expanded={open}
+          >
+            {suggestedHotwordCount} 个热词待确认
+          </button>
+        )}
         <Button type="button" disabled={disabled} title={title} onClick={onStandard}>
           {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           开始转写
@@ -1543,7 +1583,7 @@ function ReferenceDictionarySelector(props: {
   const { dictionaries, projectTermCount, hotwordPreview, hotwordPreviewPending, selectedIds } = props;
   const groups = hotwordPreview?.groups ?? [];
   const groupBySource = new Map(groups.map((group) => [group.source, group]));
-  const suggestedCount = groups.reduce((total, group) => total + group.suggestedCount, 0);
+  const suggestedCount = getSuggestedHotwordCount(hotwordPreview);
   const blockedCount = groups.reduce((total, group) => total + group.rejectedCount + group.disabledCount + group.filteredCount, 0);
   const previewText = hotwordPreviewPending
     ? "正在计算..."
