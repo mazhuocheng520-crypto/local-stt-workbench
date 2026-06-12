@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, inArray, like, ne } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne } from "drizzle-orm";
 import { createDictEntryRequestSchema, createDictionaryRequestSchema } from "@local-stt/shared";
 import { db } from "../db/client.js";
 import {
@@ -10,6 +10,7 @@ import {
   type DictEntryRow,
 } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
+import { likeContains } from "../utils/sql.js";
 import { nowIso } from "../utils/time.js";
 
 type DictionaryInput = {
@@ -251,7 +252,7 @@ export function listEntries(
   const size = Math.min(Math.max(options.size ?? 20, 1), 5000);
   const q = options.q?.trim();
   const conditions = q
-    ? and(eq(dictEntries.dictId, dictId), like(dictEntries.pattern, `%${escapeLike(q)}%`))
+    ? and(eq(dictEntries.dictId, dictId), likeContains(dictEntries.pattern, q))
     : eq(dictEntries.dictId, dictId);
 
   const total = db.select({ total: count() }).from(dictEntries).where(conditions).get()?.total ?? 0;
@@ -535,10 +536,6 @@ function ensureDictionaryNameAvailable(name: string, exceptId?: string) {
 
 function countEntries(dictId: string) {
   return db.select({ total: count() }).from(dictEntries).where(eq(dictEntries.dictId, dictId)).get()?.total ?? 0;
-}
-
-function escapeLike(value: string) {
-  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
 function escapeCsvCell(value: string) {
