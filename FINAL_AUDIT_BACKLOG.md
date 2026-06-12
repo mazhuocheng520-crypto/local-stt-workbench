@@ -1,5 +1,9 @@
 # 终极审计移交清单
 
+> ⚠️ **状态更新（2026-06-11 代码核对）：本清单大部分条目已完成，请勿按本文件重复施工。**
+> 已落地：凭证 AES-256-GCM 加密（`apps/api/src/services/credential-crypto.ts`）、上传 magic bytes 校验（`apps/api/src/services/upload-validation.ts`）、docs-site 文档站、Playwright E2E（`playwright.config.ts` + `pnpm e2e`）、Docker（`Dockerfile`/`docker-compose.yml`）、Tauri 桌面壳（`apps/desktop/`）、`pnpm docs:build`、audit 告警清零（见 KNOWN_ISSUES.md 已修复记录）、设置页备份恢复相关脚本（`pnpm backup`/`restore`/`check-integrity`）。
+> 仍然真实未决：API 测试覆盖率提升、i18n、默认数据目录迁移向导。当前未决事项的唯一入口见 `KNOWN_ISSUES.md`。
+
 记录所有“前面承诺过，但本轮没有硬做”的事项。原则：超过小补漏范围、需要新增大依赖、需要真实浏览器/真实云凭证、或需要大规模重构的项目，移交后续单独处理。
 
 ## 高优先级

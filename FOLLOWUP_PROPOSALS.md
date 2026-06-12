@@ -1,5 +1,9 @@
 # v2 自检后续修改意见清单
 
+> ⚠️ **状态更新（2026-06-11 代码核对）：本清单的 P0 已全部修复，请勿按本文件重复施工。**
+> P0-1 批量上传已支持多文件（`project-detail.tsx` 媒体上传区 `multiple` + 队列）；P0-2 批量导出已生成 zip 并有下载接口（`apps/api/src/services/batch-jobs.ts` `writeBatchExportZip` + `/download`）；P1-1 批量删除已有二次确认；P2-1 凭证加密、P2-2 magic bytes 校验均已落地。
+> 仍然未决：P2-3 图片 OCR（见 KNOWN_ISSUES.md）。当前未决事项的唯一入口见 `KNOWN_ISSUES.md`。
+
 > 用法：用户可以直接把整份文件 copy 给 Claude，让 Claude 设计下一轮 Prompt。
 > 每条问题都已分类 + 给修改建议，方便 Claude 排优先级。
 
