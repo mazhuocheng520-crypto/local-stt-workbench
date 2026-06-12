@@ -22,6 +22,7 @@ import {
   type TranscriptRevisionRow,
 } from "../db/schema.js";
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
+import { buildFileCacheHeaders, isETagFresh } from "../http/file-cache.js";
 import { enqueueMediaConversion } from "../services/media-processing.js";
 import { getLatestJobForMedia } from "../services/transcription.js";
 import { softDeleteProject } from "../services/trash.js";
@@ -284,8 +285,16 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const contentType = mediaFile.audioPath.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
     const fileSize = fileStat.size;
     const range = request.headers.range;
+    const cacheHeaders = buildFileCacheHeaders(fileStat);
 
     reply.header("Accept-Ranges", "bytes");
+    reply.header("Cache-Control", cacheHeaders.cacheControl);
+    reply.header("ETag", cacheHeaders.etag);
+    reply.header("Last-Modified", cacheHeaders.lastModified);
+
+    if (isETagFresh(request.headers["if-none-match"], cacheHeaders.etag)) {
+      return reply.code(304).send();
+    }
 
     if (range) {
       const match = range.match(/^bytes=(\d*)-(\d*)$/);
