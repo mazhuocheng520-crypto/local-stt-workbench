@@ -205,6 +205,18 @@ type PendingTermConfirmResult = {
   replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
 };
 
+type CorrectionLearningPrompt = {
+  from: string;
+  to: string;
+  remainingCount: number;
+  sampleSegmentId: string;
+};
+
+type CorrectionLearningStat = {
+  count: number;
+  prompted: boolean;
+};
+
 const segmentBatchSize = 500;
 
 function pendingItemKey(item: PendingActionKeyInput) {
@@ -230,6 +242,82 @@ async function getJobSegmentsInBatches(jobId: string, onProgress: (loadedCount: 
     }
     cursor = lastSegment.idx;
   }
+}
+
+function inferManualCorrectionPair(beforeText: string, afterText: string) {
+  if (beforeText === afterText) {
+    return null;
+  }
+
+  const beforeChars = Array.from(beforeText);
+  const afterChars = Array.from(afterText);
+  let prefixLength = 0;
+  while (
+    prefixLength < beforeChars.length &&
+    prefixLength < afterChars.length &&
+    beforeChars[prefixLength] === afterChars[prefixLength]
+  ) {
+    prefixLength += 1;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < beforeChars.length - prefixLength &&
+    suffixLength < afterChars.length - prefixLength &&
+    beforeChars[beforeChars.length - 1 - suffixLength] === afterChars[afterChars.length - 1 - suffixLength]
+  ) {
+    suffixLength += 1;
+  }
+
+  const from = beforeChars.slice(prefixLength, beforeChars.length - suffixLength).join("");
+  const to = afterChars.slice(prefixLength, afterChars.length - suffixLength).join("");
+  if (from.trim() !== from || to.trim() !== to || !isLearnableCorrectionTerm(from) || !isLearnableCorrectionTerm(to)) {
+    return null;
+  }
+
+  return { from, to };
+}
+
+function isLearnableCorrectionTerm(value: string) {
+  const length = Array.from(value).length;
+  return length >= 1 && length <= 10 && !/[\r\n]/.test(value) && !/^[\p{P}\p{S}\s]+$/u.test(value);
+}
+
+function correctionPairKey(pair: { from: string; to: string }) {
+  return JSON.stringify([pair.from, pair.to]);
+}
+
+function getRemainingCorrectionOccurrences(segments: TranscriptSegment[], from: string, excludeSegmentId: string) {
+  let remainingCount = 0;
+  let sampleSegmentId: string | null = null;
+
+  for (const segment of segments) {
+    if (segment.id === excludeSegmentId) {
+      continue;
+    }
+    const count = countOccurrences(segmentText(segment), from);
+    if (count === 0) {
+      continue;
+    }
+    remainingCount += count;
+    sampleSegmentId ??= segment.id;
+  }
+
+  return { remainingCount, sampleSegmentId };
+}
+
+function countOccurrences(text: string, term: string) {
+  if (!term) {
+    return 0;
+  }
+
+  let count = 0;
+  let index = text.indexOf(term);
+  while (index >= 0) {
+    count += 1;
+    index = text.indexOf(term, index + term.length);
+  }
+  return count;
 }
 
 function formatPendingTermConfirmMessage(result: PendingTermConfirmResult) {
@@ -310,6 +398,7 @@ export function JobPage() {
   const sseRetryCountRef = useRef(0);
   const jobNameRef = useRef("AI 整理任务");
   const autoOpenedPrecheckJobIdRef = useRef<string | null>(null);
+  const correctionStatsRef = useRef(new Map<string, CorrectionLearningStat>());
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
@@ -339,6 +428,7 @@ export function JobPage() {
   const [frequentThreshold, setFrequentThreshold] = useState(8);
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
+  const [correctionPrompt, setCorrectionPrompt] = useState<CorrectionLearningPrompt | null>(null);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
   const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
@@ -487,6 +577,8 @@ export function JobPage() {
   const frequentTerms = useMemo(() => frequentTermsResult?.items ?? [], [frequentTermsResult]);
   useEffect(() => {
     setIgnoredPendingKeys([]);
+    correctionStatsRef.current.clear();
+    setCorrectionPrompt(null);
   }, [id]);
   const postCheckRevision = useMemo(
     () =>
@@ -849,9 +941,85 @@ export function JobPage() {
     [confirmPendingTerms, id, queryClient, toast, updateSegmentCaches]
   );
 
+  const correctionLearningMutation = useMutation({
+    mutationFn: async (prompt: CorrectionLearningPrompt) => {
+      if (!id) {
+        throw new Error("找不到当前任务");
+      }
+
+      let dictionaryResult: PendingTermConfirmResult | null = null;
+      let dictionaryError: unknown = null;
+      if (targetDictionaryId) {
+        try {
+          dictionaryResult = await confirmPendingTerms([
+            {
+              term: prompt.from,
+              dictionaryTerm: prompt.to,
+              replacement: { from: prompt.from, to: prompt.to },
+              dictionaryId: targetDictionaryId,
+              segmentId: prompt.sampleSegmentId,
+              source: "frequent_term",
+            },
+          ]);
+        } catch (error) {
+          dictionaryError = error;
+        }
+      }
+
+      const replaceResult = await batchReplaceJobTerm(id, prompt.from, prompt.to);
+      return { dictionaryError, dictionaryResult, prompt, replaceResult };
+    },
+    onSuccess: async ({ dictionaryError, dictionaryResult, replaceResult }) => {
+      if (dictionaryResult?.updatedSegments?.length) {
+        updateSegmentCaches(dictionaryResult.updatedSegments);
+      }
+      updateSegmentCaches(replaceResult.segments);
+      setCorrectionPrompt(null);
+
+      const updatedCount = replaceResult.updatedCount + (dictionaryResult?.updatedSegments?.length ?? 0);
+      toast({
+        tone: "success",
+        message: dictionaryResult ? `已全部替换 ${updatedCount} 段，并已确认入库` : `已全部替换 ${updatedCount} 段`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
+      if (dictionaryResult) {
+        await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+      }
+      if (dictionaryError) {
+        toast(toErrorToast(dictionaryError, "替换已完成，入库失败"));
+      }
+    },
+    onError: (error) => toast(toErrorToast(error, "全部替换失败")),
+  });
+
   const handleSegmentSaved = useCallback(
     (updated: TranscriptSegment, beforeText?: string, afterText?: string) => {
       updateSegmentCache(updated);
+      if (beforeText && afterText) {
+        const correctionPair = inferManualCorrectionPair(beforeText, afterText);
+        if (correctionPair) {
+          const key = correctionPairKey(correctionPair);
+          const currentStat = correctionStatsRef.current.get(key) ?? { count: 0, prompted: false };
+          const nextStat = { ...currentStat, count: currentStat.count + 1 };
+
+          if (nextStat.count >= 2 && !nextStat.prompted && !correctionPrompt) {
+            const remaining = getRemainingCorrectionOccurrences(segments, correctionPair.from, updated.id);
+            if (remaining.remainingCount > 0 && remaining.sampleSegmentId) {
+              nextStat.prompted = true;
+              setCorrectionPrompt({
+                from: correctionPair.from,
+                to: correctionPair.to,
+                remainingCount: remaining.remainingCount,
+                sampleSegmentId: remaining.sampleSegmentId,
+              });
+            }
+          }
+
+          correctionStatsRef.current.set(key, nextStat);
+        }
+      }
+
       if (!activeFrequentTerm || !beforeText || !afterText) {
         return;
       }
@@ -871,7 +1039,7 @@ export function JobPage() {
         });
       }
     },
-    [activeFrequentTerm, frequentTerms, updateSegmentCache]
+    [activeFrequentTerm, correctionPrompt, frequentTerms, segments, updateSegmentCache]
   );
 
   const exportSelectedMutation = useMutation({
@@ -1856,6 +2024,41 @@ export function JobPage() {
       <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
         <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
       </section>
+
+      {correctionPrompt && (
+        <section
+          className={cn(
+            "rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950",
+            mobilePane !== "text" && "hidden md:block"
+          )}
+        >
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <p>
+              检测到你把“{correctionPrompt.from}”改成“{correctionPrompt.to}”已 2 次，剩余 {correctionPrompt.remainingCount}{" "}
+              处相同文本，是否全部替换？
+            </p>
+            <div className="flex shrink-0 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={correctionLearningMutation.isPending}
+                onClick={() => correctionLearningMutation.mutate(correctionPrompt)}
+              >
+                {correctionLearningMutation.isPending ? "正在替换..." : "全部替换"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={correctionLearningMutation.isPending}
+                onClick={() => setCorrectionPrompt(null)}
+              >
+                忽略
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {job.status === "succeeded" && (
         <div ref={frequentPanelContainerRef} className={cn("scroll-mt-72", mobilePane !== "pending" && "hidden md:block")}>
