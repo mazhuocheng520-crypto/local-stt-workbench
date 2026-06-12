@@ -1848,9 +1848,17 @@ export function JobPage() {
                 <Badge variant="outline" className="font-normal">
                   已编辑 {editedCount} / {segments.length}
                 </Badge>
-                <Badge variant={markedSegments.length > 0 ? "warning" : "outline"} className="font-normal">
-                  精华 {markedSegments.length}
-                </Badge>
+                {markedSegments.length > 0 && id ? (
+                  <Link to={`/app/jobs/${id}/highlights`} className="inline-flex">
+                    <Badge variant="warning" className="font-normal transition hover:bg-yellow-200">
+                      精华 {markedSegments.length}
+                    </Badge>
+                  </Link>
+                ) : (
+                  <Badge variant="outline" className="font-normal" title="在分段上点星标记精华">
+                    精华 {markedSegments.length}
+                  </Badge>
+                )}
               </div>
               <div className="flex shrink-0 flex-col gap-2 sm:items-end">
                 {workbenchProgress.visible && (
