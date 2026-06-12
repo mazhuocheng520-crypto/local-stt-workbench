@@ -432,7 +432,7 @@ export function JobPage() {
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt>(null);
   const [precheckGuidanceRequest, setPrecheckGuidanceRequest] = useState<PrecheckGuidanceRequest | null>(null);
   const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
-  const [mobilePane, setMobilePane] = useState<"player" | "text" | "pending">("text");
+  const [mobilePane, setMobilePane] = useState<"text" | "pending">("text");
   const [playerDetailsOpen, setPlayerDetailsOpen] = useStoredState(
     "workbench.playerDetailsOpen",
     false,
@@ -1827,12 +1827,7 @@ export function JobPage() {
   };
 
   return (
-    <div
-      className={cn(
-        "min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 animate-fade-in sm:px-4 xl:min-h-screen",
-        playerDetailsOpen ? "pb-[34rem] md:pb-[28rem]" : "pb-36 md:pb-28"
-      )}
-    >
+    <div className="min-h-[calc(100dvh-3.5rem)] space-y-4 px-3 py-3 pb-4 animate-fade-in sm:px-4 xl:min-h-screen">
       <div className="sticky top-14 z-30 space-y-2 pr-1 xl:top-4">
         <header className="rounded-lg border bg-card/95 px-4 py-2 shadow-sm backdrop-blur">
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -2002,12 +1997,11 @@ export function JobPage() {
       )}
 
       <div className="grid gap-2 md:hidden">
-        <div className="grid grid-cols-3 rounded-md border bg-card p-1">
-          {[
-            ["player", "播放"],
+        <div className="grid grid-cols-2 rounded-md border bg-card p-1">
+          {([
             ["text", "文本"],
             ["pending", "待确认"],
-          ].map(([key, label]) => (
+          ] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -2015,7 +2009,7 @@ export function JobPage() {
                 "rounded px-3 py-2 text-sm",
                 mobilePane === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
               )}
-              onClick={() => setMobilePane(key as typeof mobilePane)}
+              onClick={() => setMobilePane(key)}
             >
               {label}
             </button>
@@ -2464,7 +2458,7 @@ export function JobPage() {
         </div>
       )}
 
-      <section className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-3 py-2 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur md:left-14 sm:px-4">
+      <section className="sticky bottom-0 z-20 border-t bg-card/95 px-3 py-2 shadow-[0_-10px_30px_rgba(15,23,42,0.12)] backdrop-blur sm:px-4">
         <audio
           ref={audioRef}
           src={apiUrl(`/api/media/${job.mediaFileId}/file`)}
@@ -2475,14 +2469,8 @@ export function JobPage() {
           onTimeUpdate={(event) => setCurrentTimeMs(event.currentTarget.currentTime * 1000)}
           onLoadedMetadata={(event) => setAudioDurationSec(event.currentTarget.duration || 0)}
         />
-        <div className="mx-auto max-w-[1440px]">
+        <div className="space-y-2">
           <div className="flex flex-col gap-2 md:flex-row md:items-center">
-            <div className="min-w-0 md:w-64">
-              <p className="truncate text-sm font-medium">播放器与上下文</p>
-              <p className="truncate text-xs text-muted-foreground">
-                {activeSegment ? `当前第 ${activeSegment.idx + 1} 段 · ${formatTimestamp(activeSegment.startMs)}` : "未开始播放"}
-              </p>
-            </div>
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <Button
                 type="button"
@@ -2504,9 +2492,12 @@ export function JobPage() {
                 onInput={(event) => seekToMs(Number(event.currentTarget.value) * 1000)}
                 onChange={(event) => seekToMs(Number(event.target.value) * 1000)}
               />
-              <span className="w-[7.5rem] shrink-0 text-right text-xs text-muted-foreground">
-                {formatTimestamp(currentTimeMs)} / {formatTimestamp(audioDuration * 1000)}
-              </span>
+              <div className="w-[8.75rem] shrink-0 text-right text-xs text-muted-foreground">
+                <p>{formatTimestamp(currentTimeMs)} / {formatTimestamp(audioDuration * 1000)}</p>
+                <p className="truncate text-[11px]">
+                  {activeSegment ? `第 ${activeSegment.idx + 1} 段 · ${formatTimestamp(activeSegment.startMs)}` : "未开始播放"}
+                </p>
+              </div>
             </div>
             <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => setPlayerDetailsOpen((current) => !current)}>
               {playerDetailsOpen ? "收起上下文" : "展开上下文"}
@@ -2514,7 +2505,7 @@ export function JobPage() {
             </Button>
           </div>
           {playerDetailsOpen && (
-            <div className="mt-3 grid max-h-[70dvh] gap-4 overflow-y-auto border-t pt-3 xl:grid-cols-[minmax(0,1fr)_360px]">
+            <div className="grid max-h-[50dvh] gap-4 overflow-y-auto border-t pt-3 xl:grid-cols-[minmax(0,1fr)_360px]">
               <div className="min-w-0">
                 <WaveformView mediaFileId={job.mediaFileId} currentTimeMs={currentTimeMs} durationSec={audioDuration} onSeek={seekToMs} />
                 <div className="mt-3 flex flex-wrap items-center gap-3">
