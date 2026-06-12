@@ -1675,13 +1675,13 @@ export function JobPage() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const isTyping =
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLSelectElement;
+      const isEditing = isEditableShortcutTarget(event.target);
 
-      if (event.key === " " && !isTyping) {
+      if (isEditing) {
+        return;
+      }
+
+      if (event.key === " ") {
         event.preventDefault();
         togglePlayback();
         return;
