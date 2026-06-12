@@ -39,7 +39,7 @@ describe("api routes", () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    await app?.close();
     delete process.env.DATA_DIR;
     await removeTempDataDir();
   });
@@ -56,6 +56,19 @@ describe("api routes", () => {
     });
     expect(tauriHealth.statusCode).toBe(200);
     expect(tauriHealth.headers["access-control-allow-origin"]).toBe("http://tauri.localhost");
+
+    const rejectedCrossSiteWrite = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { origin: "http://127.0.0.1:5173" },
+      payload: {
+        name: "should be blocked",
+        description: "missing local client header",
+        projectType: "test",
+        speaker: "test",
+      },
+    });
+    expect(rejectedCrossSiteWrite.statusCode).toBe(403);
 
     const createProject = await app.inject({
       method: "POST",
@@ -266,9 +279,28 @@ describe("api routes", () => {
     expect(dryRun.statusCode).toBe(200);
     expect(dryRun.json()).toMatchObject({ total: 1, conflictCount: 1 });
 
+    const formulaTerm = "=SUM(1,1)";
+    const now = new Date().toISOString();
+    db.insert(schema.dictEntries)
+      .values({
+        id: randomUUID(),
+        dictId: ids.dictionaryId,
+        pattern: formulaTerm,
+        replacement: formulaTerm,
+        matchType: "exact",
+        caseSensitive: true,
+        priority: 99,
+        enabled: true,
+        note: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
     const exportCsv = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/export` });
     expect(exportCsv.statusCode).toBe(200);
     expect(exportCsv.headers["content-type"]).toContain("text/csv");
+    expect(exportCsv.body).toContain(`"'${formulaTerm}"`);
 
     const duplicateDictionary = await app.inject({
       method: "POST",
@@ -563,9 +595,18 @@ describe("api routes", () => {
 
     const corrections = await app.inject({ method: "GET", url: "/api/error-corrections?status=pending" });
     expect(corrections.statusCode).toBe(200);
+    expect(corrections.json()).toMatchObject({ limit: 100, offset: 0 });
     const correctionItems = corrections.json<{ items: Array<{ id: string }> }>().items;
     expect(correctionItems.length).toBeGreaterThan(0);
     ids.correctionId = correctionItems[0]!.id;
+
+    const pagedCorrections = await app.inject({ method: "GET", url: "/api/error-corrections?status=pending&limit=1&offset=0" });
+    expect(pagedCorrections.statusCode).toBe(200);
+    expect(pagedCorrections.json<{ items: Array<{ id: string }>; limit: number; offset: number; total: number }>()).toMatchObject({
+      limit: 1,
+      offset: 0,
+    });
+    expect(pagedCorrections.json<{ items: Array<{ id: string }> }>().items.length).toBeLessThanOrEqual(1);
 
     const addCorrectionToDictionary = await app.inject({
       method: "POST",
@@ -633,6 +674,10 @@ describe("api routes", () => {
     const cancelRetry = await app.inject({ method: "POST", url: `/api/batch-jobs/${retryBatchId}/cancel` });
     expect(cancelRetry.statusCode).toBe(200);
 
+    const syncWithoutVault = await app.inject({ method: "POST", url: `/api/jobs/${ids.jobId}/obsidian-sync` });
+    expect(syncWithoutVault.statusCode).toBe(400);
+    expect(syncWithoutVault.body).toContain("还没有配置 Obsidian Vault 路径");
+
     const vaultPath = join(tempDataDir, "obsidian-vault");
     await mkdir(vaultPath, { recursive: true });
     const obsidianConfig = await app.inject({
@@ -684,6 +729,13 @@ describe("api routes", () => {
       entityName: "审计测试",
       changes: { name: "审计测试" },
     });
+    await auditModule.createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: randomUUID(),
+      entityName: "=danger",
+      changes: { name: "=danger" },
+    });
 
     const logs = await app.inject({ method: "GET", url: "/api/audit-logs?limit=20" });
     expect(logs.statusCode).toBe(200);
@@ -706,6 +758,7 @@ describe("api routes", () => {
     expect(exportCsv.statusCode).toBe(200);
     expect(exportCsv.headers["content-type"]).toContain("text/csv");
     expect(exportCsv.body).toContain("动作");
+    expect(exportCsv.body).toContain("\"'=danger\"");
 
     const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=bad" });
     expect(invalidAuditFilter.statusCode).toBe(400);

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -25,6 +26,7 @@ async function mockWorkbenchApi(page: Page) {
     mediaCount: 2,
   };
   const deletedTrashProjectIds = new Set<string>();
+  let mediaUploadAttempts = 0;
   const disclosureJob = {
     id: disclosureJobId,
     mediaFileId: disclosureMediaId,
@@ -108,6 +110,37 @@ async function mockWorkbenchApi(page: Page) {
 
     if (path === `/api/media/${disclosureMediaId}`) {
       await route.fulfill({ json: disclosureMedia });
+      return;
+    }
+
+    if (path === `/api/projects/${disclosureProjectId}/media` && request.method() === "POST") {
+      mediaUploadAttempts += 1;
+      if (mediaUploadAttempts === 2) {
+        await route.fulfill({ status: 500, json: { error: { message: "模拟上传失败" } } });
+        return;
+      }
+
+      const uploadIdSuffix = String(mediaUploadAttempts).padStart(12, "0");
+      await route.fulfill({
+        json: {
+          id: `77777777-7777-4777-8777-${uploadIdSuffix}`,
+          projectId: disclosureProjectId,
+          originalName: `mock-upload-${mediaUploadAttempts}.mp3`,
+          originalPath: `data/projects/disclosure/mock-upload-${mediaUploadAttempts}.mp3`,
+          sourceUrl: null,
+          audioPath: `data/projects/disclosure/mock-upload-${mediaUploadAttempts}.mp3`,
+          audioSizeBytes: 1024,
+          mimeType: "audio/mpeg",
+          sizeBytes: 1024,
+          durationSec: 12,
+          summaryJson: null,
+          status: "converted",
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+          latestJob: null,
+        },
+      });
       return;
     }
 
@@ -414,4 +447,63 @@ test("smoke 6: 工作台在 AI 整理入口展示发送内容和费用披露", a
   await expect(page.getByText("AI 整理会发送文本到当前模型服务")).toBeVisible();
   await expect(page.getByText(/逐字稿、已选词库、参考资料摘要、个人记忆和当前模板/)).toBeVisible();
   await expect(page.getByText(/实际账单以服务商最终 token 消耗为准/)).toBeVisible();
+
+  await page.getByRole("button", { name: "导出" }).click();
+  const obsidianSetupLink = page.getByRole("link", { name: "配置 Obsidian 后同步" });
+  await expect(obsidianSetupLink).toBeVisible();
+  await obsidianSetupLink.click();
+  await expect(page).toHaveURL(/\/app\/obsidian$/);
+  await expect(page.getByRole("heading", { name: "本地笔记同步" })).toBeVisible();
+});
+
+test("smoke 7: 移动端工作台不横向溢出且滚动后播放器保持紧凑", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/app/jobs/${disclosureJobId}`);
+
+  await expect(page.getByRole("button", { name: /播放音频|暂停音频/ })).toBeVisible();
+  const initialScrollWidth = await page.evaluate(() =>
+    Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
+  );
+  expect(initialScrollWidth).toBeLessThanOrEqual(390);
+
+  await page.evaluate(() => window.scrollTo(0, 520));
+  await page.waitForFunction(() => window.scrollY > 240);
+  await expect(page.getByRole("button", { name: "回到顶部看上下文" })).toBeVisible();
+
+  const scrolledWidth = await page.evaluate(() =>
+    Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
+  );
+  expect(scrolledWidth).toBeLessThanOrEqual(390);
+});
+
+test("smoke 8: 项目详情批量上传显示部分失败并可单项重试", async ({ page }) => {
+  await page.goto(`/app/projects/${disclosureProjectId}`);
+
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "lesson-a.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("mock-audio-a") },
+    { name: "lesson-b.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("mock-audio-b") },
+  ]);
+
+  await expect(page.getByText("上传队列")).toBeVisible();
+  await expect(page.getByText("lesson-a.mp3")).toBeVisible();
+  await expect(page.getByText("lesson-b.mp3")).toBeVisible();
+  await expect(page.getByText("1/2 已完成")).toBeVisible();
+  await expect(page.getByText("模拟上传失败")).toBeVisible();
+
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByText("2/2 已完成")).toBeVisible();
+  await expect(page.getByText("模拟上传失败")).not.toBeVisible();
+});
+
+test("smoke 9: 简单模式隐藏高级侧栏入口", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("displayMode", "simple");
+  });
+
+  await page.goto("/app");
+
+  await expect(page.getByRole("link", { name: "新建项目", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "记忆中心" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "批处理任务" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "本地笔记同步" })).toHaveCount(0);
 });
