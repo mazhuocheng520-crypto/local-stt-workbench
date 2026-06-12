@@ -205,8 +205,31 @@ type PendingTermConfirmResult = {
   replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
 };
 
+const segmentBatchSize = 500;
+
 function pendingItemKey(item: PendingActionKeyInput) {
   return `${item.source}:${item.term}:${item.segmentId ?? ""}`;
+}
+
+async function getJobSegmentsInBatches(jobId: string, onProgress: (loadedCount: number) => void) {
+  const loaded: TranscriptSegment[] = [];
+  let cursor: number | undefined;
+
+  for (;;) {
+    const batch = await getJobSegments(jobId, { cursor, limit: segmentBatchSize });
+    loaded.push(...batch);
+    onProgress(loaded.length);
+
+    if (batch.length < segmentBatchSize) {
+      return loaded;
+    }
+
+    const lastSegment = batch[batch.length - 1];
+    if (!lastSegment || lastSegment.idx === cursor) {
+      return loaded;
+    }
+    cursor = lastSegment.idx;
+  }
 }
 
 function formatPendingTermConfirmMessage(result: PendingTermConfirmResult) {
@@ -343,6 +366,7 @@ export function JobPage() {
     serializeStoredBoolean
   );
   const [exportPreference, setExportPreference] = useState<ExportPreference>(() => readExportPreference());
+  const [segmentsLoadedCount, setSegmentsLoadedCount] = useState(0);
 
   const jobQuery = useQuery({
     queryKey: ["job", id],
@@ -353,8 +377,13 @@ export function JobPage() {
   useDocumentTitle(jobQuery.data?.mediaName ? `${jobQuery.data.mediaName} · ${appTitle}` : `工作台 · ${appTitle}`);
   const segmentsQuery = useQuery({
     queryKey: ["job", id, "segments"],
-    queryFn: () => getJobSegments(id!),
-    enabled: Boolean(id),
+    queryFn: () => {
+      setSegmentsLoadedCount(0);
+      return jobQuery.data?.status === "succeeded"
+        ? getJobSegmentsInBatches(id!, setSegmentsLoadedCount)
+        : getJobSegments(id!);
+    },
+    enabled: Boolean(id) && Boolean(jobQuery.data),
   });
   const revisionsQuery = useQuery({
     queryKey: ["job", id, "revisions"],
@@ -424,6 +453,9 @@ export function JobPage() {
   });
 
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
+  useEffect(() => {
+    setSegmentsLoadedCount(0);
+  }, [id]);
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
   const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
   const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
@@ -1883,7 +1915,7 @@ export function JobPage() {
             <div>
               <h2 className="text-base font-medium">原始转写分段</h2>
               <p className="text-xs text-muted-foreground">
-                {segmentsQuery.isLoading ? "正在加载分段..." : `${segments.length} 段`}
+                {segmentsQuery.isLoading ? `正在加载分段…(已加载 ${segmentsLoadedCount} 段)` : `${segments.length} 段`}
               </p>
             </div>
             <div className="flex rounded-md border bg-background p-1">
