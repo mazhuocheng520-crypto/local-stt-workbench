@@ -102,7 +102,7 @@ describe("job page helpers", () => {
       pendingFrequentCount: 0,
       hasSucceededRevision: false,
     });
-    expect(needsPrecheck.steps.map((step) => step.status)).toEqual(["done", "current", "pending"]);
+    expect(needsPrecheck.steps.map((step) => step.status)).toEqual(["done", "current", "pending", "pending"]);
     expect(needsPrecheck.steps[1]?.action).toBe("run_precheck");
 
     const needsPending = deriveWorkbenchProgress({
@@ -124,8 +124,19 @@ describe("job page helpers", () => {
       pendingFrequentCount: 0,
       hasSucceededRevision: false,
     });
-    expect(readyToRevise.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(readyToRevise.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(readyToRevise.steps[2]?.action).toBe("start_revision");
+
+    const readyToExport = deriveWorkbenchProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "succeeded",
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: true,
+    });
+    expect(readyToExport.steps.map((step) => step.status)).toEqual(["done", "done", "done", "current"]);
+    expect(readyToExport.steps[3]?.action).toBe("none");
   });
 
   it("treats partial failure with no pending items as completed precheck", () => {
@@ -138,7 +149,7 @@ describe("job page helpers", () => {
       hasSucceededRevision: false,
     });
 
-    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(progress.steps[1]?.action).toBe("none");
     expect(progress.steps[2]?.action).toBe("start_revision");
   });
@@ -154,7 +165,7 @@ describe("job page helpers", () => {
     });
 
     expect(progress.pendingPrecheckCount).toBe(3);
-    expect(progress.steps.map((step) => step.status)).toEqual(["done", "current", "pending"]);
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "current", "pending", "pending"]);
     expect(progress.steps[1]?.action).toBe("open_pending");
   });
 
@@ -168,7 +179,7 @@ describe("job page helpers", () => {
       hasSucceededRevision: false,
     });
 
-    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current"]);
+    expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(progress.steps[1]?.action).toBe("none");
   });
 

@@ -129,18 +129,19 @@ export function ProjectDetailPage() {
   });
 
   const batchMutation = useMutation({
-    mutationFn: (input: { type: "transcribe" | "export" | "delete" }) => {
+    mutationFn: (input: { type: "transcribe" | "export" | "delete"; mediaIds?: string[] }) => {
+      const targetMediaIds = input.mediaIds ?? selectedMediaIds;
       if (input.type === "export") {
         const jobIds = mediaFiles
-          .filter((media) => selectedMediaIds.includes(media.id))
+          .filter((media) => targetMediaIds.includes(media.id))
           .map((media) => media.latestJob?.id)
           .filter((jobId): jobId is string => Boolean(jobId));
         return createBatchJob({ type: "export", jobIds, format: "md" });
       }
-      return createBatchJob({ type: input.type, mediaIds: selectedMediaIds });
+      return createBatchJob({ type: input.type, mediaIds: targetMediaIds });
     },
     onMutate: (input) => {
-      const count = selectedMediaIds.length;
+      const count = input.mediaIds?.length ?? selectedMediaIds.length;
       const message =
         input.type === "transcribe"
           ? `已创建批量转写任务，共 ${count} 个文件。长音频可能需要几分钟。`
@@ -167,6 +168,10 @@ export function ProjectDetailPage() {
   const selectedMediaFiles = useMemo(
     () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
     [mediaFiles, selectedMediaIds]
+  );
+  const readyToTranscribeMedia = useMemo(
+    () => mediaFiles.filter((media) => media.status === "converted" && !media.latestJob),
+    [mediaFiles]
   );
   const settings = settingsQuery.data?.settings ?? {};
   const standardReady = isStandardConfigured(settings);
@@ -263,6 +268,21 @@ export function ProjectDetailPage() {
                     {batchMode && <p className="text-sm text-muted-foreground">已选择 {selectedMediaIds.length} 个媒体</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {readyToTranscribeMedia.length >= 2 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={batchMutation.isPending}
+                        onClick={() =>
+                          batchMutation.mutate({
+                            type: "transcribe",
+                            mediaIds: readyToTranscribeMedia.map((media) => media.id),
+                          })
+                        }
+                      >
+                        转写全部待转写({readyToTranscribeMedia.length})
+                      </Button>
+                    )}
                     <IfMode mode="standard">
                       <Button type="button" variant="outline" size="sm" onClick={() => setBatchMode((current) => !current)}>
                         {batchMode ? "退出批量操作" : "批量操作"}

@@ -13,7 +13,7 @@ export const OVERVIEW_INITIAL_LIMIT = 2;
 export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 20;
 export const SUMMARY_CHAPTER_INITIAL_LIMIT = 8;
 
-export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";
+export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision" | "export";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
 
 export type WorkbenchProgressStep = {
@@ -65,6 +65,12 @@ export function deriveWorkbenchProgress(input: {
         label: "整理改写",
         status: revisionDone ? "done" : precheckDone ? "current" : "pending",
         action: revisionDone ? "none" : precheckDone ? "start_revision" : "none",
+      },
+      {
+        id: "export",
+        label: "导出笔记",
+        status: revisionDone ? "current" : "pending",
+        action: "none",
       },
     ] satisfies WorkbenchProgressStep[],
   };
