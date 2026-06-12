@@ -484,6 +484,7 @@ export function JobPage() {
   const handledRevisionDoneIdRef = useRef<string | null>(null);
   const sseActiveRevisionIdRef = useRef<string | null>(null);
   const sseRetryCountRef = useRef(0);
+  const autoOpenedPrecheckJobIdRef = useRef<string | null>(null);
   const jobNameRef = useRef("AI 整理任务");
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
@@ -1302,6 +1303,28 @@ export function JobPage() {
     pendingFrequentCount: visiblePrecheckTerms.length,
     hasSucceededRevision: hasSucceededContentRevision,
   });
+
+  useEffect(() => {
+    if (
+      !id ||
+      autoOpenedPrecheckJobIdRef.current === id ||
+      jobQuery.data?.status !== "succeeded" ||
+      precheckStatus !== null ||
+      segmentsQuery.isLoading ||
+      !segmentsQuery.data
+    ) {
+      return;
+    }
+
+    const storageKey = `workbench.reviewQueueAutoOpened.${id}`;
+    autoOpenedPrecheckJobIdRef.current = id;
+    if (safeReadStorage(storageKey) === "true") {
+      return;
+    }
+
+    safeWriteStorage(storageKey, "true");
+    setFrequentPanelOpen(true);
+  }, [id, jobQuery.data?.status, precheckStatus, segmentsQuery.data, segmentsQuery.isLoading, setFrequentPanelOpen]);
   const revisionContext = useMemo<RevisionContextSelection>(
     () => ({
       dictionaryIds: selectedReferenceDictionaryIds,
