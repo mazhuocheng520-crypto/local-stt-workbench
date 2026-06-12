@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import mammoth from "mammoth";
@@ -20,6 +20,10 @@ import { buildLlmCredentialsForActive, readEffectiveSettings, validateLlmCredent
 import { normalizeLlmError } from "./llm-provider.js";
 
 export const projectAssetMaxBytes = 50 * 1024 * 1024;
+const maxParseBytes = 20 * 1024 * 1024;
+const maxPptxEntries = 500;
+const maxPptxSlides = 300;
+const maxPptxXmlBytes = 5 * 1024 * 1024;
 export const imageOcrPendingSummary = "图片 OCR 识字暂未接入；已保存图片，暂不提取关键词。";
 
 const supportedAssetMimeTypes = new Set([
@@ -455,7 +459,7 @@ export async function extractTextFromFile(path: string, mimeType: string) {
 
   if (mimeType === "application/pdf" || extension === ".pdf") {
     const { PDFParse } = await import("pdf-parse");
-    const parser = new PDFParse({ data: await readFile(path) });
+    const parser = new PDFParse({ data: await readFileForParsing(path) });
     const result = await parser.getText();
     await parser.destroy();
     return result.text;
@@ -467,14 +471,27 @@ export async function extractTextFromFile(path: string, mimeType: string) {
   }
 
   if (mimeType === "application/vnd.openxmlformats-officedocument.presentationml.presentation" || extension === ".pptx") {
-    return extractPptxText(await readFile(path));
+    return extractPptxText(await readFileForParsing(path));
   }
 
   if (mimeType.startsWith("text/") || extension === ".txt" || extension === ".md" || extension === ".markdown") {
-    return readFile(path, "utf8");
+    return readTextFileForParsing(path);
   }
 
   throw unsupportedMediaType("暂不支持这个参考资料格式，请上传图片 / 文档 / TXT / MD");
+}
+
+async function readFileForParsing(path: string) {
+  const fileStat = await stat(path);
+  if (fileStat.size > maxParseBytes) {
+    throw badRequest("参考资料解析上限为 20MB，请拆分后上传");
+  }
+  return readFile(path);
+}
+
+async function readTextFileForParsing(path: string) {
+  const buffer = await readFileForParsing(path);
+  return buffer.toString("utf8");
 }
 
 async function summarizeAssetText(extractedText: string) {
@@ -624,15 +641,25 @@ function isImageAsset(mimeType: string, extension: string) {
 
 async function extractPptxText(buffer: Buffer) {
   const zip = new PizZip(buffer);
-  const slideNames = Object.keys(zip.files)
+  const zipEntryNames = Object.keys(zip.files);
+  if (zipEntryNames.length > maxPptxEntries) {
+    throw badRequest("PPTX 文件结构过大，请拆分后上传");
+  }
+  const slideNames = zipEntryNames
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (slideNames.length > maxPptxSlides) {
+    throw badRequest("PPTX 页数过多，请拆分后上传");
+  }
   const parts: string[] = [];
 
   for (const name of slideNames) {
     const xml = zip.file(name)?.asText();
     if (!xml) {
       continue;
+    }
+    if (Buffer.byteLength(xml, "utf8") > maxPptxXmlBytes) {
+      throw badRequest("PPTX 单页内容过大，请拆分后上传");
     }
     const parsed = (await parseStringPromise(xml)) as unknown;
     collectXmlTextNodes(parsed, parts);

@@ -56,6 +56,7 @@
       "@volcengine/tos-sdk>axios": "0.32.0",
       "axios-adapter-uniapp>axios": "0.32.0",
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
+      "shell-quote": "1.8.4",
       "vitepress>vite": "6.4.2"
     }
   },

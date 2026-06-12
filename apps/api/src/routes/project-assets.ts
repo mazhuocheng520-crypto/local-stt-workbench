@@ -101,24 +101,23 @@ export async function registerProjectAssetRoutes(app: FastifyInstance) {
     await mkdir(getProjectAssetsDir(params.id), { recursive: true });
     const fileId = randomUUID();
     const originalPath = join(getProjectAssetsDir(params.id), buildSafeFileName(fileId, originalName));
-    await pipeline(uploadedFile.file, createWriteStream(originalPath));
-
-    if (uploadedFile.file.truncated) {
-      await rm(originalPath, { force: true });
-      throw badRequest("参考资料不能超过 50MB");
-    }
-
+    let fileStat: Awaited<ReturnType<typeof stat>>;
     try {
+      await pipeline(uploadedFile.file, createWriteStream(originalPath));
+
+      if (uploadedFile.file.truncated) {
+        throw badRequest("参考资料不能超过 50MB");
+      }
+
       await assertUploadMagicBytes(originalPath, originalName, uploadedFile.mimetype, "asset");
+
+      fileStat = await stat(originalPath);
+      if (fileStat.size > projectAssetMaxBytes) {
+        throw badRequest("参考资料不能超过 50MB");
+      }
     } catch (error) {
       await rm(originalPath, { force: true });
       throw error;
-    }
-
-    const fileStat = await stat(originalPath);
-    if (fileStat.size > projectAssetMaxBytes) {
-      await rm(originalPath, { force: true });
-      throw badRequest("参考资料不能超过 50MB");
     }
 
     const asset = createProjectAsset({

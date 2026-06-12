@@ -89,9 +89,12 @@ export { apiUrl } from "./api-url";
 
 const maxMediaUploadBytes = 2 * 1024 * 1024 * 1024;
 const maxProjectAssetUploadBytes = 50 * 1024 * 1024;
+const localClientHeaderName = "X-Local-STT-Client";
+const localClientHeaderValue = "web";
+const safeHttpMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
+  const headers = withLocalClientHeader(init);
   if (init?.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -752,6 +755,7 @@ export function uploadReferenceMaterialFile(referenceId: string, file: File, onP
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
     xhr.open("POST", apiUrl(`/api/reference-materials/${referenceId}/files`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -1109,6 +1113,7 @@ export function uploadMedia(projectId: string, file: File, onProgress: (progress
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
     xhr.open("POST", apiUrl(`/api/projects/${projectId}/media`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -1189,6 +1194,7 @@ export function uploadProjectAsset(projectId: string, file: File, onProgress: (p
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
     xhr.open("POST", apiUrl(`/api/projects/${projectId}/assets`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -1203,10 +1209,22 @@ function readXhrError(xhr: XMLHttpRequest) {
 
 async function safeFetch(input: RequestInfo | URL, init?: RequestInit) {
   try {
-    return await fetch(typeof input === "string" ? apiUrl(input) : input, init);
+    return await fetch(typeof input === "string" ? apiUrl(input) : input, {
+      ...init,
+      headers: withLocalClientHeader(init),
+    });
   } catch (error) {
     throw new Error(toUserErrorMessage(error));
   }
+}
+
+function withLocalClientHeader(init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (!safeHttpMethods.has(method)) {
+    headers.set(localClientHeaderName, localClientHeaderValue);
+  }
+  return headers;
 }
 
 function readDownloadFilename(contentDisposition: string | null) {

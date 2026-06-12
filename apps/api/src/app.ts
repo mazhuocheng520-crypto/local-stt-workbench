@@ -42,6 +42,9 @@ config({ path: join(workspaceRoot, ".env") });
 
 const maxJsonBodyBytes = readPositiveIntegerEnv("API_JSON_BODY_LIMIT_BYTES", 5 * 1024 * 1024);
 const maxFileBytes = readPositiveIntegerEnv("API_UPLOAD_FILE_LIMIT_BYTES", 2 * 1024 * 1024 * 1024);
+const localClientHeaderName = "x-local-stt-client";
+const localClientHeaderValue = "web";
+const safeHttpMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 export const allowedCorsOrigins = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
@@ -84,6 +87,28 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   await app.register(cors, {
     origin: [...allowedCorsOrigins],
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (safeHttpMethods.has(request.method)) {
+      return;
+    }
+
+    const origin = request.headers.origin;
+    if (!origin) {
+      return;
+    }
+
+    const clientHeader = request.headers[localClientHeaderName];
+    const clientHeaderValue = Array.isArray(clientHeader) ? clientHeader[0] : clientHeader;
+    if (!allowedCorsOrigins.includes(origin as (typeof allowedCorsOrigins)[number]) || clientHeaderValue !== localClientHeaderValue) {
+      return reply.status(403).send({
+        error: {
+          code: "FORBIDDEN_ORIGIN",
+          message: "请求来源未通过本地客户端校验",
+        },
+      });
+    }
   });
 
   await app.register(multipart, {
