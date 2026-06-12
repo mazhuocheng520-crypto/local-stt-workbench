@@ -996,7 +996,11 @@ export function JobPage() {
   const handleSegmentSaved = useCallback(
     (updated: TranscriptSegment, beforeText?: string, afterText?: string) => {
       updateSegmentCache(updated);
-      if (beforeText && afterText) {
+      const shouldUseFrequentTermReplacement = Boolean(
+        activeFrequentTerm && beforeText?.includes(activeFrequentTerm.term)
+      );
+
+      if (beforeText && afterText && !shouldUseFrequentTermReplacement && !batchReplacePrompt && !correctionPrompt) {
         const correctionPair = inferManualCorrectionPair(beforeText, afterText);
         if (correctionPair) {
           const key = correctionPairKey(correctionPair);
@@ -1031,7 +1035,7 @@ export function JobPage() {
         return;
       }
       const remainingCount = Math.max(0, frequentTerms.find((item) => item.term === activeFrequentTerm.term)?.count ?? 0);
-      if (remainingCount > 1) {
+      if (remainingCount > 1 && !batchReplacePrompt && !correctionPrompt) {
         setBatchReplacePrompt({
           from: activeFrequentTerm.term,
           to: replacement,
@@ -1039,7 +1043,7 @@ export function JobPage() {
         });
       }
     },
-    [activeFrequentTerm, correctionPrompt, frequentTerms, segments, updateSegmentCache]
+    [activeFrequentTerm, batchReplacePrompt, correctionPrompt, frequentTerms, segments, updateSegmentCache]
   );
 
   const exportSelectedMutation = useMutation({
