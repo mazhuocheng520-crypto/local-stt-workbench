@@ -1842,25 +1842,27 @@ export function JobPage() {
                 <p className="truncate text-sm font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto] lg:col-span-2">
+            <div className="grid grid-cols-1 items-center gap-3 xl:grid-cols-[minmax(0,1fr)_auto] lg:col-span-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <JobStatusBadge status={job.status} />
-                <Badge variant="outline" className="font-normal">
+                <span className="shrink-0 [&>*]:whitespace-nowrap">
+                  <JobStatusBadge status={job.status} />
+                </span>
+                <Badge variant="outline" className="shrink-0 whitespace-nowrap font-normal">
                   已编辑 {editedCount} / {segments.length}
                 </Badge>
                 {markedSegments.length > 0 && id ? (
-                  <Link to={`/app/jobs/${id}/highlights`} className="inline-flex">
-                    <Badge variant="warning" className="font-normal transition hover:bg-yellow-200">
+                  <Link to={`/app/jobs/${id}/highlights`} className="inline-flex shrink-0 whitespace-nowrap">
+                    <Badge variant="warning" className="whitespace-nowrap font-normal transition hover:bg-yellow-200">
                       精华 {markedSegments.length}
                     </Badge>
                   </Link>
                 ) : (
-                  <Badge variant="outline" className="font-normal" title="在分段上点星标记精华">
+                  <Badge variant="outline" className="shrink-0 whitespace-nowrap font-normal" title="在分段上点星标记精华">
                     精华 {markedSegments.length}
                   </Badge>
                 )}
               </div>
-              <div className="flex shrink-0 flex-col gap-2 sm:items-end">
+              <div className="flex min-w-0 flex-col gap-2 xl:items-end">
                 {workbenchProgress.visible && (
                   <WorkbenchProgressBar
                     steps={workbenchProgress.steps}
