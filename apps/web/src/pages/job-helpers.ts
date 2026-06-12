@@ -20,7 +20,7 @@ export type WorkbenchProgressStep = {
   id: WorkbenchProgressStepId;
   label: string;
   status: WorkbenchProgressStepStatus;
-  action: "none" | "run_precheck" | "open_pending" | "start_revision";
+  action: "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
 };
 
 export function deriveWorkbenchProgress(input: {
@@ -70,7 +70,7 @@ export function deriveWorkbenchProgress(input: {
         id: "export",
         label: "导出笔记",
         status: revisionDone ? "current" : "pending",
-        action: "none",
+        action: revisionDone ? "export" : "none",
       },
     ] satisfies WorkbenchProgressStep[],
   };

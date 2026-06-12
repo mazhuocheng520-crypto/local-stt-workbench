@@ -15,6 +15,7 @@ export function WorkbenchProgressBar({
   onRunPrecheck,
   onOpenPending,
   onStartRevision,
+  onExport,
 }: {
   steps: WorkbenchProgressStep[];
   pendingPrecheckCount: number;
@@ -22,9 +23,11 @@ export function WorkbenchProgressBar({
   onRunPrecheck: () => void;
   onOpenPending: () => void;
   onStartRevision: () => void;
+  onExport: () => void;
 }) {
   const precheckStep = steps.find((step) => step.id === "precheck");
   const revisionStep = steps.find((step) => step.id === "revision");
+  const exportStep = steps.find((step) => step.id === "export");
 
   return (
     <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5 text-sm">
@@ -64,6 +67,11 @@ export function WorkbenchProgressBar({
           {revisionStep?.status === "current" ? (
             <Button type="button" size="sm" onClick={onStartRevision}>
               开始整理
+            </Button>
+          ) : null}
+          {exportStep?.status === "current" ? (
+            <Button type="button" size="sm" title="格式可在右上「导出」菜单调整" onClick={onExport}>
+              按偏好导出
             </Button>
           ) : null}
         </div>

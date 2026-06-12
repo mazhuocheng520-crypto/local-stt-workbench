@@ -136,7 +136,7 @@ describe("job page helpers", () => {
       hasSucceededRevision: true,
     });
     expect(readyToExport.steps.map((step) => step.status)).toEqual(["done", "done", "done", "current"]);
-    expect(readyToExport.steps[3]?.action).toBe("none");
+    expect(readyToExport.steps[3]?.action).toBe("export");
   });
 
   it("treats partial failure with no pending items as completed precheck", () => {

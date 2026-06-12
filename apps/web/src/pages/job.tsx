@@ -1869,6 +1869,7 @@ export function JobPage() {
                     onRunPrecheck={() => precheckRevisionMutation.mutate()}
                     onOpenPending={revealFrequentPanel}
                     onStartRevision={() => beginFullRevision(selectedAiMode)}
+                    onExport={() => exportSelectedMutation.mutate(exportPreference)}
                   />
                 )}
                 <div className="flex items-center gap-2 sm:justify-end">
