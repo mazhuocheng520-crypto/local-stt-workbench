@@ -95,6 +95,29 @@ export function WorkbenchSummaryCard({
     setOverviewExpanded(false);
   }, [result?.overview]);
 
+  if (!revision && !hasContent) {
+    return (
+      <section className={cn("rounded-lg border bg-card px-4 py-3", className)}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-base font-medium">全文总结归纳</h2>
+            <p className="mt-1 text-xs text-muted-foreground">生成全文概要、重点和章节依据</p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={regenerateDisabled}
+            title={regenerateTitle}
+            onClick={onRegenerate}
+          >
+            生成总结
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className={cn("rounded-lg border bg-card p-4", className)}>
       <div className="flex flex-wrap items-start justify-between gap-3">

@@ -2036,9 +2036,11 @@ export function JobPage() {
         onRegenerate={() => beginFullRevision("summary", true, undefined, { bypassPrecheck: true })}
       />
 
-      <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
-        <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
-      </section>
+      {chapters.length > 0 && (
+        <section className={cn("rounded-lg border bg-card p-4", mobilePane !== "text" && "hidden md:block")}>
+          <ChapterStrip chapters={chapters} currentTimeMs={currentTimeMs} segments={deferredSegments} onJumpToSegment={jumpToSegment} />
+        </section>
+      )}
 
       {correctionPrompt && (
         <section
