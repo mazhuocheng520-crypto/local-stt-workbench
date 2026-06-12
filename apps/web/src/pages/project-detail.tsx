@@ -41,11 +41,9 @@ import {
   getSettings,
   importMediaFromUrl,
   listDictionaries,
-  listProjectDictionaries,
   listProjectReferences,
   listReferenceMaterials,
   listProjectTerms,
-  setProjectDictionaries,
   setProjectReferences,
   transcribeMediaWithDictionaries,
   updateProjectTerm,
@@ -447,88 +445,6 @@ function ProjectFlowTrail({
           );
         })}
       </div>
-    </section>
-  );
-}
-
-export function ProjectDictionariesPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
-  const queryClient = useQueryClient();
-  const associationsQuery = useQuery({
-    queryKey: ["project", projectId, "dictionaries"],
-    queryFn: () => listProjectDictionaries(projectId),
-  });
-  const associatedIds = useMemo(() => new Set((associationsQuery.data ?? []).map((dictionary) => dictionary.id)), [associationsQuery.data]);
-  const [draftIds, setDraftIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    setDraftIds((associationsQuery.data ?? []).map((dictionary) => dictionary.id));
-  }, [associationsQuery.data]);
-
-  const saveMutation = useMutation({
-    mutationFn: () => setProjectDictionaries(projectId, draftIds),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["project", projectId, "dictionaries"] }),
-        queryClient.invalidateQueries({ queryKey: ["projects", "sidebar"] }),
-      ]);
-    },
-  });
-
-  const toggleDictionary = (dictionaryId: string, checked: boolean) => {
-    setDraftIds((current) => {
-      if (checked) {
-        return Array.from(new Set([...current, dictionaryId]));
-      }
-      return current.filter((id) => id !== dictionaryId);
-    });
-  };
-
-  const dirty =
-    draftIds.length !== associatedIds.size || draftIds.some((dictionaryId) => !associatedIds.has(dictionaryId));
-
-  return (
-    <section className="rounded-lg border bg-card">
-      <div className="border-b px-5 py-4">
-        <h2 className="text-lg font-medium">关联参考词库</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          这里选择本项目要使用的参考词库。开始转写时，系统会自动把关联词库里的词合并进热词。
-        </p>
-      </div>
-      {associationsQuery.isLoading ? (
-        <p className="px-5 py-6 text-sm text-muted-foreground">正在加载关联词库...</p>
-      ) : dictionaries.length === 0 ? (
-        <div className="px-5 py-6 text-sm text-muted-foreground">
-          还没有参考词库。先到 <Link className="underline" to="/app/dictionaries">记忆中心</Link> 新建「参考词库」。
-        </div>
-      ) : (
-        <div className="space-y-4 p-5">
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {dictionaries.map((dictionary) => (
-              <label key={dictionary.id} className="flex items-start gap-3 rounded-lg border bg-background p-4 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4"
-                  checked={draftIds.includes(dictionary.id)}
-                  onChange={(event) => toggleDictionary(dictionary.id, event.target.checked)}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{dictionary.name}</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {dictionary.entryCount ?? 0} 个词{dictionary.description ? ` · ${dictionary.description}` : ""}
-                  </span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">已选择 {draftIds.length} 个参考词库。</p>
-            <Button type="button" disabled={!dirty || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
-              {saveMutation.isPending ? "保存中..." : "保存关联"}
-            </Button>
-          </div>
-          {saveMutation.isError && <p className="text-sm text-destructive">{toUserErrorMessage(saveMutation.error)}</p>}
-        </div>
-      )}
     </section>
   );
 }
