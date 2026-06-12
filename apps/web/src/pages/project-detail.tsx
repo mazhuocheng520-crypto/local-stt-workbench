@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, ChevronDown, Loader2, MoreHorizontal, Pause, Play, Upload } from "lucide-react";
@@ -8,7 +8,6 @@ import type {
   HotwordPreviewResponse,
   MediaFile,
   MediaStatus,
-  ProjectAsset,
   ProjectTerm,
   ReferenceMaterialTerm,
   TranscriptJob,
@@ -33,11 +32,7 @@ import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import {
   apiUrl,
-  bulkProjectTermsToDictionary,
   createBatchJob,
-  createProjectTerms,
-  deleteProjectAsset,
-  deleteProjectTerm,
   getJob,
   getHealth,
   getProjectHotwordPreview,
@@ -49,16 +44,13 @@ import {
   listProjectDictionaries,
   listProjectReferences,
   listReferenceMaterials,
-  listProjectAssets,
   listProjectTerms,
-  reextractProjectAsset,
   setProjectDictionaries,
   setProjectReferences,
   transcribeMediaWithDictionaries,
   updateProjectTerm,
   updateReferenceMaterialTerm,
   uploadMedia,
-  uploadProjectAsset,
 } from "@/lib/api";
 import { appTitle, formatDuration, formatJobStatusName, formatTransportName, useDocumentTitle } from "./_shared";
 
@@ -184,13 +176,6 @@ export function ProjectDetailPage() {
     () => (dictionariesQuery.data ?? []).filter((dictionary) => dictionary.scope === "global" && dictionary.kind === "common" && dictionary.enabled),
     [dictionariesQuery.data]
   );
-  const professionalDictionaries = useMemo(
-    () =>
-      (dictionariesQuery.data ?? []).filter(
-        (dictionary) => dictionary.scope === "global" && dictionary.kind === "professional" && dictionary.enabled
-      ),
-    [dictionariesQuery.data]
-  );
   const projectTermCount = projectTermsQuery.data?.total ?? 0;
   const hasConvertedMedia = mediaFiles.some((media) => media.status === "converted");
   const hasTranscriptJob = mediaFiles.some((media) => Boolean(media.latestJob));
@@ -238,7 +223,7 @@ export function ProjectDetailPage() {
               </button>
             ))}
           </div>
-          {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} dictionaries={professionalDictionaries} />}
+          {projectTab === "assets" && <ProjectAssetsPanel projectId={id!} />}
           {projectTab === "media" && (
             <>
               <MediaUploadArea
@@ -601,7 +586,7 @@ function ProjectReferencesPanel({ projectId }: { projectId: string }) {
   );
 }
 
-function ProjectAssetsPanel(props: { projectId: string; dictionaries: Dictionary[] }) {
+function ProjectAssetsPanel(props: { projectId: string }) {
   return (
     <div className="space-y-4">
       <ProjectReferencesPanel projectId={props.projectId} />
@@ -1004,439 +989,6 @@ function formatHotwordEvidence(evidence: ProjectTerm["evidence"] | ReferenceMate
   return `来源证据：${labels.join(" + ")}`;
 }
 
-export function LegacyProjectAssetsPanel({ projectId, dictionaries }: { projectId: string; dictionaries: Dictionary[] }) {
-  const queryClient = useQueryClient();
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [expandedAssetId, setExpandedAssetId] = useState<string | null>(null);
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualDraft, setManualDraft] = useState("");
-  const [termSearch, setTermSearch] = useState("");
-  const [selectedTermIds, setSelectedTermIds] = useState<string[]>([]);
-  const [bulkDictId, setBulkDictId] = useState("");
-  const [editingTerm, setEditingTerm] = useState<ProjectTerm | null>(null);
-  const [deleteAssetTarget, setDeleteAssetTarget] = useState<ProjectAsset | null>(null);
-  const [deleteTermTarget, setDeleteTermTarget] = useState<ProjectTerm | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  const assetsQuery = useQuery({ queryKey: ["project", projectId, "assets"], queryFn: () => listProjectAssets(projectId) });
-  const termsQuery = useQuery({
-    queryKey: ["project", projectId, "terms", termSearch],
-    queryFn: () => listProjectTerms(projectId, { q: termSearch, size: 500 }),
-  });
-  const terms = termsQuery.data?.items ?? [];
-
-  const invalidate = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["project", projectId, "assets"] }),
-      queryClient.invalidateQueries({ queryKey: ["project", projectId, "terms"] }),
-      queryClient.invalidateQueries({ queryKey: ["project", projectId, "terms", "enabled-count"] }),
-    ]);
-  };
-
-  const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadProjectAsset(projectId, file, setUploadProgress),
-    onSuccess: async () => {
-      setUploadProgress(null);
-      await invalidate();
-    },
-    onError: () => setUploadProgress(null),
-  });
-  const reextractMutation = useMutation({ mutationFn: reextractProjectAsset, onSuccess: invalidate });
-  const deleteAssetMutation = useMutation({
-    mutationFn: deleteProjectAsset,
-    onSuccess: async () => {
-      setDeleteAssetTarget(null);
-      await invalidate();
-    },
-  });
-  const createTermsMutation = useMutation({
-    mutationFn: (terms: string[]) => createProjectTerms(projectId, terms),
-    onSuccess: async () => {
-      setManualOpen(false);
-      setManualDraft("");
-      await invalidate();
-    },
-  });
-  const updateTermMutation = useMutation({
-    mutationFn: (input: { id: string; enabled?: boolean; term?: string; reviewStatus?: HotwordReviewStatus }) => updateProjectTerm(input.id, input),
-    onSuccess: invalidate,
-  });
-  const deleteTermMutation = useMutation({
-    mutationFn: deleteProjectTerm,
-    onSuccess: async () => {
-      setDeleteTermTarget(null);
-      await invalidate();
-    },
-  });
-  const bulkToDictMutation = useMutation({
-    mutationFn: () => bulkProjectTermsToDictionary(projectId, selectedTermIds, bulkDictId),
-    onSuccess: async () => {
-      setSelectedTermIds([]);
-      setBulkDictId("");
-      await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
-    },
-  });
-
-  const handleFile = (file?: File) => {
-    if (!file || uploadMutation.isPending) {
-      return;
-    }
-    uploadMutation.mutate(file);
-  };
-
-  return (
-    <section className="rounded-lg border">
-      <div className="border-b px-5 py-4">
-        <h2 className="text-lg font-medium">参考资料</h2>
-        <p className="mt-1 text-sm text-muted-foreground">上传课件、讲义或文档后，系统会抽取项目术语，转写时作为热词参考。</p>
-      </div>
-      <div className="space-y-5 p-5">
-        <div
-          className="rounded-lg border border-dashed p-6 text-center"
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => {
-            event.preventDefault();
-            handleFile(event.dataTransfer.files[0]);
-          }}
-        >
-          <input
-            ref={inputRef}
-            type="file"
-            className="hidden"
-            accept=".png,.jpg,.jpeg,.webp,.pptx,.docx,.pdf,.txt,.md,image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown"
-            onChange={(event) => handleFile(event.target.files?.[0])}
-          />
-          <Upload className="mx-auto h-7 w-7 text-muted-foreground" />
-          <p className="mt-3 font-medium">上传参考资料</p>
-          <p className="mt-1 text-sm text-muted-foreground">支持图片 / Word / PDF / PPTX / TXT / MD，拒绝音视频和压缩包。</p>
-          <p className="mt-1 text-sm text-muted-foreground">图片 OCR 识字暂未接入；图片可先保存，暂不提取关键词。</p>
-          <Button type="button" className="mt-4" disabled={uploadMutation.isPending} onClick={() => inputRef.current?.click()}>
-            {uploadMutation.isPending ? "正在解析..." : "选择资料"}
-          </Button>
-          {uploadProgress !== null && (
-            <div className="mx-auto mt-4 h-2 max-w-md overflow-hidden rounded bg-muted">
-              <div className="h-full bg-primary" style={{ width: `${uploadProgress}%` }} />
-            </div>
-          )}
-          {uploadMutation.isError && <p className="mt-3 text-sm text-destructive">{toUserErrorMessage(uploadMutation.error)}</p>}
-        </div>
-
-        <div className="rounded-lg border">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
-            <div>
-              <p className="font-medium">资料列表</p>
-              <p className="text-xs text-muted-foreground">解析成功后可查看术语和原文预览。</p>
-            </div>
-            <Button type="button" variant="outline" onClick={() => setManualOpen(true)}>
-              手工添加术语
-            </Button>
-          </div>
-          <div className="divide-y">
-            {(assetsQuery.data ?? []).length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">还没有参考资料。</p>
-            ) : (
-              (assetsQuery.data ?? []).map((asset) => (
-                <div key={asset.id} className="p-4">
-                  <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{asset.originalName}</p>
-                      <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <Badge variant="outline">{formatAssetType(asset)}</Badge>
-                        <Badge variant={asset.status === "failed" ? "destructive" : asset.status === "parsed" ? "success" : "secondary"}>
-                          {formatAssetStatus(asset.status)}
-                        </Badge>
-                        <span>{formatBytes(asset.sizeBytes)}</span>
-                        <span>{asset.termCount ?? 0} 个术语</span>
-                      </div>
-                      {asset.errorMessage && <p className="mt-1 text-sm text-destructive">{asset.errorMessage}</p>}
-                    </div>
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={() => setExpandedAssetId(expandedAssetId === asset.id ? null : asset.id)}>
-                        查看术语
-                      </Button>
-                      <Button type="button" variant="outline" size="sm" disabled={reextractMutation.isPending} onClick={() => reextractMutation.mutate(asset.id)}>
-                        重新抽取
-                      </Button>
-                      <Button type="button" variant="destructive" size="sm" onClick={() => setDeleteAssetTarget(asset)}>
-                        删除
-                      </Button>
-                    </div>
-                  </div>
-                  {expandedAssetId === asset.id && (
-                    <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
-                      <ProjectTermsTable
-                        terms={terms.filter((term) => term.assetId === asset.id || term.source === "manual")}
-                        selectedTermIds={selectedTermIds}
-                        search={termSearch}
-                        onSearchChange={setTermSearch}
-                        onSelectedTermIdsChange={setSelectedTermIds}
-                        onToggle={(term) => updateTermMutation.mutate({ id: term.id, enabled: !term.enabled })}
-                        onReviewStatusChange={(term, reviewStatus) =>
-                          updateTermMutation.mutate({
-                            id: term.id,
-                            reviewStatus,
-                            ...(reviewStatus === "confirmed" ? { enabled: true } : {}),
-                          })
-                        }
-                        onEdit={setEditingTerm}
-                        onDelete={setDeleteTermTarget}
-                      />
-                      <div className="space-y-4">
-                        <div className="rounded-lg border p-4">
-                          <p className="font-medium">AI 总结</p>
-                          <p className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                            {asset.aiSummary || "暂无总结"}
-                          </p>
-                        </div>
-                        <div className="rounded-lg border p-4">
-                          <p className="font-medium">推荐关键词</p>
-                          {asset.recommendedKeywords.length > 0 ? (
-                            <div className="mt-3 flex flex-wrap gap-2">
-                              {asset.recommendedKeywords.map((keyword) => (
-                                <span key={keyword} className="rounded-full border px-3 py-1 text-xs">
-                                  {keyword}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="mt-3 text-sm text-muted-foreground">暂无关键词</p>
-                          )}
-                        </div>
-                        <div className="rounded-lg border p-4">
-                          <p className="font-medium">抽取的原文</p>
-                          <p className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                            {asset.extractedTextPreview || "暂无原文预览"}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-lg border p-4">
-          <div className="mb-3">
-            <p className="font-medium">项目术语管理</p>
-            <p className="text-xs text-muted-foreground">这里汇总本项目全部术语，可搜索、启用、编辑、删除或批量加入参考词库。</p>
-          </div>
-          <ProjectTermsTable
-            terms={terms}
-            selectedTermIds={selectedTermIds}
-            search={termSearch}
-            onSearchChange={setTermSearch}
-            onSelectedTermIdsChange={setSelectedTermIds}
-            onToggle={(term) => updateTermMutation.mutate({ id: term.id, enabled: !term.enabled })}
-            onReviewStatusChange={(term, reviewStatus) =>
-              updateTermMutation.mutate({
-                id: term.id,
-                reviewStatus,
-                ...(reviewStatus === "confirmed" ? { enabled: true } : {}),
-              })
-            }
-            onEdit={setEditingTerm}
-            onDelete={setDeleteTermTarget}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
-          <span className="text-sm text-muted-foreground">批量加入参考词库</span>
-          <select className="h-11 rounded-md border bg-background px-3 text-base" value={bulkDictId} onChange={(event) => setBulkDictId(event.target.value)}>
-            <option value="">选择目标分类</option>
-            {dictionaries.map((dictionary) => (
-              <option key={dictionary.id} value={dictionary.id}>
-                {dictionary.name}
-              </option>
-            ))}
-          </select>
-          <Button type="button" disabled={selectedTermIds.length === 0 || !bulkDictId || bulkToDictMutation.isPending} onClick={() => bulkToDictMutation.mutate()}>
-            加入选中的 {selectedTermIds.length} 个词
-          </Button>
-        </div>
-      </div>
-
-      {manualOpen && (
-        <SimpleDialog title="手工添加项目术语" onClose={() => setManualOpen(false)}>
-          <textarea
-            className="min-h-40 w-full rounded-md border px-3 py-2 text-base leading-6"
-            placeholder="每行一个术语"
-            value={manualDraft}
-            onChange={(event) => setManualDraft(event.target.value)}
-          />
-          <div className="mt-4 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setManualOpen(false)}>取消</Button>
-            <Button
-              type="button"
-              disabled={createTermsMutation.isPending}
-              onClick={() => createTermsMutation.mutate(manualDraft.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))}
-            >
-              保存
-            </Button>
-          </div>
-        </SimpleDialog>
-      )}
-      {editingTerm && (
-        <SimpleDialog title="编辑项目术语" onClose={() => setEditingTerm(null)}>
-          <input
-            className="h-11 w-full rounded-md border px-3 text-base"
-            defaultValue={editingTerm.term}
-            autoFocus
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                updateTermMutation.mutate({ id: editingTerm.id, term: event.currentTarget.value });
-                setEditingTerm(null);
-              }
-            }}
-          />
-          <p className="mt-2 text-xs text-muted-foreground">按 Enter 保存。</p>
-        </SimpleDialog>
-      )}
-      {deleteAssetTarget && (
-        <ConfirmDialog
-          title={`确认删除资料「${deleteAssetTarget.originalName}」？`}
-          description="删除后，该资料抽取出的项目术语也会删除；手工添加的术语会保留。"
-          confirmText="删除"
-          onCancel={() => setDeleteAssetTarget(null)}
-          onConfirm={() => deleteAssetMutation.mutate(deleteAssetTarget.id)}
-        />
-      )}
-      {deleteTermTarget && (
-        <ConfirmDialog
-          title={`确认删除术语「${deleteTermTarget.term}」？`}
-          description="删除后不会影响已生成的转写结果。"
-          confirmText="删除"
-          onCancel={() => setDeleteTermTarget(null)}
-          onConfirm={() => deleteTermMutation.mutate(deleteTermTarget.id)}
-        />
-      )}
-    </section>
-  );
-}
-
-function ProjectTermsTable({
-  terms,
-  selectedTermIds,
-  search,
-  onSearchChange,
-  onSelectedTermIdsChange,
-  onToggle,
-  onEdit,
-  onDelete,
-  onReviewStatusChange,
-}: {
-  terms: ProjectTerm[];
-  selectedTermIds: string[];
-  search: string;
-  onSearchChange: (value: string) => void;
-  onSelectedTermIdsChange: (ids: string[]) => void;
-  onToggle: (term: ProjectTerm) => void;
-  onEdit: (term: ProjectTerm) => void;
-  onDelete: (term: ProjectTerm) => void;
-  onReviewStatusChange?: (term: ProjectTerm, reviewStatus: HotwordReviewStatus) => void;
-}) {
-  const allSelected = terms.length > 0 && terms.every((term) => selectedTermIds.includes(term.id));
-  return (
-    <div className="rounded-lg border">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
-        <input className="h-11 rounded-md border px-3 text-base" placeholder="搜索术语" value={search} onChange={(event) => onSearchChange(event.target.value)} />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onSelectedTermIdsChange(allSelected ? [] : Array.from(new Set([...selectedTermIds, ...terms.map((term) => term.id)])))}
-        >
-          {allSelected ? "取消全选" : "批量选中"}
-        </Button>
-      </div>
-      <div className="max-h-80 overflow-auto">
-        {terms.length === 0 ? (
-          <p className="p-3 text-sm text-muted-foreground">暂无术语。</p>
-        ) : (
-          <table className="comfortable-table w-full">
-            <thead className="sticky top-0 bg-muted text-left">
-              <tr>
-                <th className="w-10 p-2">选</th>
-                <th className="p-2">术语</th>
-                <th className="p-2">次数</th>
-                <th className="p-2">来源</th>
-                <th className="p-2">状态</th>
-                <th className="p-2 text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {terms.map((term) => (
-                <tr key={term.id} className="border-t">
-                  <td className="p-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedTermIds.includes(term.id)}
-                      onChange={(event) =>
-                        onSelectedTermIdsChange(
-                          event.target.checked
-                            ? Array.from(new Set([...selectedTermIds, term.id]))
-                            : selectedTermIds.filter((id) => id !== term.id)
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="p-2">
-                    <button type="button" className="font-medium hover:underline" onClick={() => onEdit(term)}>
-                      {term.term}
-                    </button>
-                  </td>
-                  <td className="p-2 text-muted-foreground">{term.frequency}</td>
-                  <td className="p-2 text-muted-foreground">{term.source === "manual" ? "手工" : "抽取"}</td>
-                  <td className="p-2">
-                    <Badge variant={getHotwordStatusVariant(term.reviewStatus)}>{formatHotwordReviewStatus(term.reviewStatus)}</Badge>
-                  </td>
-                  <td className="p-2">
-                    <div className="flex justify-end gap-2">
-                      {onReviewStatusChange && term.reviewStatus !== "confirmed" ? (
-                        <Button type="button" size="sm" onClick={() => onReviewStatusChange(term, "confirmed")}>
-                          确认
-                        </Button>
-                      ) : null}
-                      {onReviewStatusChange && term.reviewStatus !== "rejected" ? (
-                        <Button type="button" variant="outline" size="sm" onClick={() => onReviewStatusChange(term, "rejected")}>
-                          拒绝
-                        </Button>
-                      ) : null}
-                      <Button type="button" variant="outline" size="sm" onClick={() => onToggle(term)}>
-                        {term.enabled ? "停用" : "启用"}
-                      </Button>
-                      <Button type="button" variant="destructive" size="sm" onClick={() => onDelete(term)}>
-                        删除
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SimpleDialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-            关闭
-          </Button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function ConfirmDialog({
   title,
   description,
@@ -1462,22 +1014,6 @@ function ConfirmDialog({
       </div>
     </div>
   );
-}
-
-function formatAssetType(asset: ProjectAsset) {
-  const name = asset.originalName.toLowerCase();
-  if (name.endsWith(".pdf")) return "PDF";
-  if (name.endsWith(".docx")) return "Word";
-  if (name.endsWith(".pptx")) return "PPT";
-  if (name.endsWith(".md")) return "MD";
-  return "TXT";
-}
-
-function formatAssetStatus(status: ProjectAsset["status"]) {
-  if (status === "parsed") return "已解析";
-  if (status === "parsing") return "解析中";
-  if (status === "failed") return "解析失败";
-  return "已上传";
 }
 
 function MediaUploadArea({

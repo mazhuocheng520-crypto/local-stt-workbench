@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 import { toUserErrorMessage } from "@/lib/error-messages";
 import { triggerBrowserDownload } from "@/lib/download";
+import { useToast } from "@/lib/toast";
 import {
   ImportConflictDialog,
   SimpleConfirmDialog,
@@ -943,11 +944,13 @@ export function DictionaryListPage() {
 
 function ReferenceMaterialsMemoryPanel({ references, loading }: { references: ReferenceMaterial[]; loading: boolean }) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [selectedReferenceId, setSelectedReferenceId] = useState("");
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [batchUploading, setBatchUploading] = useState(false);
 
   const createMutation = useMutation({
     mutationFn: () => createReferenceMaterial({ name: name.trim(), description: description.trim() || null }),
@@ -969,6 +972,33 @@ function ReferenceMaterialsMemoryPanel({ references, loading }: { references: Re
   });
 
   const activeReferenceId = selectedReferenceId || references[0]?.id || "";
+  const uploadBusy = uploadMutation.isPending || batchUploading;
+
+  const handleFiles = async (fileList?: FileList | File[] | null) => {
+    const files = Array.from(fileList ?? []);
+    if (!activeReferenceId || files.length === 0 || uploadBusy) {
+      return;
+    }
+    setBatchUploading(true);
+    const failures: string[] = [];
+    try {
+      for (const file of files) {
+        try {
+          await uploadMutation.mutateAsync({ referenceId: activeReferenceId, file });
+        } catch (error) {
+          failures.push(`${file.name}：${toUserErrorMessage(error, "上传或抽取失败")}`);
+        }
+      }
+    } finally {
+      setBatchUploading(false);
+      setUploadProgress(null);
+    }
+    if (failures.length > 0) {
+      toast({ tone: "error", message: `${failures.length} 份上传失败。${failures[0]}${failures.length > 1 ? " 等" : ""}` });
+    } else if (files.length > 1) {
+      toast({ tone: "success", message: `已上传 ${files.length} 份` });
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -1002,13 +1032,20 @@ function ReferenceMaterialsMemoryPanel({ references, loading }: { references: Re
             </div>
           </div>
 
-          <div className="rounded-lg border bg-background p-4">
+          <div
+            className="rounded-lg border bg-background p-4"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              void handleFiles(event.dataTransfer.files);
+            }}
+          >
             <h3 className="font-medium">上传并抽取关键词</h3>
             <div className="mt-3 grid gap-3">
               <select
                 className="h-11 rounded-md border bg-background px-3 text-sm"
                 value={activeReferenceId}
-                disabled={references.length === 0 || uploadMutation.isPending}
+                disabled={references.length === 0 || uploadBusy}
                 onChange={(event) => setSelectedReferenceId(event.target.value)}
               >
                 {references.length === 0 ? (
@@ -1025,17 +1062,15 @@ function ReferenceMaterialsMemoryPanel({ references, loading }: { references: Re
                 ref={fileInputRef}
                 type="file"
                 className="hidden"
+                multiple
                 accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown,image/png,image/jpeg,image/webp"
                 onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file && activeReferenceId) {
-                    uploadMutation.mutate({ referenceId: activeReferenceId, file });
-                  }
+                  void handleFiles(event.target.files);
                   event.currentTarget.value = "";
                 }}
               />
-              <Button type="button" variant="outline" disabled={!activeReferenceId || uploadMutation.isPending} onClick={() => fileInputRef.current?.click()}>
-                {uploadMutation.isPending ? "正在抽取..." : "选择文件上传"}
+              <Button type="button" variant="outline" disabled={!activeReferenceId || uploadBusy} onClick={() => fileInputRef.current?.click()}>
+                {uploadBusy ? "正在抽取..." : "选择文件上传"}
               </Button>
               <p className="text-sm text-muted-foreground">图片 OCR 识字暂未接入；图片可先放这里，暂不提取关键词。</p>
               {uploadProgress !== null && (
