@@ -49,7 +49,7 @@ export function readAppVersionFromRoots(roots: string[]) {
         return parsed.version;
       }
     } catch {
-      // Health checks must keep working even when version metadata is absent.
+      // 版本元数据缺失或损坏时，健康检查仍需返回可用状态。
     }
   }
   return "unknown";

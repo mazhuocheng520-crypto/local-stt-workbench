@@ -113,7 +113,7 @@ async function directorySize(path: string, root: string, byDirectory: Record<str
     try {
       total += (await stat(entryPath)).size;
     } catch {
-      // 文件可能被转写任务移动或删除，统计时忽略即可。
+      // 文件可能被转写任务移动或删除，容量统计可安全跳过该文件。
     }
   }
 

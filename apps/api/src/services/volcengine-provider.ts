@@ -399,7 +399,7 @@ async function safeDeleteTosObject(client: InstanceType<typeof TosClient>, bucke
   try {
     await client.deleteObject({ bucket, key });
   } catch {
-    // Best-effort cleanup. Do not mask the transcription outcome.
+    // TOS 清理是尽力而为，不能遮蔽原始转写结果。
   }
 }
 
