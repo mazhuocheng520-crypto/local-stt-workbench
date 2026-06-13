@@ -713,6 +713,20 @@ describe("api routes", () => {
     const deleteProject = await app.inject({ method: "DELETE", url: `/api/projects/${ids.projectId}` });
     expect(deleteProject.statusCode).toBe(204);
 
+    const updateDeletedSegment = await app.inject({
+      method: "PATCH",
+      url: `/api/segments/${ids.segmentId}`,
+      payload: { editedText: "不应该写入已删除项目" },
+    });
+    expect(updateDeletedSegment.statusCode).toBe(404);
+
+    const markDeletedSegment = await app.inject({
+      method: "PATCH",
+      url: `/api/segments/${ids.segmentId}/mark`,
+      payload: { isMarked: true },
+    });
+    expect(markDeletedSegment.statusCode).toBe(404);
+
     const trash = await app.inject({ method: "GET", url: "/api/trash" });
     expect(trash.statusCode).toBe(200);
     expect(trash.json<{ total: number }>().total).toBeGreaterThanOrEqual(1);

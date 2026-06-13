@@ -242,10 +242,7 @@ export function getJobSegments(jobId: string, options: { cursor?: number; limit?
 }
 
 export function updateTranscriptSegment(segmentId: string, editedText: string | null) {
-  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
-  if (!segment) {
-    throw notFound("转写分段不存在");
-  }
+  const segment = requireActiveSegment(segmentId);
 
   db.update(transcriptSegments)
     .set({
@@ -269,10 +266,7 @@ export function updateTranscriptSegmentMark(
   segmentId: string,
   input: { isMarked?: boolean; reviewerNote?: string | null }
 ) {
-  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
-  if (!segment) {
-    throw notFound("转写分段不存在");
-  }
+  const segment = requireActiveSegment(segmentId);
 
   db.update(transcriptSegments)
     .set({
@@ -1418,6 +1412,42 @@ function requireJobExists(jobId: string) {
   if (!job) {
     throw notFound("转写任务不存在");
   }
+}
+
+function requireActiveSegment(segmentId: string) {
+  const segment = db.select().from(transcriptSegments).where(eq(transcriptSegments.id, segmentId)).get();
+  if (!segment) {
+    throw notFound("转写分段不存在");
+  }
+
+  const job = db
+    .select({ mediaFileId: transcriptJobs.mediaFileId })
+    .from(transcriptJobs)
+    .where(and(eq(transcriptJobs.id, segment.transcriptJobId), isNull(transcriptJobs.deletedAt)))
+    .get();
+  if (!job) {
+    throw notFound("转写分段不存在");
+  }
+
+  const media = db
+    .select({ projectId: mediaFiles.projectId })
+    .from(mediaFiles)
+    .where(and(eq(mediaFiles.id, job.mediaFileId), isNull(mediaFiles.deletedAt)))
+    .get();
+  if (!media) {
+    throw notFound("转写分段不存在");
+  }
+
+  const project = db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, media.projectId), isNull(projects.deletedAt)))
+    .get();
+  if (!project) {
+    throw notFound("转写分段不存在");
+  }
+
+  return segment;
 }
 
 export function startTranscriptJobPoller(logger: Logger) {
