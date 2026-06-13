@@ -1,39 +1,54 @@
 import { relations, sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
-export const projects = sqliteTable("projects", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  description: text("description"),
-  projectType: text("project_type"),
-  speaker: text("speaker"),
-  deletedAt: text("deleted_at"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const projects = sqliteTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description"),
+    projectType: text("project_type"),
+    speaker: text("speaker"),
+    deletedAt: text("deleted_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    deletedCreatedIdx: index("projects_deleted_created_idx").on(table.deletedAt, table.createdAt),
+    deletedUpdatedIdx: index("projects_deleted_updated_idx").on(table.deletedAt, table.updatedAt),
+  })
+);
 
-export const mediaFiles = sqliteTable("media_files", {
-  id: text("id").primaryKey(),
-  projectId: text("project_id")
-    .notNull()
-    .references(() => projects.id, { onDelete: "cascade" }),
-  originalName: text("original_name").notNull(),
-  originalPath: text("original_path").notNull(),
-  sourceUrl: text("source_url"),
-  audioPath: text("audio_path"),
-  audioSizeBytes: integer("audio_size_bytes"),
-  mimeType: text("mime_type").notNull(),
-  sizeBytes: integer("size_bytes").notNull(),
-  durationSec: real("duration_sec"),
-  summaryJson: text("summary_json"),
-  chaptersJson: text("chapters_json"),
-  speakerSegmentsJson: text("speaker_segments_json"),
-  status: text("status", { enum: ["uploaded", "converting", "converted", "failed"] }).notNull(),
-  errorMessage: text("error_message"),
-  deletedAt: text("deleted_at"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const mediaFiles = sqliteTable(
+  "media_files",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    originalName: text("original_name").notNull(),
+    originalPath: text("original_path").notNull(),
+    sourceUrl: text("source_url"),
+    audioPath: text("audio_path"),
+    audioSizeBytes: integer("audio_size_bytes"),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    durationSec: real("duration_sec"),
+    summaryJson: text("summary_json"),
+    chaptersJson: text("chapters_json"),
+    speakerSegmentsJson: text("speaker_segments_json"),
+    status: text("status", { enum: ["uploaded", "converting", "converted", "failed"] }).notNull(),
+    errorMessage: text("error_message"),
+    deletedAt: text("deleted_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    projectDeletedCreatedIdx: index("media_files_project_deleted_created_idx").on(table.projectId, table.deletedAt, table.createdAt),
+    projectDeletedUpdatedIdx: index("media_files_project_deleted_updated_idx").on(table.projectId, table.deletedAt, table.updatedAt),
+    projectSourceUrlIdx: index("media_files_project_source_url_idx").on(table.projectId, table.sourceUrl),
+  })
+);
 
 export const projectAssets = sqliteTable(
   "project_assets",
@@ -207,43 +222,58 @@ export const llmProfiles = sqliteTable(
   })
 );
 
-export const transcriptJobs = sqliteTable("transcript_jobs", {
-  id: text("id").primaryKey(),
-  mediaFileId: text("media_file_id")
-    .notNull()
-    .references(() => mediaFiles.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull(),
-  providerTaskId: text("provider_task_id"),
-  transport: text("transport", { enum: ["flash", "standard"] }).notNull().default("standard"),
-  status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
-  errorMessage: text("error_message"),
-  progressPercent: integer("progress_percent"),
-  progressMessage: text("progress_message"),
-  deletedAt: text("deleted_at"),
-  startedAt: text("started_at"),
-  finishedAt: text("finished_at"),
-  rawResultJson: text("raw_result_json"),
-  hotwordSnapshotJson: text("hotword_snapshot_json"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const transcriptJobs = sqliteTable(
+  "transcript_jobs",
+  {
+    id: text("id").primaryKey(),
+    mediaFileId: text("media_file_id")
+      .notNull()
+      .references(() => mediaFiles.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerTaskId: text("provider_task_id"),
+    transport: text("transport", { enum: ["flash", "standard"] }).notNull().default("standard"),
+    status: text("status", { enum: ["pending", "running", "succeeded", "failed"] }).notNull(),
+    errorMessage: text("error_message"),
+    progressPercent: integer("progress_percent"),
+    progressMessage: text("progress_message"),
+    deletedAt: text("deleted_at"),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+    rawResultJson: text("raw_result_json"),
+    hotwordSnapshotJson: text("hotword_snapshot_json"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    mediaDeletedCreatedIdx: index("transcript_jobs_media_deleted_created_idx").on(table.mediaFileId, table.deletedAt, table.createdAt),
+    deletedUpdatedIdx: index("transcript_jobs_deleted_updated_idx").on(table.deletedAt, table.updatedAt),
+    pollerIdx: index("transcript_jobs_poller_idx").on(table.transport, table.status, table.deletedAt),
+  })
+);
 
-export const transcriptSegments = sqliteTable("transcript_segments", {
-  id: text("id").primaryKey(),
-  transcriptJobId: text("transcript_job_id")
-    .notNull()
-    .references(() => transcriptJobs.id, { onDelete: "cascade" }),
-  idx: integer("idx").notNull(),
-  startMs: integer("start_ms").notNull(),
-  endMs: integer("end_ms").notNull(),
-  speakerId: text("speaker_id"),
-  originalText: text("original_text").notNull(),
-  editedText: text("edited_text"),
-  edited: integer("edited", { mode: "boolean" }).notNull().default(false),
-  isMarked: integer("is_marked", { mode: "boolean" }).notNull().default(false),
-  reviewerNote: text("reviewer_note"),
-  updatedAt: text("updated_at").notNull(),
-});
+export const transcriptSegments = sqliteTable(
+  "transcript_segments",
+  {
+    id: text("id").primaryKey(),
+    transcriptJobId: text("transcript_job_id")
+      .notNull()
+      .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    speakerId: text("speaker_id"),
+    originalText: text("original_text").notNull(),
+    editedText: text("edited_text"),
+    edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+    isMarked: integer("is_marked", { mode: "boolean" }).notNull().default(false),
+    reviewerNote: text("reviewer_note"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    jobIdxIdx: index("transcript_segments_job_idx_idx").on(table.transcriptJobId, table.idx),
+    jobMarkedIdx: index("transcript_segments_job_marked_idx").on(table.transcriptJobId, table.isMarked, table.idx),
+  })
+);
 
 export const frequentTermClassifications = sqliteTable(
   "frequent_term_classifications",
@@ -269,36 +299,44 @@ export const frequentTermClassifications = sqliteTable(
   })
 );
 
-export const transcriptRevisions = sqliteTable("transcript_revisions", {
-  id: text("id").primaryKey(),
-  jobId: text("job_id")
-    .notNull()
-    .references(() => transcriptJobs.id, { onDelete: "cascade" }),
-  scope: text("scope", { enum: ["full", "segment"] }).notNull(),
-  mode: text("mode", { enum: ["verbatim", "polished", "summary", "doubts"] }).notNull().default("polished"),
-  targetSegmentId: text("target_segment_id").references(() => transcriptSegments.id, { onDelete: "set null" }),
-  status: text("status", { enum: ["pending", "running", "succeeded", "partial_failure", "failed", "cancelled"] }).notNull(),
-  provider: text("provider").notNull(),
-  model: text("model").notNull(),
-  llmProfileId: text("llm_profile_id"),
-  llmProfileLabel: text("llm_profile_label"),
-  diff: text("diff"),
-  contentJson: text("content_json"),
-  resultJson: text("result_json"),
-  hallucinationSegmentsJson: text("hallucination_segments_json"),
-  progressPercent: integer("progress_percent").notNull().default(0),
-  progressStep: text("progress_step"),
-  progressDetail: text("progress_detail"),
-  estimatedRemainingSeconds: integer("estimated_remaining_seconds"),
-  partialFailureCount: integer("partial_failure_count").notNull().default(0),
-  cancelledAt: text("cancelled_at"),
-  tokensUsed: integer("tokens_used"),
-  estimatedCost: real("estimated_cost"),
-  finalCost: real("final_cost"),
-  errorMessage: text("error_message"),
-  createdAt: text("created_at").notNull(),
-  finishedAt: text("finished_at"),
-});
+export const transcriptRevisions = sqliteTable(
+  "transcript_revisions",
+  {
+    id: text("id").primaryKey(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => transcriptJobs.id, { onDelete: "cascade" }),
+    scope: text("scope", { enum: ["full", "segment"] }).notNull(),
+    mode: text("mode", { enum: ["verbatim", "polished", "summary", "doubts"] }).notNull().default("polished"),
+    targetSegmentId: text("target_segment_id").references(() => transcriptSegments.id, { onDelete: "set null" }),
+    status: text("status", { enum: ["pending", "running", "succeeded", "partial_failure", "failed", "cancelled"] }).notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    llmProfileId: text("llm_profile_id"),
+    llmProfileLabel: text("llm_profile_label"),
+    diff: text("diff"),
+    contentJson: text("content_json"),
+    resultJson: text("result_json"),
+    hallucinationSegmentsJson: text("hallucination_segments_json"),
+    progressPercent: integer("progress_percent").notNull().default(0),
+    progressStep: text("progress_step"),
+    progressDetail: text("progress_detail"),
+    estimatedRemainingSeconds: integer("estimated_remaining_seconds"),
+    partialFailureCount: integer("partial_failure_count").notNull().default(0),
+    cancelledAt: text("cancelled_at"),
+    tokensUsed: integer("tokens_used"),
+    estimatedCost: real("estimated_cost"),
+    finalCost: real("final_cost"),
+    errorMessage: text("error_message"),
+    createdAt: text("created_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => ({
+    jobCreatedIdx: index("transcript_revisions_job_created_idx").on(table.jobId, table.createdAt),
+    jobStatusCreatedIdx: index("transcript_revisions_job_status_created_idx").on(table.jobId, table.status, table.createdAt),
+    modeStatusFinishedIdx: index("transcript_revisions_mode_status_finished_idx").on(table.mode, table.status, table.finishedAt),
+  })
+);
 
 export const transcriptRevisionBatches = sqliteTable(
   "transcript_revision_batches",

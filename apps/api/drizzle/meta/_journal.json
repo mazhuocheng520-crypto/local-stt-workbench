@@ -134,6 +134,13 @@
       "when": 1780200000000,
       "tag": "0018_job_pending_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1780210000000,
+      "tag": "0019_core_query_indexes",
+      "breakpoints": true
     }
   ]
 }

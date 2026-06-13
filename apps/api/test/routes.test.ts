@@ -90,6 +90,10 @@ describe("api routes", () => {
       expect.arrayContaining([expect.objectContaining({ id: ids.projectId })])
     );
 
+    const pagedProjects = await app.inject({ method: "GET", url: "/api/projects?limit=1&offset=0" });
+    expect(pagedProjects.statusCode).toBe(200);
+    expect(pagedProjects.json<Array<{ id: string }>>()).toHaveLength(1);
+
     const getProject = await app.inject({ method: "GET", url: `/api/projects/${ids.projectId}` });
     expect(getProject.statusCode).toBe(200);
     expect(getProject.json()).toMatchObject({ id: ids.projectId, name: "集成测试项目" });
@@ -118,6 +122,10 @@ describe("api routes", () => {
 
     const missingProject = await app.inject({ method: "GET", url: `/api/projects/${randomUUID()}` });
     expect(missingProject.statusCode).toBe(404);
+
+    const invalidProjectsQuery = await app.inject({ method: "GET", url: "/api/projects?limit=501" });
+    expect(invalidProjectsQuery.statusCode).toBe(400);
+    expect(invalidProjectsQuery.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
 
     const invalidSettings = await app.inject({ method: "PUT", url: "/api/settings", payload: {} });
     expect(invalidSettings.statusCode).toBe(400);

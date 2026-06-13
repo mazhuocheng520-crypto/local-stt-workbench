@@ -528,6 +528,50 @@ function applyCompatMigrations() {
   addColumnIfMissing("reference_material_terms", "confidence", "real NOT NULL DEFAULT 1");
   addColumnIfMissing("reference_material_terms", "review_status", "text NOT NULL DEFAULT 'confirmed'");
   addColumnIfMissing("reference_material_terms", "evidence_json", "text");
+  ensureCoreQueryIndexes();
+}
+
+function ensureCoreQueryIndexes() {
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS projects_deleted_created_idx
+      ON projects(deleted_at, created_at);
+
+    CREATE INDEX IF NOT EXISTS projects_deleted_updated_idx
+      ON projects(deleted_at, updated_at);
+
+    CREATE INDEX IF NOT EXISTS media_files_project_deleted_created_idx
+      ON media_files(project_id, deleted_at, created_at);
+
+    CREATE INDEX IF NOT EXISTS media_files_project_deleted_updated_idx
+      ON media_files(project_id, deleted_at, updated_at);
+
+    CREATE INDEX IF NOT EXISTS media_files_project_source_url_idx
+      ON media_files(project_id, source_url);
+
+    CREATE INDEX IF NOT EXISTS transcript_jobs_media_deleted_created_idx
+      ON transcript_jobs(media_file_id, deleted_at, created_at);
+
+    CREATE INDEX IF NOT EXISTS transcript_jobs_deleted_updated_idx
+      ON transcript_jobs(deleted_at, updated_at);
+
+    CREATE INDEX IF NOT EXISTS transcript_jobs_poller_idx
+      ON transcript_jobs(transport, status, deleted_at);
+
+    CREATE INDEX IF NOT EXISTS transcript_segments_job_idx_idx
+      ON transcript_segments(transcript_job_id, idx);
+
+    CREATE INDEX IF NOT EXISTS transcript_segments_job_marked_idx
+      ON transcript_segments(transcript_job_id, is_marked, idx);
+
+    CREATE INDEX IF NOT EXISTS transcript_revisions_job_created_idx
+      ON transcript_revisions(job_id, created_at);
+
+    CREATE INDEX IF NOT EXISTS transcript_revisions_job_status_created_idx
+      ON transcript_revisions(job_id, status, created_at);
+
+    CREATE INDEX IF NOT EXISTS transcript_revisions_mode_status_finished_idx
+      ON transcript_revisions(mode, status, finished_at);
+  `);
 }
 
 function addColumnIfMissing(tableName: string, columnName: string, definition: string) {

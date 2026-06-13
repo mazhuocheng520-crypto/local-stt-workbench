@@ -33,6 +33,11 @@ const idParamsSchema = z.object({
   id: z.string().uuid(),
 });
 
+const projectsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
 const mediaTypeWhitelist = new Set([
   "audio/mpeg",
   "audio/wav",
@@ -72,8 +77,16 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     return reply.code(201).send(project);
   });
 
-  app.get("/api/projects", async () => {
-    const rows = db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(desc(projects.createdAt)).all();
+  app.get("/api/projects", async (request) => {
+    const query = projectsQuerySchema.parse(request.query);
+    const rows = db
+      .select()
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .orderBy(desc(projects.createdAt))
+      .limit(query.limit)
+      .offset(query.offset)
+      .all();
     return buildProjectListItems(rows).sort(
       (a, b) => Date.parse(b.latestJobUpdatedAt ?? b.updatedAt) - Date.parse(a.latestJobUpdatedAt ?? a.updatedAt)
     );
