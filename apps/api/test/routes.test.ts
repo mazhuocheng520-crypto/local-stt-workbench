@@ -809,20 +809,34 @@ describe("api routes", () => {
       url: "/api/error-reports",
       payload: {
         source: "web",
-        message: "测试错误",
-        stack: "Error: 测试错误",
-        context: { path: "/app/settings" },
-        userAction: "unit-test",
+        message: "测试错误 Authorization: Bearer message-secret-123456",
+        stack: "Error: 测试错误\nCookie: session=stack-secret-123456; path=/",
+        context: {
+          path: "/app/settings?token=url-token-123456",
+          nested: { apiKey: "context-secret-123456" },
+        },
+        userAction: "unit-test sk-actionsecret123456",
       },
     });
     expect(createReport.statusCode).toBe(201);
-    expect(createReport.json()).toMatchObject({ source: "web", message: "测试错误", userAction: "unit-test" });
+    const createdReportText = JSON.stringify(createReport.json());
+    expect(createReport.json()).toMatchObject({ source: "web" });
+    expect(createdReportText).toContain("[REDACTED]");
+    expect(createdReportText).not.toContain("message-secret-123456");
+    expect(createdReportText).not.toContain("stack-secret-123456");
+    expect(createdReportText).not.toContain("url-token-123456");
+    expect(createdReportText).not.toContain("context-secret-123456");
+    expect(createdReportText).not.toContain("sk-actionsecret123456");
 
     const listReports = await app.inject({ method: "GET", url: "/api/error-reports?limit=20" });
     expect(listReports.statusCode).toBe(200);
-    expect(listReports.json<{ items: Array<{ message: string }> }>().items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ message: "测试错误" })])
-    );
+    const listedReportText = JSON.stringify(listReports.json());
+    expect(listReports.json<{ items: Array<{ message: string }> }>().items[0]?.message).toContain("[REDACTED]");
+    expect(listedReportText).not.toContain("message-secret-123456");
+    expect(listedReportText).not.toContain("stack-secret-123456");
+    expect(listedReportText).not.toContain("url-token-123456");
+    expect(listedReportText).not.toContain("context-secret-123456");
+    expect(listedReportText).not.toContain("sk-actionsecret123456");
 
     const clearReports = await app.inject({ method: "DELETE", url: "/api/error-reports" });
     expect(clearReports.statusCode).toBe(200);
