@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir } from "../config/paths.js";
 
@@ -55,9 +55,13 @@ export function decryptCredentialValue(value: string) {
     throw new Error("凭证加密内容格式不正确");
   }
 
-  const decipher = createDecipheriv("aes-256-gcm", readEncryptionKey(), Buffer.from(ivValue, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagValue, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(encryptedValue, "base64url")), decipher.final()]).toString("utf8");
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", readEncryptionKey(), Buffer.from(ivValue, "base64url"));
+    decipher.setAuthTag(Buffer.from(tagValue, "base64url"));
+    return Buffer.concat([decipher.update(Buffer.from(encryptedValue, "base64url")), decipher.final()]).toString("utf8");
+  } catch (error) {
+    throw new Error("凭证无法解密，可能密钥已更换，请到设置页重新填写该凭证", { cause: error });
+  }
 }
 
 function readEncryptionKey() {
@@ -77,9 +81,18 @@ function readEncryptionKey() {
     if (cachedKey.length === 32) {
       return cachedKey;
     }
+    const backupPath = `${localKeyPath}.corrupt-${formatCorruptKeyBackupTimestamp(new Date())}`;
+    copyFileSync(localKeyPath, backupPath);
+    console.error(
+      `credential-key.bin 长度异常（${cachedKey.length} 字节），已备份到 ${backupPath}，即将生成新的凭证加密密钥。旧密文可能无法解密，请到设置页重新填写凭证。`
+    );
   }
 
   cachedKey = randomBytes(32);
   writeFileSync(localKeyPath, cachedKey, { flag: "w" });
   return cachedKey;
+}
+
+function formatCorruptKeyBackupTimestamp(date: Date) {
+  return date.toISOString().replace(/[:.]/g, "-");
 }
