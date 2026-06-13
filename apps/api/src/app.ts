@@ -58,6 +58,7 @@ type Timer = ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>;
 export type CreateAppOptions = {
   cleanLogs?: boolean;
   logger?: boolean;
+  requireLocalClientHeader?: boolean;
   runMigrations?: boolean;
   startPoller?: boolean;
 };
@@ -77,6 +78,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     },
     bodyLimit: maxJsonBodyBytes,
   });
+  const requireLocalClientHeader = options.requireLocalClientHeader ?? true;
 
   if (options.runMigrations ?? true) {
     applyMigrations();
@@ -95,13 +97,12 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
 
     const origin = request.headers.origin;
-    if (!origin) {
-      return;
-    }
-
     const clientHeader = request.headers[localClientHeaderName];
     const clientHeaderValue = Array.isArray(clientHeader) ? clientHeader[0] : clientHeader;
-    if (!allowedCorsOrigins.includes(origin as (typeof allowedCorsOrigins)[number]) || clientHeaderValue !== localClientHeaderValue) {
+    const isAllowedOrigin = !origin || allowedCorsOrigins.includes(origin as (typeof allowedCorsOrigins)[number]);
+    const shouldRequireClientHeader = Boolean(origin) || requireLocalClientHeader;
+
+    if (!isAllowedOrigin || (shouldRequireClientHeader && clientHeaderValue !== localClientHeaderValue)) {
       return reply.status(403).send({
         error: {
           code: "FORBIDDEN_ORIGIN",

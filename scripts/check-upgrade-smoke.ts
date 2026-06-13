@@ -47,6 +47,8 @@ const bundleDir = join(rootDir, "apps", "desktop", "src-tauri", "target", "relea
 const upgradeFixtureDir = join(rootDir, "artifacts", "upgrade-fixtures");
 const desktopApiHealthUrl = "http://127.0.0.1:5174/api/health";
 const desktopApiProjectsUrl = "http://127.0.0.1:5174/api/projects";
+const localClientHeaderName = "x-local-stt-client";
+const localClientHeaderValue = "web";
 const smokeProjectNamePrefix = "升级烟测项目-";
 
 main().catch((error: unknown) => {
@@ -543,7 +545,7 @@ async function waitForApiDown(timeoutMs: number) {
 async function createProject(name: string) {
   const response = await fetch(desktopApiProjectsUrl, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", [localClientHeaderName]: localClientHeaderValue },
     body: JSON.stringify({
       name,
       description: "upgrade smoke sentinel project",

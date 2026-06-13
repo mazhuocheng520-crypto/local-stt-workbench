@@ -34,7 +34,7 @@ describe("api routes", () => {
     const dbModule = await import("../src/db/client.js");
     schema = await import("../src/db/schema.js");
     db = dbModule.db;
-    app = await appModule.createApp({ cleanLogs: false, logger: false, startPoller: false });
+    app = await appModule.createApp({ cleanLogs: false, logger: false, requireLocalClientHeader: false, startPoller: false });
     await app.ready();
   });
 
