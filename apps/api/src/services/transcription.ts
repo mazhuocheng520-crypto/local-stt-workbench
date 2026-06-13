@@ -1422,18 +1422,22 @@ function requireJobExists(jobId: string) {
 
 export function startTranscriptJobPoller(logger: Logger) {
   const poll = () => {
-    const runningJobs = db
-      .select()
-      .from(transcriptJobs)
-      .where(and(eq(transcriptJobs.transport, "standard"), eq(transcriptJobs.status, "running"), isNull(transcriptJobs.deletedAt)))
-      .all();
+    try {
+      const runningJobs = db
+        .select()
+        .from(transcriptJobs)
+        .where(and(eq(transcriptJobs.transport, "standard"), eq(transcriptJobs.status, "running"), isNull(transcriptJobs.deletedAt)))
+        .all();
 
-    for (const job of runningJobs) {
-      if (pollingJobs.has(job.id)) {
-        continue;
+      for (const job of runningJobs) {
+        if (pollingJobs.has(job.id)) {
+          continue;
+        }
+        pollingJobs.add(job.id);
+        void pollStandardJob(job, logger).finally(() => pollingJobs.delete(job.id));
       }
-      pollingJobs.add(job.id);
-      void pollStandardJob(job, logger).finally(() => pollingJobs.delete(job.id));
+    } catch (error) {
+      logger.error(error, "转写轮询失败");
     }
   };
 
