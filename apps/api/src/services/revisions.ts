@@ -335,35 +335,37 @@ export function retryFailedRevisionBatches(revisionId: string, logger?: Revision
   if (failedBatches.length === 0) {
     throw badRequest("没有可重试的失败批次");
   }
-  for (const batch of failedBatches) {
-    db.update(transcriptRevisionBatches)
+  db.transaction((tx) => {
+    for (const batch of failedBatches) {
+      tx.update(transcriptRevisionBatches)
+        .set({
+          status: "pending",
+          partialContent: null,
+          errorMessage: null,
+          errorCode: null,
+          errorCategory: null,
+          httpStatus: null,
+          startedAt: null,
+          finishedAt: null,
+          retryCount: 0,
+        })
+        .where(eq(transcriptRevisionBatches.id, batch.id))
+        .run();
+    }
+    tx.update(transcriptRevisions)
       .set({
         status: "pending",
-        partialContent: null,
         errorMessage: null,
-        errorCode: null,
-        errorCategory: null,
-        httpStatus: null,
-        startedAt: null,
+        progressStep: "等待重试失败批次",
+        progressPercent: Math.max(0, Math.min(99, revision.progressPercent ?? 0)),
+        progressDetail: JSON.stringify({ currentStep: "等待重试失败批次", retryingFailedBatches: failedBatches.length }),
+        estimatedRemainingSeconds: null,
+        partialFailureCount: 0,
         finishedAt: null,
-        retryCount: 0,
       })
-      .where(eq(transcriptRevisionBatches.id, batch.id))
+      .where(eq(transcriptRevisions.id, revisionId))
       .run();
-  }
-  db.update(transcriptRevisions)
-    .set({
-      status: "pending",
-      errorMessage: null,
-      progressStep: "等待重试失败批次",
-      progressPercent: Math.max(0, Math.min(99, revision.progressPercent ?? 0)),
-      progressDetail: JSON.stringify({ currentStep: "等待重试失败批次", retryingFailedBatches: failedBatches.length }),
-      estimatedRemainingSeconds: null,
-      partialFailureCount: 0,
-      finishedAt: null,
-    })
-    .where(eq(transcriptRevisions.id, revisionId))
-    .run();
+  });
 
   setImmediate(() => {
     void runRevision(revisionId, null, logger);
@@ -403,16 +405,18 @@ export function applyRevision(revisionId: string) {
   const acceptedItems = parseDiff(revision.diff).filter((item) => item.accepted === true);
   const timestamp = nowIso();
 
-  for (const item of acceptedItems) {
-    db.update(transcriptSegments)
-      .set({
-        editedText: item.revisedText,
-        edited: true,
-        updatedAt: timestamp,
-      })
-      .where(eq(transcriptSegments.id, item.segmentId))
-      .run();
-  }
+  db.transaction((tx) => {
+    for (const item of acceptedItems) {
+      tx.update(transcriptSegments)
+        .set({
+          editedText: item.revisedText,
+          edited: true,
+          updatedAt: timestamp,
+        })
+        .where(eq(transcriptSegments.id, item.segmentId))
+        .run();
+    }
+  });
 
   return { applied: acceptedItems.length };
 }
@@ -1843,37 +1847,39 @@ function ensureRevisionBatchRows(revisionId: string, batches: RevisionSegment[][
   }
 
   const timestamp = nowIso();
-  for (let index = 0; index < batches.length; index += 1) {
-    const batchSegments = batches[index] ?? [];
-    const first = batchSegments[0];
-    const last = batchSegments[batchSegments.length - 1] ?? first;
-    if (!first || !last) {
-      continue;
+  db.transaction((tx) => {
+    for (let index = 0; index < batches.length; index += 1) {
+      const batchSegments = batches[index] ?? [];
+      const first = batchSegments[0];
+      const last = batchSegments[batchSegments.length - 1] ?? first;
+      if (!first || !last) {
+        continue;
+      }
+      tx.insert(transcriptRevisionBatches)
+        .values({
+          id: randomUUID(),
+          revisionId,
+          batchIndex: index + 1,
+          segmentStartId: first.id,
+          segmentEndId: last.id,
+          status: "pending",
+          resultDiffJson: null,
+          partialContent: null,
+          tokensUsed: null,
+          promptTokens: null,
+          completionTokens: null,
+          startedAt: null,
+          finishedAt: null,
+          errorMessage: null,
+          errorCode: null,
+          errorCategory: null,
+          httpStatus: null,
+          retryCount: 0,
+          createdAt: timestamp,
+        })
+        .run();
     }
-    db.insert(transcriptRevisionBatches)
-      .values({
-        id: randomUUID(),
-        revisionId,
-        batchIndex: index + 1,
-        segmentStartId: first.id,
-        segmentEndId: last.id,
-        status: "pending",
-        resultDiffJson: null,
-        partialContent: null,
-        tokensUsed: null,
-        promptTokens: null,
-        completionTokens: null,
-        startedAt: null,
-        finishedAt: null,
-        errorMessage: null,
-        errorCode: null,
-        errorCategory: null,
-        httpStatus: null,
-        retryCount: 0,
-        createdAt: timestamp,
-      })
-      .run();
-  }
+  });
   return listStoredRevisionBatches(revisionId);
 }
 
@@ -1955,14 +1961,21 @@ function markRevisionBatchFailed(batchId: string, classification: RevisionErrorC
 }
 
 function markRevisionBatchesCancelled(revisionId: string) {
-  for (const batch of listStoredRevisionBatches(revisionId)) {
-    if (batch.status === "pending" || batch.status === "running") {
-      db.update(transcriptRevisionBatches)
-        .set({ status: "cancelled", finishedAt: nowIso() })
+  const cancellableBatches = listStoredRevisionBatches(revisionId).filter(
+    (batch) => batch.status === "pending" || batch.status === "running"
+  );
+  if (cancellableBatches.length === 0) {
+    return;
+  }
+  const timestamp = nowIso();
+  db.transaction((tx) => {
+    for (const batch of cancellableBatches) {
+      tx.update(transcriptRevisionBatches)
+        .set({ status: "cancelled", finishedAt: timestamp })
         .where(eq(transcriptRevisionBatches.id, batch.id))
         .run();
     }
-  }
+  });
 }
 
 function updateRevisionBatchPartial(batchId: string, content: string) {
