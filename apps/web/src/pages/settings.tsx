@@ -57,7 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
 import { buildSettingsDiagnosticFilename, buildSettingsDiagnosticText } from "./settings-diagnostics";
-import { appTitle, appVersion, useDocumentTitle } from "./_shared";
+import { appTitle, appVersion, formatBytes, useDocumentTitle } from "./_shared";
 
 type SettingField = {
   key: string;
@@ -1974,19 +1974,6 @@ function isTemplateDraftDirty(
     draft.description !== (editing.description ?? "") ||
     draft.content !== editing.content
   );
-}
-
-function formatBytes(value: number) {
-  if (value < 1024) {
-    return `${value} B`;
-  }
-  if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  if (value < 1024 * 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 function formatUptime(value: number) {

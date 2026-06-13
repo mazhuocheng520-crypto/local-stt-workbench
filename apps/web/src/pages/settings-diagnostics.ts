@@ -1,6 +1,7 @@
 import type { ErrorReportListResponse, HealthResponse, LlmProfile } from "@local-stt/shared";
 import type { SystemMetrics } from "@/lib/api";
 import { toUserErrorMessage } from "@/lib/error-messages";
+import { formatBytes } from "./_shared";
 
 export type SettingsDiagnosticInput = {
   appVersion: string;
@@ -210,18 +211,4 @@ function formatSeconds(seconds: number) {
   const hours = Math.floor(minutes / 60);
   const remainMinutes = minutes % 60;
   return hours > 0 ? `${hours} 小时 ${remainMinutes} 分钟` : `${minutes} 分 ${remainSeconds} 秒`;
-}
-
-function formatBytes(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }

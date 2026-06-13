@@ -3,6 +3,7 @@ import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
 import { auditLogs, type AuditLogRow } from "../db/schema.js";
+import { escapeCsvCell } from "../utils/csv.js";
 
 const auditActionSchema = z.enum(["create", "update", "delete", "upload", "transcribe", "export", "import", "settings_update"]);
 const auditEntityTypeSchema = z.enum([
@@ -170,9 +171,4 @@ function rowsToCountMap<T extends string>(rows: Array<{ key: T | null; total: nu
     }
   }
   return result;
-}
-
-function escapeCsvCell(value: string) {
-  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safeValue.replaceAll("\"", "\"\"")}"`;
 }

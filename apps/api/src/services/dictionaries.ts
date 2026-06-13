@@ -10,6 +10,7 @@ import {
   type DictEntryRow,
 } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
+import { escapeCsvCell } from "../utils/csv.js";
 import { likeContains } from "../utils/sql.js";
 import { nowIso } from "../utils/time.js";
 
@@ -536,11 +537,6 @@ function ensureDictionaryNameAvailable(name: string, exceptId?: string) {
 
 function countEntries(dictId: string) {
   return db.select({ total: count() }).from(dictEntries).where(eq(dictEntries.dictId, dictId)).get()?.total ?? 0;
-}
-
-function escapeCsvCell(value: string) {
-  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safeValue.replace(/"/g, '""')}"`;
 }
 
 function parseCsvRows(content: string) {

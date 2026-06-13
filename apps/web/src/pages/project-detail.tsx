@@ -50,7 +50,7 @@ import {
   updateReferenceMaterialTerm,
   uploadMedia,
 } from "@/lib/api";
-import { appTitle, formatDuration, formatJobStatusName, formatTransportName, useDocumentTitle } from "./_shared";
+import { appTitle, formatBytes, formatDuration, formatJobStatusName, formatTransportName, useDocumentTitle } from "./_shared";
 
 const flashMaxDurationSec = 90 * 60;
 const flashMaxBytes = 80 * 1024 * 1024;
@@ -1915,17 +1915,4 @@ function isUrlImportCookiesConfigured(settings: Record<string, string>) {
     return true;
   }
   return source === "file" && Boolean(settings["urlImport.cookiesFile"]);
-}
-
-function formatBytes(value: number) {
-  if (value < 1024) {
-    return `${value} B`;
-  }
-  if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  if (value < 1024 * 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }

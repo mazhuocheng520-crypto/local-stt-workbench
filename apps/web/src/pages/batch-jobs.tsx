@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { apiUrl, cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { useDocumentTitle } from "./_shared";
+import { formatBytes, useDocumentTitle } from "./_shared";
 
 type BatchStatusFilter = "all" | "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
@@ -207,16 +207,6 @@ function parseBatchPayload(payloadJson: string): BatchPayloadView {
   } catch {
     return {};
   }
-}
-
-function formatBytes(bytes: number) {
-  if (bytes <= 0) {
-    return "0 B";
-  }
-  const units = ["B", "KB", "MB", "GB"];
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** exponent;
-  return `${value.toFixed(value >= 10 || exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 }
 
 function formatElapsed(seconds: number) {
