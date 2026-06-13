@@ -34,6 +34,7 @@ const listQuerySchema = z.object({
 });
 
 type AuditListQuery = z.infer<typeof listQuerySchema>;
+type AuditParseLogger = { warn: (value: unknown, message?: string) => void };
 const maxAuditExportRows = 5000;
 
 export async function registerAuditRoutes(app: FastifyInstance) {
@@ -52,7 +53,7 @@ export async function registerAuditRoutes(app: FastifyInstance) {
         : db.select({ total: count() }).from(auditLogs).get()?.total ?? 0;
 
     return {
-      logs: logs.map(serializeAuditLog),
+      logs: logs.map((log) => serializeAuditLog(log, request.log)),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -129,11 +130,23 @@ function normalizeDateBoundary(input: string, endOfDay: boolean) {
   return date.toISOString();
 }
 
-function serializeAuditLog(log: AuditLogRow) {
+function serializeAuditLog(log: AuditLogRow, logger: AuditParseLogger) {
   return {
     ...log,
-    changes: log.changes ? JSON.parse(log.changes) : null,
+    changes: parseAuditLogChanges(log, logger),
   };
+}
+
+function parseAuditLogChanges(log: AuditLogRow, logger: AuditParseLogger) {
+  if (!log.changes) {
+    return null;
+  }
+  try {
+    return JSON.parse(log.changes);
+  } catch (error) {
+    logger.warn({ id: log.id, error }, "审计日志变更内容解析失败");
+    return null;
+  }
 }
 
 function buildAuditCsv(logs: AuditLogRow[]) {

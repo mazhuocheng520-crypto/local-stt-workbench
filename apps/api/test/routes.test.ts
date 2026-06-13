@@ -736,11 +736,28 @@ describe("api routes", () => {
       entityName: "=danger",
       changes: { name: "=danger" },
     });
+    const corruptAuditLogId = randomUUID();
+    db.insert(schema.auditLogs)
+      .values({
+        id: corruptAuditLogId,
+        userId: "local",
+        action: "update",
+        entityType: "transcript",
+        entityId: randomUUID(),
+        entityName: "损坏审计记录",
+        changes: "{bad json",
+        ip: null,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
 
     const logs = await app.inject({ method: "GET", url: "/api/audit-logs?limit=20" });
     expect(logs.statusCode).toBe(200);
     expect(logs.json<{ logs: unknown[]; total: number }>()).toMatchObject({ limit: 20, offset: 0 });
     expect(logs.json<{ logs: unknown[]; total: number }>().total).toBeGreaterThan(0);
+    expect(logs.json<{ logs: unknown[] }>().logs).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: corruptAuditLogId, changes: null })])
+    );
 
     const stats = await app.inject({ method: "GET", url: "/api/audit-logs/stats" });
     expect(stats.statusCode).toBe(200);
