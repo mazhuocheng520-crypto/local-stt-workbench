@@ -1766,6 +1766,23 @@ function UrlImportSettingsSection({
           Windows 安全提示：如果选 Chrome / Edge，请先关闭所有浏览器窗口，yt-dlp 才能读取 cookies 文件；Firefox 通常不需要关闭。
         </div>
 
+        <label className="block max-w-3xl rounded-lg border bg-background p-4">
+          <span className="flex items-start gap-3">
+            <input
+              className="mt-1 h-5 w-5 rounded border-input text-primary focus:ring-primary/40"
+              type="checkbox"
+              checked={(form["urlImport.allowProxyFakeIp"] || "false") === "true"}
+              onChange={(event) => onFieldChange("urlImport.allowProxyFakeIp", event.target.checked ? "true" : "false")}
+            />
+            <span>
+              <span className="block text-base font-medium">允许代理 fake-ip 段(198.18.0.0/15)</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                仅当你用 Clash/Surge 等代理的 fake-ip 模式导入视频时开启;这会放宽对该网段的 SSRF 拦截,请仅在信任本机网络环境时使用。
+              </span>
+            </span>
+          </span>
+        </label>
+
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <label className="block">
             <span className="text-base font-medium">测试链接</span>

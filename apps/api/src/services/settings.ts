@@ -63,6 +63,7 @@ export const settingDefinitions: SettingDefinition[] = [
   { key: "custom.model", env: "CUSTOM_LLM_MODEL", defaultValue: PROVIDER_PRESETS.custom.defaultModel },
   { key: "urlImport.cookiesSource", env: "URL_IMPORT_COOKIES_SOURCE", defaultValue: "none" },
   { key: "urlImport.cookiesFile", env: "URL_IMPORT_COOKIES_FILE", sensitive: true },
+  { key: "urlImport.allowProxyFakeIp", env: "URL_IMPORT_ALLOW_PROXY_FAKE_IP", defaultValue: "false" },
 ];
 
 const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));

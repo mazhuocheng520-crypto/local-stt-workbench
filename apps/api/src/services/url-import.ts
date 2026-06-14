@@ -322,6 +322,7 @@ export function buildYtDlpInfoArgs(input: { url: string; cookiesSource?: UrlImpo
     "--no-playlist",
     "--max-filesize",
     maxYtDlpFileSize,
+    ...buildPlatformHeaderArgs(input.url),
     ...buildCookiesArgs(input.cookiesSource),
     input.url,
   ];
@@ -344,9 +345,17 @@ export function buildYtDlpDownloadArgs(input: { url: string; outDir: string; coo
     maxYtDlpFileSize,
     "--windows-filenames",
     "--restrict-filenames",
+    ...buildPlatformHeaderArgs(input.url),
     ...buildCookiesArgs(input.cookiesSource),
     input.url,
   ];
+}
+
+function buildPlatformHeaderArgs(url: string) {
+  if (detectImportUrlPlatform(url) === "bilibili") {
+    return ["--add-header", "Origin:https://www.bilibili.com"];
+  }
+  return [];
 }
 
 function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
@@ -365,6 +374,12 @@ function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
 
 export function classifyYtDlpError(stderr: string) {
   const text = stderr.toLowerCase();
+  if (text.includes("precondition failed") || text.includes("http error 412")) {
+    return {
+      code: "LOGIN_REQUIRED",
+      message: "B站返回 412 风控。请确认 yt-dlp 已更新；仍失败时到设置页配置「URL 导入 · 登录态」后重试",
+    };
+  }
   if (text.includes("login required") || text.includes("private video") || text.includes("403") || text.includes("cookies")) {
     return {
       code: "LOGIN_REQUIRED",
@@ -506,7 +521,12 @@ async function assertSafeImportUrl(url: string) {
     throw badRequest("无法解析该链接域名");
   }
 
-  if (addresses.length === 0 || addresses.some((item) => isBlockedIp(item.address))) {
+  if (addresses.length === 0) {
+    throw badRequest("URL 导入不支持本机或内网地址");
+  }
+
+  const blockedAddresses = addresses.filter((item) => isBlockedIp(item.address));
+  if (blockedAddresses.length > 0 && !isSupportedPlatformProxyFakeIp(url, addresses)) {
     throw badRequest("URL 导入不支持本机或内网地址");
   }
 }
@@ -550,6 +570,22 @@ function isBlockedIp(value: string) {
     );
   }
   return true;
+}
+
+function isSupportedPlatformProxyFakeIp(url: string, addresses: Array<{ address: string }>) {
+  if (readEffectiveSettings()["urlImport.allowProxyFakeIp"] !== "true") {
+    return false;
+  }
+  const platform = detectImportUrlPlatform(url);
+  return Boolean(platform && platform !== "generic" && addresses.every((item) => isProxyFakeIp(item.address)));
+}
+
+function isProxyFakeIp(value: string) {
+  if (isIP(value) !== 4) {
+    return false;
+  }
+  const [a = 0, b = 0] = value.split(".").map((part) => Number.parseInt(part, 10));
+  return a === 198 && (b === 18 || b === 19);
 }
 
 function normalizeCookiesSource(value: string | undefined): UrlImportCookiesSource {

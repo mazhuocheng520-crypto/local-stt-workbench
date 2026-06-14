@@ -2,14 +2,20 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const spawnMock = vi.hoisted(() => vi.fn());
-
-vi.mock("node:child_process", () => ({ spawn: spawnMock }));
-vi.mock("../db/client.js", () => ({ db: {} }));
-vi.mock("./settings.js", () => ({
-  readEffectiveSettings: () => ({
+const lookupMock = vi.hoisted(() => vi.fn());
+const effectiveSettings = vi.hoisted(() => ({
+  value: {
     "urlImport.cookiesSource": "none",
     "urlImport.cookiesFile": "",
-  }),
+    "urlImport.allowProxyFakeIp": "false",
+  } as Record<string, string>,
+}));
+
+vi.mock("node:child_process", () => ({ spawn: spawnMock }));
+vi.mock("node:dns/promises", () => ({ lookup: lookupMock }));
+vi.mock("../db/client.js", () => ({ db: {} }));
+vi.mock("./settings.js", () => ({
+  readEffectiveSettings: () => effectiveSettings.value,
 }));
 
 import {
@@ -24,6 +30,13 @@ import {
 describe("url-import helpers", () => {
   beforeEach(() => {
     spawnMock.mockReset();
+    lookupMock.mockReset();
+    lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    effectiveSettings.value = {
+      "urlImport.cookiesSource": "none",
+      "urlImport.cookiesFile": "",
+      "urlImport.allowProxyFakeIp": "false",
+    };
   });
 
   it("识别常见平台，并默认拒绝未知 http(s) 链接", () => {
@@ -64,6 +77,44 @@ describe("url-import helpers", () => {
     await expect(__urlImportTestInternals.assertSafeImportUrl("http://192.168.1.10/video.mp3")).rejects.toThrow("内网地址");
   });
 
+  it("blocks proxy fake-ip addresses by default even for supported platform domains", async () => {
+    lookupMock.mockResolvedValueOnce([{ address: "198.18.1.106", family: 4 }]);
+
+    await expect(__urlImportTestInternals.assertSafeImportUrl("https://www.bilibili.com/video/BV123")).rejects.toThrow("内网地址");
+  });
+
+  it("allows supported platform domains only when all resolved addresses are proxy fake-ip addresses and the setting is enabled", async () => {
+    effectiveSettings.value["urlImport.allowProxyFakeIp"] = "true";
+    lookupMock.mockResolvedValueOnce([
+      { address: "198.18.1.106", family: 4 },
+      { address: "198.19.2.20", family: 4 },
+    ]);
+
+    await expect(__urlImportTestInternals.assertSafeImportUrl("https://www.bilibili.com/video/BV123")).resolves.toBeUndefined();
+  });
+
+  it("does not allow generic URLs through proxy fake-ip DNS results even when the setting is enabled", async () => {
+    effectiveSettings.value["urlImport.allowProxyFakeIp"] = "true";
+    process.env.URL_IMPORT_ALLOW_GENERIC = "true";
+    lookupMock.mockResolvedValueOnce([{ address: "198.18.1.120", family: 4 }]);
+    try {
+      await expect(__urlImportTestInternals.assertSafeImportUrl("https://example.com/video.mp4")).rejects.toThrow("内网地址");
+    } finally {
+      delete process.env.URL_IMPORT_ALLOW_GENERIC;
+    }
+  });
+
+  it("keeps private and metadata ranges blocked even when proxy fake-ip compatibility is enabled", async () => {
+    effectiveSettings.value["urlImport.allowProxyFakeIp"] = "true";
+
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://127.0.0.1:5174/api/health")).rejects.toThrow("内网地址");
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://192.168.1.10/video.mp3")).rejects.toThrow("内网地址");
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://169.254.169.254/latest/meta-data")).rejects.toThrow("内网地址");
+    await expect(__urlImportTestInternals.assertSafeImportUrl("http://metadata.google.internal/computeMetadata/v1")).rejects.toThrow(
+      "内网地址"
+    );
+  });
+
   it("构造 yt-dlp 下载参数并带上浏览器 cookies", () => {
     const args = buildYtDlpDownloadArgs({
       url: "https://www.bilibili.com/video/BV123",
@@ -80,10 +131,22 @@ describe("url-import helpers", () => {
         "64K",
         "--cookies-from-browser",
         "edge",
+        "--add-header",
+        "Origin:https://www.bilibili.com",
         "--max-filesize",
         "2G",
       ])
     );
+  });
+
+  it("B站导入参数附带 Origin 请求头以避开 412 风控", () => {
+    expect(buildYtDlpInfoArgs({ url: "https://www.bilibili.com/video/BV123", cookiesSource: "none" })).toEqual(
+      expect.arrayContaining(["--add-header", "Origin:https://www.bilibili.com"])
+    );
+    expect(buildYtDlpDownloadArgs({ url: "https://b23.tv/BV123", outDir: "C:\\tmp", cookiesSource: "none" })).toEqual(
+      expect.arrayContaining(["--add-header", "Origin:https://www.bilibili.com"])
+    );
+    expect(buildYtDlpInfoArgs({ url: "https://youtu.be/test", cookiesSource: "none" })).not.toContain("Origin:https://www.bilibili.com");
   });
 
   it("构造元数据读取参数时不下载媒体", () => {
@@ -94,6 +157,9 @@ describe("url-import helpers", () => {
 
   it("把 yt-dlp stderr 归类为友好错误", () => {
     expect(classifyYtDlpError("ERROR: login required")).toMatchObject({ code: "LOGIN_REQUIRED" });
+    expect(classifyYtDlpError("ERROR: [BiliBili] Unable to download webpage: HTTP Error 412: Precondition Failed")).toMatchObject({
+      code: "LOGIN_REQUIRED",
+    });
     expect(classifyYtDlpError("ERROR: Video unavailable")).toMatchObject({ code: "VIDEO_UNAVAILABLE" });
     expect(classifyYtDlpError("ERROR: Unsupported URL")).toMatchObject({ code: "PLATFORM_UNSUPPORTED" });
     expect(classifyYtDlpError("ERROR: filesize exceeds limit")).toMatchObject({ code: "TOO_LARGE" });
