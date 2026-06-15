@@ -57,6 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   appTitle,
+  formatRelativeTime,
   formatTransportName,
   formatJobStatusName,
   useDocumentTitle,
@@ -423,6 +424,17 @@ function getRevisionCreatedAtValue(revision: TranscriptRevision) {
   return Number.isFinite(value) ? value : 0;
 }
 
+function formatRevisionCost(value: number) {
+  return value.toFixed(value >= 1 ? 2 : 4).replace(/\.?0+$/, "");
+}
+
+function RevisionHistoryStatusBadge({ status }: { status: string }) {
+  if (status === "succeeded" || status === "failed" || status === "running" || status === "pending") {
+    return <JobStatusBadge status={status} />;
+  }
+  return <Badge variant="secondary">{formatJobStatusName(status)}</Badge>;
+}
+
 export function JobPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
@@ -456,6 +468,7 @@ export function JobPage() {
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
   const [selectedAiMode, setSelectedAiMode] = useState<TranscriptRevisionMode>("polished");
+  const [selectedRevisionId, setSelectedRevisionId] = useState<string | null>(null);
   const [selectedLlmProfileId, setSelectedLlmProfileId] = useStoredState(
     "workbench.lastUsedProfileId",
     "",
@@ -595,6 +608,9 @@ export function JobPage() {
   const llmProfiles = useMemo(() => llmProfilesQuery.data ?? [], [llmProfilesQuery.data]);
   const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
   useEffect(() => {
+    setSelectedRevisionId(null);
+  }, [id]);
+  useEffect(() => {
     jobNameRef.current = jobQuery.data?.mediaName ?? "AI 整理任务";
   }, [jobQuery.data?.mediaName]);
   const defaultLlmProfile = llmProfiles.find((profile) => profile.isDefault) ?? null;
@@ -612,9 +628,27 @@ export function JobPage() {
     }
     return map;
   }, [revisions]);
-  const selectedRevision = revisionsByMode.get(selectedAiMode) ?? null;
-  const selectedRevisionId = selectedRevision?.id ?? null;
+  const currentModeRevisions = useMemo(
+    () =>
+      revisions
+        .filter((revision) => revision.mode === selectedAiMode)
+        .sort((a, b) => getRevisionCreatedAtValue(b) - getRevisionCreatedAtValue(a)),
+    [revisions, selectedAiMode]
+  );
+  const runningModeRevision = currentModeRevisions.find((revision) => revision.status === "pending" || revision.status === "running") ?? null;
+  const latestModeRevision = currentModeRevisions[0] ?? null;
+  const manuallySelectedRevision =
+    selectedRevisionId === null ? null : currentModeRevisions.find((revision) => revision.id === selectedRevisionId) ?? null;
+  const selectedRevision = runningModeRevision ?? manuallySelectedRevision ?? latestModeRevision;
+  const effectiveSelectedRevisionId = selectedRevision?.id ?? null;
   const selectedRevisionStatus = selectedRevision?.status ?? null;
+  const revisionHistoryDisabled = Boolean(runningModeRevision);
+  const hasManualHistoricalSelection =
+    Boolean(selectedRevisionId) && Boolean(manuallySelectedRevision) && manuallySelectedRevision?.id !== latestModeRevision?.id;
+  const hasNewerRevisionWhileViewingHistory =
+    hasManualHistoricalSelection &&
+    Boolean(latestModeRevision) &&
+    getRevisionCreatedAtValue(latestModeRevision!) > getRevisionCreatedAtValue(manuallySelectedRevision!);
   const summaryRevision = revisionsByMode.get("summary") ?? null;
   const doubtRevision = revisionsByMode.get("doubts") ?? null;
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
@@ -651,14 +685,14 @@ export function JobPage() {
   );
 
   useEffect(() => {
-    if (!id || !selectedRevisionId || (selectedRevisionStatus !== "pending" && selectedRevisionStatus !== "running")) {
+    if (!id || !effectiveSelectedRevisionId || (selectedRevisionStatus !== "pending" && selectedRevisionStatus !== "running")) {
       return;
     }
 
     let cancelled = false;
     let source: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    const revisionId = selectedRevisionId;
+    const revisionId = effectiveSelectedRevisionId;
     sseActiveRevisionIdRef.current = revisionId;
     sseRetryCountRef.current = 0;
 
@@ -736,7 +770,7 @@ export function JobPage() {
       }
       source?.close();
     };
-  }, [id, queryClient, selectedRevisionId, selectedRevisionStatus]);
+  }, [id, queryClient, effectiveSelectedRevisionId, selectedRevisionStatus]);
 
   useEffect(() => {
     const currentRevisions = revisionsQuery.data ?? [];
@@ -1400,6 +1434,7 @@ export function JobPage() {
         return;
       }
       setSelectedAiMode(mode);
+      setSelectedRevisionId(null);
       setPendingRevisionMode(mode);
       setPendingTemplateId(templateId ?? null);
       estimateMutation.mutate({ mode, confirm, templateId, profileId: selectedLlmProfileId || null, context: revisionContext });
@@ -1883,6 +1918,7 @@ export function JobPage() {
   };
   const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
     setSelectedAiMode(mode);
+    setSelectedRevisionId(null);
     if (revisionsByMode.has(mode) || job.status !== "succeeded" || segments.length === 0 || revisionBusy || estimateMutation.isPending) {
       return;
     }
@@ -2339,6 +2375,51 @@ export function JobPage() {
                       : "还没有生成整理稿"}
                   </p>
                 </div>
+                {(currentModeRevisions.length >= 2 || runningModeRevision) && selectedRevision && (
+                  <div className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>版本：</span>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-auto min-h-8 max-w-full justify-start gap-2 px-2 py-1 text-left"
+                          disabled={revisionHistoryDisabled}
+                        >
+                          <span className="truncate">{formatRelativeTime(selectedRevision.createdAt)}</span>
+                          <RevisionHistoryStatusBadge status={selectedRevision.status} />
+                          {selectedRevision.llmProfileLabel && <span className="max-w-36 truncate">{selectedRevision.llmProfileLabel}</span>}
+                          {selectedRevision.finalCost !== null && <span>¥{formatRevisionCost(selectedRevision.finalCost)}</span>}
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-80">
+                        <DropdownMenuLabel>整理稿版本</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {currentModeRevisions.map((revision) => (
+                          <DropdownMenuItem
+                            key={revision.id}
+                            className="gap-2"
+                            onSelect={() => setSelectedRevisionId(revision.id === latestModeRevision?.id ? null : revision.id)}
+                          >
+                            <span className="min-w-16 text-xs text-muted-foreground">{formatRelativeTime(revision.createdAt)}</span>
+                            <RevisionHistoryStatusBadge status={revision.status} />
+                            {revision.llmProfileLabel && <span className="min-w-0 flex-1 truncate text-xs">{revision.llmProfileLabel}</span>}
+                            {revision.finalCost !== null && <span className="text-xs text-muted-foreground">¥{formatRevisionCost(revision.finalCost)}</span>}
+                            {revision.id === selectedRevision.id && <span className="ml-auto text-xs text-primary">当前</span>}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    {revisionHistoryDisabled && <span>生成完成后可切换历史版本</span>}
+                    {hasNewerRevisionWhileViewingHistory && (
+                      <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedRevisionId(null)}>
+                        有新版本，可回到最新
+                      </Button>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   {selectedRevisionCanApply && selectedRevision && (
                     <Button
@@ -2408,6 +2489,7 @@ export function JobPage() {
                           onSelect={() => {
                             const mode = modeFromTemplate(template);
                             setSelectedAiMode(mode.mode);
+                            setSelectedRevisionId(null);
                             beginFullRevision(mode.mode, true, template.id);
                           }}
                         >
