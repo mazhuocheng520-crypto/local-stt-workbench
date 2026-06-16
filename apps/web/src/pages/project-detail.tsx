@@ -522,6 +522,14 @@ function buildBatchTranscribeDescription(count: number, dictionaryCount: number,
   return `即将提交 ${count} 个媒体文件到标准转写。${dictionaryText}，${projectTermText}；待确认词组不会传入。转写会调用外部 ASR 服务并产生费用。`;
 }
 
+function buildSingleTranscribeDescription(transport: TranscriptTransport, suggestedHotwordCount: number) {
+  const costText = `即将提交到${formatTransportName(transport)}，会调用外部 ASR 服务并产生费用。`;
+  if (suggestedHotwordCount > 0) {
+    return `${costText}还有 ${suggestedHotwordCount} 个热词待确认，待确认热词不会传入识别引擎；可以先去「关联参考资料」确认，也可以现在直接转写。`;
+  }
+  return `${costText}当前会使用已确认的热词设置；确认后开始创建转写任务。`;
+}
+
 function ProjectFlowTrail({
   hasProject,
   hasHotwords,
@@ -1424,11 +1432,8 @@ function MediaRow({
     transcribeMutation.mutate({ transport, dictionaryIds: selectedDictionaryIds, includeProjectTerms });
   };
   const startTranscribe = (transport: TranscriptTransport) => {
-    if (suggestedHotwordCount >= 5) {
-      setPendingTranscribeTransport(transport);
-      return;
-    }
-    submitTranscription(transport);
+    setRetryPanelOpen(false);
+    setPendingTranscribeTransport(transport);
   };
 
   return (
@@ -1555,11 +1560,11 @@ function MediaRow({
       )}
       {pendingTranscribeTransport && (
         <SimpleConfirmDialog
-          title={`还有 ${suggestedHotwordCount} 个热词待确认`}
-          description="待确认热词不会传入识别引擎，确认后识别更准。可以先到「关联参考资料」页确认，也可以直接转写。"
+          title={`确认开始${formatTransportName(pendingTranscribeTransport)}？`}
+          description={buildSingleTranscribeDescription(pendingTranscribeTransport, suggestedHotwordCount)}
           busy={transcribeMutation.isPending}
           busyLabel="正在创建..."
-          confirmLabel="直接转写"
+          confirmLabel="确认转写"
           onCancel={() => setPendingTranscribeTransport(null)}
           onConfirm={() => {
             const transport = pendingTranscribeTransport;
