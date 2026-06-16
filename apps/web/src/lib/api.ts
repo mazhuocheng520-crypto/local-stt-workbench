@@ -842,8 +842,9 @@ export async function getJobSegments(
   return transcriptSegmentSchema.array().parse(data);
 }
 
-export async function getFrequentTerms(id: string, threshold = 8): Promise<FrequentTermsResponse> {
+export async function getFrequentTerms(id: string, threshold = 8, options: { aiFilter?: boolean } = {}): Promise<FrequentTermsResponse> {
   const params = new URLSearchParams({ threshold: String(threshold) });
+  params.set("aiFilter", String(options.aiFilter === true));
   const data = await requestJson<unknown>(`/api/jobs/${id}/frequent-terms?${params.toString()}`);
   return frequentTermsResponseSchema.parse(data);
 }

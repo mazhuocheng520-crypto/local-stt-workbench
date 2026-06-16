@@ -490,6 +490,7 @@ export function JobPage() {
     serializeStoredBoolean
   );
   const [frequentThreshold, setFrequentThreshold] = useState(8);
+  const [frequentAiFilterEnabled, setFrequentAiFilterEnabled] = useState(false);
   const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
   const [batchReplacePrompt, setBatchReplacePrompt] = useState<BatchReplacePrompt>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<CorrectionLearningPrompt | null>(null);
@@ -558,8 +559,8 @@ export function JobPage() {
     enabled: Boolean(id),
   });
   const frequentTermsQuery = useQuery({
-    queryKey: ["job", id, "frequent-terms", frequentThreshold],
-    queryFn: () => getFrequentTerms(id!, frequentThreshold),
+    queryKey: ["job", id, "frequent-terms", frequentThreshold, frequentAiFilterEnabled],
+    queryFn: () => getFrequentTerms(id!, frequentThreshold, { aiFilter: frequentAiFilterEnabled }),
     enabled: Boolean(id) && jobQuery.data?.status === "succeeded" && frequentPanelOpen,
   });
   const projectTermsQuery = useQuery({
@@ -2210,6 +2211,8 @@ export function JobPage() {
             loading={frequentTermsQuery.isLoading}
             highlightSeq={frequentPanelHighlightSeq}
             classifiedBy={frequentTermsResult?.classifiedBy ?? null}
+            aiFilterEnabled={frequentAiFilterEnabled}
+            onAiFilterChange={setFrequentAiFilterEnabled}
             precheckStatus={precheckStatus}
             precheckFailureCount={doubtRevision?.partialFailureCount ?? 0}
             precheckBusy={precheckBusy}

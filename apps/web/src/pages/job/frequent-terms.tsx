@@ -90,6 +90,8 @@ export function FrequentTermsPanel({
   loading,
   highlightSeq,
   classifiedBy,
+  aiFilterEnabled,
+  onAiFilterChange,
   precheckStatus,
   precheckFailureCount,
   precheckBusy,
@@ -127,6 +129,8 @@ export function FrequentTermsPanel({
   loading: boolean;
   highlightSeq?: number;
   classifiedBy: "ai" | "fallback" | null;
+  aiFilterEnabled: boolean;
+  onAiFilterChange: (value: boolean) => void;
   precheckStatus: TranscriptRevision["status"] | null;
   precheckFailureCount: number;
   precheckBusy: boolean;
@@ -159,6 +163,7 @@ export function FrequentTermsPanel({
   const [expandedTerm, setExpandedTerm] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"doubts" | "terms" | "postcheck">("doubts");
   const [confirmAction, setConfirmAction] = useState<PendingBulkAction | null>(null);
+  const [aiFilterConfirmOpen, setAiFilterConfirmOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [highlightActive, setHighlightActive] = useState(false);
   const doubtItems = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question") : [];
@@ -294,11 +299,19 @@ export function FrequentTermsPanel({
               {precheckBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
               {precheckStatus === "succeeded" ? "重新核对词组" : "开始词组核对"}
             </Button>
-            {classifiedBy ? (
-              <Badge variant={classifiedBy === "ai" ? "secondary" : "outline"}>
-                {classifiedBy === "ai" ? "AI 已过滤" : "未过滤（AI 失败）"}
-              </Badge>
-            ) : null}
+            <Badge variant={classifiedBy === "ai" ? "secondary" : "outline"}>
+              {formatFrequentTermsFilterStatus(classifiedBy, aiFilterEnabled)}
+            </Badge>
+            {aiFilterEnabled ? (
+              <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => onAiFilterChange(false)}>
+                切回本地候选
+              </Button>
+            ) : (
+              <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => setAiFilterConfirmOpen(true)}>
+                <Sparkles className="mr-2 h-4 w-4" />
+                AI 过滤候选
+              </Button>
+            )}
             <Button type="button" size="sm" variant="outline" onClick={onToggle}>
               收起
             </Button>
@@ -616,8 +629,32 @@ export function FrequentTermsPanel({
           onConfirm={() => void confirmBulkAction()}
         />
       )}
+      {aiFilterConfirmOpen && (
+        <SimpleConfirmDialog
+          title="使用 AI 过滤高频候选？"
+          description="这会调用当前 AI 服务，对本地高频候选再做一次分类，可能产生 AI 费用。默认的本地候选不会调用 AI。"
+          busy={loading}
+          busyLabel="过滤中..."
+          confirmLabel="确认使用 AI"
+          onCancel={() => setAiFilterConfirmOpen(false)}
+          onConfirm={() => {
+            setAiFilterConfirmOpen(false);
+            onAiFilterChange(true);
+          }}
+        />
+      )}
     </section>
   );
+}
+
+function formatFrequentTermsFilterStatus(classifiedBy: "ai" | "fallback" | null, aiFilterEnabled: boolean) {
+  if (classifiedBy === "ai") {
+    return "AI 已过滤";
+  }
+  if (aiFilterEnabled && classifiedBy === "fallback") {
+    return "AI 过滤失败，已回退本地候选";
+  }
+  return "本地候选，不调用 AI";
 }
 
 export function BatchReplaceDialog({

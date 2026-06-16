@@ -11,6 +11,12 @@ describe("transcription frequent term substring filtering", () => {
     expect(__transcriptionTestInternals.isAutoSummaryEnabled({ "workflow.autoSummaryEnabled": "true" })).toBe(true);
   });
 
+  it("only uses AI frequent-term filtering after an explicit opt-in", () => {
+    expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter()).toBe(false);
+    expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter({ aiFilter: false })).toBe(false);
+    expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter({ aiFilter: true })).toBe(true);
+  });
+
   it("removes short terms when every occurrence is covered by a longer term", () => {
     const candidates = candidatesFromText("日不落歌曲 日不落巡演 日不落", ["日不", "不落", "日不落"]);
 

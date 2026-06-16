@@ -306,7 +306,7 @@ export async function getFrequentTerms(
 ): Promise<FrequentTermsAiFilterResult> {
   const threshold = options.threshold ?? 8;
   const candidates = getFrequentTermCandidates(jobId, threshold);
-  if (options.aiFilter === false) {
+  if (!shouldUseFrequentTermsAiFilter(options)) {
     const items = filterContainedFrequentTermSubstrings(candidates);
     return {
       items,
@@ -330,6 +330,10 @@ export async function getFrequentTerms(
     items,
     filteredCount: result.filteredCount + (result.items.length - items.length),
   };
+}
+
+function shouldUseFrequentTermsAiFilter(options: { aiFilter?: boolean } = {}) {
+  return options.aiFilter === true;
 }
 
 export function getFrequentTermCandidates(jobId: string, threshold = 8) {
@@ -1783,6 +1787,7 @@ export const __transcriptionTestInternals = {
   isAutoSummaryEnabled,
   parseChapters,
   readHotwordCount,
+  shouldUseFrequentTermsAiFilter,
   validateFlashInput,
   validateStandardInput,
 };

@@ -56,7 +56,7 @@ const frequentTermsQuerySchema = z.object({
       return value;
     }, z.boolean())
     .optional()
-    .default(true),
+    .default(false),
 });
 
 const batchReplaceBodySchema = z.object({
