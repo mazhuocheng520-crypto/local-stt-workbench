@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
-import { join, normalize, relative, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, normalize, relative, resolve } from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { mediaFiles, obsidianConfig, transcriptJobs } from "../db/schema.js";
@@ -105,8 +105,7 @@ export function syncJobToObsidian(jobId: string) {
 
   const targetDir = resolveInsideVault(config.vaultPath, config.subfolder);
   mkdirSync(targetDir, { recursive: true });
-  const filename = uniqueMarkdownFilename(targetDir, `${job.projectName ?? "未命名项目"}-${job.mediaName ?? jobId}.md`);
-  const targetPath = join(targetDir, filename);
+  const targetPath = resolveMarkdownTargetPath(targetDir, `${job.projectName ?? "未命名项目"}-${job.mediaName ?? jobId}.md`, jobId);
   writeFileSync(targetPath, content, "utf8");
 
   if (config.syncOptions.appendDailyNote) {
@@ -174,6 +173,44 @@ function uniqueMarkdownFilename(dir: string, rawName: string) {
   return filename;
 }
 
+function resolveMarkdownTargetPath(dir: string, rawName: string, jobId: string) {
+  const existing = findExistingWorkbenchNoteForJob(dir, jobId);
+  if (existing) {
+    return existing;
+  }
+
+  const filename = sanitizeFilename(rawName.replace(/\.md$/i, ""));
+  const preferredPath = join(dir, `${filename}.md`);
+  if (!existsSync(preferredPath)) {
+    return preferredPath;
+  }
+
+  return join(dir, uniqueMarkdownFilename(dir, rawName));
+}
+
+function findExistingWorkbenchNoteForJob(dir: string, jobId: string) {
+  try {
+    const matches = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".md"))
+      .map((entry) => join(dir, entry.name))
+      .filter((path) => isWorkbenchNoteForJob(path, jobId))
+      .map((path) => ({ path, mtimeMs: statSync(path).mtimeMs }))
+      .sort((left, right) => right.mtimeMs - left.mtimeMs);
+    return matches[0]?.path ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isWorkbenchNoteForJob(path: string, jobId: string) {
+  try {
+    const content = readFileSync(path, "utf8");
+    return content.includes("source: local-stt-workbench") && content.includes(`job_id: ${JSON.stringify(jobId)}`);
+  } catch {
+    return false;
+  }
+}
+
 function withFrontmatter(content: string, data: Record<string, string>) {
   const lines = [
     "---",
@@ -212,5 +249,10 @@ function appendDailyNote(vaultPath: string, targetPath: string, title: string) {
   if (!existsSync(dailyPath)) {
     return;
   }
-  appendFileSync(dailyPath, `\n- [[${sanitizeFilename(title)}]]：${targetPath}\n`, "utf8");
+  const noteName = sanitizeFilename(basename(targetPath, extname(targetPath)) || title);
+  const existing = readFileSync(dailyPath, "utf8");
+  if (existing.includes(targetPath) || existing.includes(`[[${noteName}]]`)) {
+    return;
+  }
+  appendFileSync(dailyPath, `\n- [[${noteName}]]：${targetPath}\n`, "utf8");
 }
