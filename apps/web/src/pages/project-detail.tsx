@@ -84,6 +84,7 @@ export function ProjectDetailPage() {
   const [batchMode, setBatchMode] = useState(false);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
+  const [batchTranscribeConfirmIds, setBatchTranscribeConfirmIds] = useState<string[] | null>(null);
   const [importUrl, setImportUrl] = useState("");
   const [duplicateImportUrl, setDuplicateImportUrl] = useState<string | null>(null);
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
@@ -157,8 +158,7 @@ export function ProjectDetailPage() {
         projectId: id!,
         url: input.url,
         overwrite: input.overwrite,
-        autoTranscribe: true,
-        transport: "standard",
+        autoTranscribe: false,
       }),
     onSuccess: async () => {
       setImportUrl("");
@@ -173,7 +173,13 @@ export function ProjectDetailPage() {
   });
 
   const batchMutation = useMutation({
-    mutationFn: (input: { type: "transcribe" | "export" | "delete"; mediaIds?: string[] }) => {
+    mutationFn: (input: {
+      type: "transcribe" | "export" | "delete";
+      mediaIds?: string[];
+      transport?: TranscriptTransport;
+      dictionaryIds?: string[];
+      includeProjectTerms?: boolean;
+    }) => {
       const targetMediaIds = input.mediaIds ?? selectedMediaIds;
       if (input.type === "export") {
         const jobIds = mediaFiles
@@ -181,6 +187,15 @@ export function ProjectDetailPage() {
           .map((media) => media.latestJob?.id)
           .filter((jobId): jobId is string => Boolean(jobId));
         return createBatchJob({ type: "export", jobIds, format: "md" });
+      }
+      if (input.type === "transcribe") {
+        return createBatchJob({
+          type: "transcribe",
+          mediaIds: targetMediaIds,
+          transport: input.transport ?? "standard",
+          dictionaryIds: input.dictionaryIds ?? [],
+          includeProjectTerms: input.includeProjectTerms !== false,
+        });
       }
       return createBatchJob({ type: input.type, mediaIds: targetMediaIds });
     },
@@ -196,6 +211,7 @@ export function ProjectDetailPage() {
     },
     onSuccess: async () => {
       setBatchDeleteConfirmOpen(false);
+      setBatchTranscribeConfirmIds(null);
       setSelectedMediaIds([]);
       setBatchMode(false);
       await queryClient.invalidateQueries({ queryKey: ["project", id] });
@@ -204,6 +220,7 @@ export function ProjectDetailPage() {
     },
     onError: (error) => {
       setBatchDeleteConfirmOpen(false);
+      setBatchTranscribeConfirmIds(null);
       toast(toErrorToast(error, "批量操作失败"));
     },
   });
@@ -345,12 +362,7 @@ export function ProjectDetailPage() {
                         type="button"
                         size="sm"
                         disabled={batchMutation.isPending}
-                        onClick={() =>
-                          batchMutation.mutate({
-                            type: "transcribe",
-                            mediaIds: readyToTranscribeMedia.map((media) => media.id),
-                          })
-                        }
+                        onClick={() => setBatchTranscribeConfirmIds(readyToTranscribeMedia.map((media) => media.id))}
                       >
                         转写全部待转写({readyToTranscribeMedia.length})
                       </Button>
@@ -367,7 +379,7 @@ export function ProjectDetailPage() {
                             type="button"
                             size="sm"
                             disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
-                            onClick={() => batchMutation.mutate({ type: "transcribe" })}
+                            onClick={() => setBatchTranscribeConfirmIds(selectedMediaIds)}
                           >
                             批量转写
                           </Button>
@@ -431,7 +443,7 @@ export function ProjectDetailPage() {
       {duplicateImportUrl && (
         <ConfirmDialog
           title="覆盖已有链接？"
-          description="这个链接已经导入过。覆盖导入会重新下载并创建新的转写任务，旧转写记录仍保留。"
+          description="这个链接已经导入过。覆盖导入会重新下载并更新媒体记录，不会自动创建转写任务，旧转写记录仍保留。"
           confirmText="覆盖导入"
           onCancel={() => setDuplicateImportUrl(null)}
           onConfirm={() => importUrlMutation.mutate({ url: duplicateImportUrl, overwrite: true })}
@@ -447,6 +459,24 @@ export function ProjectDetailPage() {
           onConfirm={() => batchMutation.mutate({ type: "delete" })}
         />
       )}
+      {batchTranscribeConfirmIds && (
+        <SimpleConfirmDialog
+          title={`确认批量转写 ${batchTranscribeConfirmIds.length} 个媒体文件？`}
+          description={buildBatchTranscribeDescription(batchTranscribeConfirmIds.length, commonDictionaries.length, projectTermCount)}
+          busy={batchMutation.isPending}
+          confirmLabel="确认转写"
+          onCancel={() => setBatchTranscribeConfirmIds(null)}
+          onConfirm={() =>
+            batchMutation.mutate({
+              type: "transcribe",
+              mediaIds: batchTranscribeConfirmIds,
+              transport: "standard",
+              dictionaryIds: commonDictionaries.map((dictionary) => dictionary.id),
+              includeProjectTerms: true,
+            })
+          }
+        />
+      )}
     </div>
   );
 }
@@ -455,6 +485,13 @@ function buildBatchDeleteDescription(files: MediaFile[]) {
   const names = files.slice(0, 5).map((file) => file.originalName || file.id);
   const suffix = files.length > 5 ? ` 等 ${files.length} 个文件` : "";
   return `即将删除 ${files.length} 个媒体文件，操作不可恢复。将删除：${names.join("、")}${suffix}。`;
+}
+
+function buildBatchTranscribeDescription(count: number, dictionaryCount: number, projectTermCount: number) {
+  const dictionaryText =
+    dictionaryCount > 0 ? `会带上 ${dictionaryCount} 个已启用通用词库` : "当前没有已启用通用词库会被带入";
+  const projectTermText = projectTermCount > 0 ? `会带上 ${projectTermCount} 个已确认项目术语` : "当前没有已确认项目术语会被带入";
+  return `即将提交 ${count} 个媒体文件到标准转写。${dictionaryText}，${projectTermText}；待确认词组不会传入。转写会调用外部 ASR 服务并产生费用。`;
 }
 
 function ProjectFlowTrail({
@@ -1164,10 +1201,10 @@ function MediaUploadArea({
               {importUrl.trim() ? platform ? `识别平台：${platform}` : "暂不支持这个链接平台" : "每次只能导入一个链接"}
             </span>
             <Button type="button" disabled={!platform || !ytDlpAvailable || importBusy} onClick={onImportUrlSubmit}>
-              {importBusy ? "下载中..." : "开始下载并转写"}
+              {importBusy ? "下载中..." : "开始下载"}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">下载和转换状态会显示在下方媒体列表中，完成后自动提交标准转写。</p>
+          <p className="mt-2 text-xs text-muted-foreground">下载和转换状态会显示在下方媒体列表中，完成后请在媒体列表确认热词再转写。</p>
           {importError && <p className="mt-2 text-sm text-destructive">{importError}</p>}
         </div>
       )}

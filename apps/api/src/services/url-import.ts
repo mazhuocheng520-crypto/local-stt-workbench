@@ -29,6 +29,8 @@ export type ImportUrlInput = {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   cookiesSource?: UrlImportCookiesSource;
 };
 
@@ -164,8 +166,7 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
   void runUrlImport(mediaId, {
     url: sourceUrl,
     platform,
-    autoTranscribe: input.autoTranscribe ?? true,
-    transport: input.transport ?? "standard",
+    ...resolveUrlImportTranscriptionOptions(input),
     cookiesSource: input.cookiesSource,
     ytDlpPath,
     logger,
@@ -255,6 +256,8 @@ async function runUrlImport(
     platform: ImportUrlPlatform;
     autoTranscribe: boolean;
     transport: TranscriptTransport;
+    dictionaryIds: string[];
+    includeProjectTerms: boolean;
     cookiesSource?: UrlImportCookiesSource;
     ytDlpPath: string;
     logger?: Logger;
@@ -293,7 +296,20 @@ async function runUrlImport(
     }
 
     if (options.autoTranscribe) {
-      await createTranscriptJob(mediaId, options.transport, { logger: options.logger });
+      try {
+        await createTranscriptJob(mediaId, options.transport, {
+          dictionaryIds: options.dictionaryIds,
+          includeProjectTerms: options.includeProjectTerms,
+          logger: options.logger,
+        });
+      } catch (error) {
+        const message = normalizeUrlImportError(error);
+        options.logger?.warn({ mediaId, message, error }, "url import auto transcription skipped");
+        db.update(mediaFiles)
+          .set({ errorMessage: `自动转写未启动：${message}`, updatedAt: nowIso() })
+          .where(eq(mediaFiles.id, mediaId))
+          .run();
+      }
     }
   } catch (error) {
     const message = normalizeUrlImportError(error);
@@ -370,6 +386,15 @@ function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
     }
   }
   return [];
+}
+
+function resolveUrlImportTranscriptionOptions(input: Pick<ImportUrlInput, "autoTranscribe" | "transport" | "dictionaryIds" | "includeProjectTerms">) {
+  return {
+    autoTranscribe: input.autoTranscribe ?? false,
+    transport: input.transport ?? "standard",
+    dictionaryIds: input.dictionaryIds ?? [],
+    includeProjectTerms: input.includeProjectTerms !== false,
+  };
 }
 
 export function classifyYtDlpError(stderr: string) {
@@ -656,4 +681,5 @@ export const __urlImportTestInternals = {
   normalizeCookiesSource,
   parseDownloadedFilePath,
   assertSafeImportUrl,
+  resolveUrlImportTranscriptionOptions,
 };

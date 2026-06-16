@@ -15,6 +15,9 @@ const createBatchJobSchema = z.object({
   mediaIds: z.array(z.string().uuid()).optional(),
   jobIds: z.array(z.string().uuid()).optional(),
   format: z.enum(["md", "txt", "srt", "vtt"]).optional(),
+  transport: z.enum(["standard", "flash"]).optional(),
+  dictionaryIds: z.array(z.string().uuid()).optional(),
+  includeProjectTerms: z.boolean().optional(),
 });
 
 export async function registerBatchJobRoutes(app: FastifyInstance) {
@@ -26,6 +29,9 @@ export async function registerBatchJobRoutes(app: FastifyInstance) {
       mediaIds: body.mediaIds,
       jobIds: body.jobIds,
       format: body.format,
+      transport: body.transport,
+      dictionaryIds: body.dictionaryIds,
+      includeProjectTerms: body.includeProjectTerms,
     });
     createAuditLog({
       action: "create",

@@ -14,6 +14,8 @@ const importUrlBodySchema = z.object({
   overwrite: z.boolean().optional(),
   autoTranscribe: z.boolean().optional(),
   transport: z.enum(["standard", "flash"]).optional(),
+  dictionaryIds: z.array(z.string().uuid()).optional(),
+  includeProjectTerms: z.boolean().optional(),
   cookiesSource: z.enum(["browser:firefox", "browser:chrome", "browser:edge", "file", "none"]).optional(),
 });
 
@@ -52,7 +54,7 @@ export async function registerMediaImportRoutes(app: FastifyInstance) {
         sourceUrl: media.sourceUrl,
         platform: media.importPlatform,
         overwrite: Boolean(body.overwrite),
-        autoTranscribe: body.autoTranscribe ?? true,
+        autoTranscribe: body.autoTranscribe ?? false,
       },
     });
     return reply.code(201).send(media);
@@ -72,7 +74,7 @@ export async function registerMediaImportRoutes(app: FastifyInstance) {
         sourceUrl: media.sourceUrl,
         platform: media.importPlatform,
         overwrite: Boolean(body.overwrite),
-        autoTranscribe: body.autoTranscribe ?? true,
+        autoTranscribe: body.autoTranscribe ?? false,
       },
     });
     return reply.code(201).send(media);

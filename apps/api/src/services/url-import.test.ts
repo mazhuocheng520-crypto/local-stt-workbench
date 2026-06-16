@@ -139,6 +139,29 @@ describe("url-import helpers", () => {
     );
   });
 
+  it("URL 导入默认只下载转换，显式开启时才自动转写并带热词上下文", () => {
+    expect(__urlImportTestInternals.resolveUrlImportTranscriptionOptions({})).toEqual({
+      autoTranscribe: false,
+      transport: "standard",
+      dictionaryIds: [],
+      includeProjectTerms: true,
+    });
+
+    expect(
+      __urlImportTestInternals.resolveUrlImportTranscriptionOptions({
+        autoTranscribe: true,
+        transport: "flash",
+        dictionaryIds: ["dict-1"],
+        includeProjectTerms: false,
+      })
+    ).toEqual({
+      autoTranscribe: true,
+      transport: "flash",
+      dictionaryIds: ["dict-1"],
+      includeProjectTerms: false,
+    });
+  });
+
   it("B站导入参数附带 Origin 请求头以避开 412 风控", () => {
     expect(buildYtDlpInfoArgs({ url: "https://www.bilibili.com/video/BV123", cookiesSource: "none" })).toEqual(
       expect.arrayContaining(["--add-header", "Origin:https://www.bilibili.com"])

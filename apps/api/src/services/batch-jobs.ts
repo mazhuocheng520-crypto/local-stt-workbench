@@ -9,6 +9,7 @@ import { batchJobs } from "../db/schema.js";
 import { notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { createTranscriptJob, exportTranscriptJob } from "./transcription.js";
+import type { TranscriptTransport } from "./transcript-provider.js";
 import { softDeleteMedia } from "./trash.js";
 
 type BatchType = "upload" | "transcribe" | "export" | "delete";
@@ -18,6 +19,9 @@ type BatchPayload = {
   mediaIds?: string[];
   jobIds?: string[];
   format?: "md" | "txt" | "srt" | "vtt";
+  transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   result?: BatchExportResult;
   failures?: BatchFailure[];
 };
@@ -95,6 +99,9 @@ export function retryBatchJob(id: string) {
     mediaIds: payload.mediaIds,
     jobIds: payload.jobIds,
     format: payload.format,
+    transport: payload.transport,
+    dictionaryIds: payload.dictionaryIds,
+    includeProjectTerms: payload.includeProjectTerms,
   });
 }
 
@@ -127,7 +134,10 @@ async function processBatchJob(id: string) {
     }
     try {
       if (job.type === "transcribe") {
-        await createTranscriptJob(itemId, "standard");
+        await createTranscriptJob(itemId, payload.transport ?? "standard", {
+          dictionaryIds: payload.dictionaryIds ?? [],
+          includeProjectTerms: payload.includeProjectTerms !== false,
+        });
       } else if (job.type === "export") {
         const result = exportTranscriptJob(itemId, payload.format ?? "md");
         exportFiles.push({ jobId: itemId, filename: result.filename, content: result.content });

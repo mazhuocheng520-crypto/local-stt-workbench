@@ -34,9 +34,14 @@ describe("batch job helpers", () => {
   });
 
   it("解析 payload 并按任务类型取条目", () => {
-    const payload = __batchJobTestInternals.parsePayload('{"mediaIds":["m1"],"jobIds":["j1","j2"],"format":"txt"}');
+    const payload = __batchJobTestInternals.parsePayload(
+      '{"mediaIds":["m1"],"jobIds":["j1","j2"],"format":"txt","transport":"standard","dictionaryIds":["d1"],"includeProjectTerms":true}'
+    );
 
     expect(payload.format).toBe("txt");
+    expect(payload.transport).toBe("standard");
+    expect(payload.dictionaryIds).toEqual(["d1"]);
+    expect(payload.includeProjectTerms).toBe(true);
     expect(__batchJobTestInternals.listPayloadItems("export", payload)).toEqual(["j1", "j2"]);
     expect(__batchJobTestInternals.listPayloadItems("delete", payload)).toEqual(["m1"]);
     expect(__batchJobTestInternals.parsePayload("{bad json")).toEqual({});

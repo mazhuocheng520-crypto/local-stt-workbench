@@ -1127,6 +1127,8 @@ export async function importMediaFromUrl(input: {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: "standard" | "flash";
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   cookiesSource?: UrlImportCookiesSource;
 }): Promise<MediaFile> {
   const data = await requestJson<unknown>(`/api/projects/${input.projectId}/media/import-url`, {
@@ -1136,6 +1138,8 @@ export async function importMediaFromUrl(input: {
       overwrite: input.overwrite,
       autoTranscribe: input.autoTranscribe,
       transport: input.transport,
+      dictionaryIds: input.dictionaryIds,
+      includeProjectTerms: input.includeProjectTerms,
       cookiesSource: input.cookiesSource,
     }),
   });
@@ -1352,6 +1356,9 @@ export async function createBatchJob(input: {
   mediaIds?: string[];
   jobIds?: string[];
   format?: "md" | "txt" | "srt" | "vtt";
+  transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
 }): Promise<BatchJob> {
   const data = await requestJson<unknown>("/api/batch-jobs", {
     method: "POST",
