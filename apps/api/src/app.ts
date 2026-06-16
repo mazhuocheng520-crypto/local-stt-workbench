@@ -35,6 +35,7 @@ import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
 import { ensureMigratedDefaultLlmProfile } from "./services/llm-profiles.js";
 import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
+import { reconcileInterruptedRevisions } from "./services/revisions.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 import { startTrashCleanupTimer } from "./services/trash.js";
 
@@ -144,6 +145,9 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerPromptTemplateRoutes(app);
   await registerRevisionRoutes(app);
 
+  if (options.startPoller ?? true) {
+    reconcileInterruptedRevisions(app.log);
+  }
   const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;
   const trashCleanupTimers = (options.startPoller ?? true) ? startTrashCleanupTimer(app.log) : [];
   const logCleanupTimers = (options.cleanLogs ?? true) ? startLogCleanup(app) : [];

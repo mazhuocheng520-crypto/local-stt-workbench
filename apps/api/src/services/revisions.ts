@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisionBatches, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
@@ -379,6 +379,76 @@ export function retryFailedRevisionBatches(revisionId: string, logger?: Revision
   });
 
   return getRevision(revisionId);
+}
+
+export function reconcileInterruptedRevisions(logger?: RevisionRetryLogger) {
+  const interrupted = db
+    .select()
+    .from(transcriptRevisions)
+    .where(inArray(transcriptRevisions.status, ["pending", "running"]))
+    .all();
+
+  if (interrupted.length === 0) {
+    return { revisions: 0, batches: 0 };
+  }
+
+  const timestamp = nowIso();
+  let interruptedBatchCount = 0;
+
+  for (const revision of interrupted) {
+    const storedBatches = listStoredRevisionBatches(revision.id);
+    const unfinishedBatches = storedBatches.filter((batch) => batch.status === "pending" || batch.status === "running");
+    const succeededBatchCount = storedBatches.filter((batch) => batch.status === "succeeded").length;
+    const nextStatus = unfinishedBatches.length > 0 && succeededBatchCount > 0 ? "partial_failure" : "failed";
+    const nextMessage =
+      unfinishedBatches.length > 0
+        ? `上次运行中断，${unfinishedBatches.length} 批未完成，可点击“重试失败批次”继续`
+        : "上次运行中断，任务未完成，请重新生成";
+    interruptedBatchCount += unfinishedBatches.length;
+
+    db.transaction((tx) => {
+      for (const batch of unfinishedBatches) {
+        tx.update(transcriptRevisionBatches)
+          .set({
+            status: "failed",
+            partialContent: batch.partialContent,
+            errorMessage: "上次运行中断，批次未完成",
+            errorCode: "revision_interrupted",
+            errorCategory: "unknown",
+            httpStatus: null,
+            finishedAt: timestamp,
+          })
+          .where(eq(transcriptRevisionBatches.id, batch.id))
+          .run();
+      }
+
+      tx.update(transcriptRevisions)
+        .set({
+          status: nextStatus,
+          progressPercent: 100,
+          progressStep: "上次运行中断",
+          progressDetail: JSON.stringify({
+            currentStep: "上次运行中断",
+            interruptedBatches: unfinishedBatches.length,
+            succeededBatches: succeededBatchCount,
+            totalBatches: storedBatches.length,
+            recoveredAt: timestamp,
+          }),
+          estimatedRemainingSeconds: 0,
+          partialFailureCount: unfinishedBatches.length,
+          errorMessage: nextMessage,
+          finishedAt: timestamp,
+        })
+        .where(eq(transcriptRevisions.id, revision.id))
+        .run();
+    });
+  }
+
+  logger?.warn(
+    { revisions: interrupted.length, batches: interruptedBatchCount },
+    "已清理上次进程中断的 AI 整理任务"
+  );
+  return { revisions: interrupted.length, batches: interruptedBatchCount };
 }
 
 export function updateRevisionDiff(
