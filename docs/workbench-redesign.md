@@ -176,7 +176,57 @@
 
 ## 5. after 结果
 
-待实现后补充。
+### 实际实现
+
+- 顶部步骤条重做为“下一步驾驶舱”：集中展示当前建议动作、阶段进度、分段数、已编辑数、待确认数、整理稿数、精华数。
+- 主操作收敛为一个按钮：`先核对词组`、`处理待确认项`、`开始整理`、`导出成品` 按当前状态自动切换。
+- `热词/疑点待处理` 面板提前到全文总结前面，核对任务不再藏在成品内容后面。
+- 导出增加 UI 层可用性判断：无格式、无分段、只导出精华但没有精华、导出偏好未选中任何已有内容时，按钮禁用并给出原因。
+- 导出菜单在低高度视口内使用 Radix 可用高度变量滚动，避免 Obsidian 同步入口被裁出视口。
+- 保留现有确认防护：AI 整理仍先估算费用再确认；AI 过滤候选、应用修订仍使用二次确认。
+
+### after 截图
+
+- `output/playwright/workbench-after/after-01-desktop-command-center.png`
+- `output/playwright/workbench-after/after-02-export-menu.png`
+- `output/playwright/workbench-after/after-03-editor-ai-grid.png`
+- `output/playwright/workbench-after/after-04-mobile-top.png`
+
+### before / after 量化对比
+
+| 场景 | before | after | 变化 |
+| --- | ---: | ---: | --- |
+| 有待核对项，按推荐流程整理 | 5+ 次 | 4+ 次 | 待确认直接前置，少一次寻找/回跳成本 |
+| 无待核对项，直接整理 | 3 次 | 3 次 | 费用确认不能取消，点击数不压缩 |
+| 已有整理稿，按菜单导出 | 2 次 | 1 次 | 顶部主按钮直接导出成品 |
+| 已有整理稿，用户不知道该点哪里 | 多入口判断 | 单一主按钮 | 决策成本下降 |
+
+Playwright 真实页面验证中，`导出成品` 直接触发下载，`download.failure()` 为 `null`，产生 `.md` 和 `.txt` 两个文件。移动端 `390x844` 下 `documentElement.scrollWidth = 390`，无横向溢出。
+
+### 验证结果
+
+- `pnpm verify` 通过：包含 `typecheck / lint / test / build`。
+- 测试计数：`packages/shared` 6 passed，`apps/api` 192 passed，`apps/web` 67 passed。
+- `pnpm smoke:api` 通过：`ok=true`、`status=200`、`db=ok`。
+- `pnpm exec playwright test tests/e2e/smoke.spec.ts:444` 通过：覆盖工作台 AI 整理披露、导出菜单、Obsidian 同步入口。
+- 干净临时 worktree `C:\w6e2e` 中执行 `pnpm --filter @local-stt/shared build && pnpm e2e` 通过：9/9 passed。临时 worktree 已删除。
+- 当前主工作区直接跑 `pnpm e2e` 时，最初有 2 个项目列表用例受未提交的 `apps/web/src/pages/project-list.tsx` 影响；该文件按约束未修改、未暂存、未提交。工作台相关失败已修复并在干净 worktree 全量通过。
+- Playwright after 页面：console 0 errors；仅保留 React Router v7 future flag warning。
+
+### 回归覆盖
+
+- 转写工作台入口 `/app/jobs/:id` 正常渲染。
+- 热词/疑点核对入口仍可运行，待确认面板仍保留批量确认、忽略、定位、重试失败批次能力。
+- AI 整理入口仍展示发送内容和费用披露，花钱前确认链路未取消。
+- 导出格式、导出内容、Obsidian 配置同步入口均保留。
+- 移动端工作台无横向溢出，播放器保持在底部。
+- 批处理 e2e 覆盖部分失败和单项重试，后端测试继续覆盖只重试失败项。
+
+### 风险与后续
+
+- 本轮没有删除功能、没有改产品定位、没有改后端接口、没有改数据库。
+- 顶部驾驶舱会让首屏更偏“任务导向”，正文总结下移；这是刻意取舍，因为工作台的核心 JTBD 是推进任务完成，而不是优先阅读总结。
+- 导出偏好现在会在 UI 层阻止空结果导出；如果用户只想导出一个当前不存在的内容类型，需要先调整偏好或生成对应内容。
 
 ## 6. 需要事后拍板的不可逆决策
 
