@@ -5,6 +5,7 @@ import {
   calculateRevisionBackoffMs,
   classifyRevisionError,
   estimateCost,
+  estimateRevisionCostRange,
   estimateTokenCount,
   getBatchLimits,
   isRetryableRevisionError,
@@ -22,6 +23,21 @@ describe("revisions pricing helpers", () => {
     expect(estimateCost("doubao", 1_000, 1_000)).toBe(0.0088);
     expect(estimateCost("doubao", 40_000, 2_000)).toBe(0.08);
     expect(estimateCost("doubao", 200_000, 10_000)).toBe(0.72);
+  });
+
+  it("按 provider/model 使用对应币种和公开单价估算费用", () => {
+    expect(estimateCost("deepseek-chat", 1_000_000, 1_000_000, "deepseek")).toBe(0.42);
+    expect(estimateCost("moonshot-v1-32k", 1_000_000, 1_000_000, "kimi")).toBe(4);
+    expect(estimateCost("gpt-4o-mini", 1_000_000, 1_000_000, "openai")).toBe(0.75);
+  });
+
+  it("下单前估价返回保守区间而不是单点低估", () => {
+    const range = estimateRevisionCostRange("openai", "gpt-4o-mini", 1_000_000, 1_000_000, "polished");
+    expect(range.low).toBe(0.75);
+    expect(range.high).toBe(2.625);
+    expect(range.currency).toBe("USD");
+    expect(range.source).toBe("model");
+    expect(range.note).toContain("3.5");
   });
 
   it("AI 整理批次遇到超时和 5xx 时按分类策略重试", async () => {

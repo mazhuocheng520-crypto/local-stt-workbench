@@ -424,8 +424,16 @@ function getRevisionCreatedAtValue(revision: TranscriptRevision) {
   return Number.isFinite(value) ? value : 0;
 }
 
-function formatRevisionCost(value: number) {
-  return value.toFixed(value >= 1 ? 2 : 4).replace(/\.?0+$/, "");
+function formatRevisionCost(revision: TranscriptRevision) {
+  const value = revision.finalCost ?? 0;
+  const symbol = inferRevisionCostCurrency(revision) === "USD" ? "$" : "¥";
+  return `${symbol}${value.toFixed(value >= 1 ? 2 : 4).replace(/\.?0+$/, "")}`;
+}
+
+function inferRevisionCostCurrency(revision: TranscriptRevision) {
+  const provider = revision.provider.toLowerCase();
+  const model = revision.model.toLowerCase();
+  return provider === "volcengine" || model.includes("doubao") ? "CNY" : "USD";
 }
 
 function RevisionHistoryStatusBadge({ status }: { status: string }) {
@@ -2390,7 +2398,7 @@ export function JobPage() {
                           <span className="truncate">{formatRelativeTime(selectedRevision.createdAt)}</span>
                           <RevisionHistoryStatusBadge status={selectedRevision.status} />
                           {selectedRevision.llmProfileLabel && <span className="max-w-36 truncate">{selectedRevision.llmProfileLabel}</span>}
-                          {selectedRevision.finalCost !== null && <span>¥{formatRevisionCost(selectedRevision.finalCost)}</span>}
+                          {selectedRevision.finalCost !== null && <span>{formatRevisionCost(selectedRevision)}</span>}
                           <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
                         </Button>
                       </DropdownMenuTrigger>
@@ -2406,7 +2414,7 @@ export function JobPage() {
                             <span className="min-w-16 text-xs text-muted-foreground">{formatRelativeTime(revision.createdAt)}</span>
                             <RevisionHistoryStatusBadge status={revision.status} />
                             {revision.llmProfileLabel && <span className="min-w-0 flex-1 truncate text-xs">{revision.llmProfileLabel}</span>}
-                            {revision.finalCost !== null && <span className="text-xs text-muted-foreground">¥{formatRevisionCost(revision.finalCost)}</span>}
+                            {revision.finalCost !== null && <span className="text-xs text-muted-foreground">{formatRevisionCost(revision)}</span>}
                             {revision.id === selectedRevision.id && <span className="ml-auto text-xs text-primary">当前</span>}
                           </DropdownMenuItem>
                         ))}

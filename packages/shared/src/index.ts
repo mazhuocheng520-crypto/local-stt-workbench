@@ -337,6 +337,11 @@ export const revisionEstimateSchema = z.object({
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
   estimatedCost: z.number().nonnegative(),
+  estimatedCostLow: z.number().nonnegative().optional().default(0),
+  estimatedCostHigh: z.number().nonnegative().optional().default(0),
+  estimatedCostCurrency: z.enum(["CNY", "USD"]).optional().default("CNY"),
+  pricingSource: z.enum(["model", "provider-default", "fallback"]).optional().default("fallback"),
+  pricingNote: z.string().optional().default(""),
   segmentCount: z.number().int().nonnegative(),
 });
 

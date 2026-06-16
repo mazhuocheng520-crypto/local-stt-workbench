@@ -123,6 +123,7 @@ export function estimateJobRevision(
   const outputFormat: RevisionOutputFormat = mode === "verbatim" || mode === "polished" ? "article" : "segments";
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, activeLlm.kind, null, outputFormat);
   const outputTokens = estimateOutputTokens(segments, mode);
+  const cost = estimateRevisionCostRange(activeLlm.kind, activeLlm.creds.model, inputTokens, outputTokens, mode);
 
   return {
     model: activeLlm.creds.model,
@@ -133,7 +134,12 @@ export function estimateJobRevision(
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
-    estimatedCost: estimateCost(activeLlm.creds.model, inputTokens, outputTokens),
+    estimatedCost: cost.high,
+    estimatedCostLow: cost.low,
+    estimatedCostHigh: cost.high,
+    estimatedCostCurrency: cost.currency,
+    pricingSource: cost.source,
+    pricingNote: cost.note,
     segmentCount: segments.length,
   };
 }
@@ -249,6 +255,7 @@ export function createSegmentRevision(
     inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode, activeLlm.kind, null, "segments"),
     outputTokens: estimateOutputTokens([revisionSegment], mode),
   };
+  const cost = estimateRevisionCostRange(activeLlm.kind, activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens, mode);
   const revisionId = randomUUID();
   const timestamp = nowIso();
 
@@ -268,7 +275,7 @@ export function createSegmentRevision(
       contentJson: null,
       resultJson: null,
       tokensUsed: null,
-      estimatedCost: estimateCost(activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens),
+      estimatedCost: cost.high,
       finalCost: null,
       errorMessage: null,
       progressPercent: 0,
@@ -598,11 +605,12 @@ async function runTextRevision(
 
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens, activeLlm.kind)
       : estimateCost(
           activeLlm.creds.model,
           estimateInputTokens(sourceSegments, hotwords, memory, mode, activeLlm.kind, customPrompt, outputFormat),
-          estimateOutputTokens(sourceSegments, mode)
+          estimateOutputTokens(sourceSegments, mode),
+          activeLlm.kind
         );
   const finalDiff: RevisionDiffPayload =
     outputFormat === "article" ? mergeArticleRevisionResults(articleResults, sourceSegments) : diffItems;
@@ -762,11 +770,12 @@ async function runSummaryRevision(
   }
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens, activeLlm.kind)
       : estimateCost(
           activeLlm.creds.model,
           estimateInputTokens(sourceSegments, hotwords, memory, "summary", activeLlm.kind, customPrompt, "segments"),
-          estimateOutputTokens(sourceSegments, "summary")
+          estimateOutputTokens(sourceSegments, "summary"),
+          activeLlm.kind
         );
 
   db.update(transcriptRevisions)
@@ -2269,12 +2278,144 @@ export function estimateTokenCount(text: string) {
   return Math.max(1, Math.ceil(total));
 }
 
-export function estimateCost(model: string, inputTokens: number, outputTokens: number) {
-  const tier = selectPriceTier(inputTokens);
-  return roundMoney((inputTokens / 1_000_000) * tier.input + (outputTokens / 1_000_000) * tier.output);
+type CostCurrency = "CNY" | "USD";
+type PricingSource = "model" | "provider-default" | "fallback";
+
+type TokenPrice = {
+  input: number;
+  output: number;
+  currency: CostCurrency;
+  source: PricingSource;
+};
+
+type CostRange = {
+  low: number;
+  high: number;
+  currency: CostCurrency;
+  source: PricingSource;
+  note: string;
+};
+
+export function estimateCost(model: string, inputTokens: number, outputTokens: number, providerKind?: LlmProviderKind) {
+  const price = resolveTokenPrice(providerKind ?? inferProviderKindFromModel(model), model, inputTokens);
+  return calculateTokenCost(inputTokens, outputTokens, price);
 }
 
-function selectPriceTier(inputTokens: number) {
+export function estimateRevisionCostRange(
+  providerKind: LlmProviderKind,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  mode: RevisionMode
+): CostRange {
+  const price = resolveTokenPrice(providerKind, model, inputTokens);
+  const low = calculateTokenCost(inputTokens, outputTokens, price);
+  const multiplier = selectConservativeCostMultiplier(mode);
+  const high = roundMoney(low * multiplier);
+  return {
+    low,
+    high: Math.max(low, high),
+    currency: price.currency,
+    source: price.source,
+    note: buildPricingNote(price, multiplier),
+  };
+}
+
+function calculateTokenCost(inputTokens: number, outputTokens: number, price: TokenPrice) {
+  return roundMoney((inputTokens / 1_000_000) * price.input + (outputTokens / 1_000_000) * price.output);
+}
+
+function resolveTokenPrice(providerKind: LlmProviderKind, model: string, inputTokens: number): TokenPrice {
+  const normalizedModel = model.trim().toLowerCase();
+  if (providerKind === "volcengine" || normalizedModel.includes("doubao")) {
+    return { ...selectVolcenginePriceTier(inputTokens), currency: "CNY", source: providerKind === "volcengine" ? "model" : "provider-default" };
+  }
+
+  if (providerKind === "deepseek" || normalizedModel.includes("deepseek")) {
+    if (normalizedModel.includes("pro") || normalizedModel.includes("reasoner")) {
+      return { input: 0.435, output: 0.87, currency: "USD", source: "model" };
+    }
+    return { input: 0.14, output: 0.28, currency: "USD", source: "model" };
+  }
+
+  if (providerKind === "kimi" || normalizedModel.includes("moonshot") || normalizedModel.includes("kimi")) {
+    if (normalizedModel.includes("128k") || normalizedModel.includes("latest")) {
+      return { input: 2, output: 5, currency: "USD", source: "model" };
+    }
+    if (normalizedModel.includes("32k")) {
+      return { input: 1, output: 3, currency: "USD", source: "model" };
+    }
+    if (normalizedModel.includes("8k")) {
+      return { input: 0.2, output: 2, currency: "USD", source: "model" };
+    }
+    return { input: 2, output: 5, currency: "USD", source: "provider-default" };
+  }
+
+  if (providerKind === "openai" || providerKind === "codex-oauth" || normalizedModel.includes("gpt")) {
+    return resolveOpenAiTokenPrice(normalizedModel);
+  }
+
+  return { input: 5, output: 30, currency: "USD", source: "fallback" };
+}
+
+function resolveOpenAiTokenPrice(model: string): TokenPrice {
+  if (model.includes("gpt-4o-mini")) {
+    return { input: 0.15, output: 0.6, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.5-pro")) {
+    return { input: 30, output: 180, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.5")) {
+    return { input: 5, output: 30, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.4-mini")) {
+    return { input: 0.75, output: 4.5, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5-mini")) {
+    return { input: 0.25, output: 2, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5")) {
+    return { input: 1.25, output: 10, currency: "USD", source: "model" };
+  }
+  return { input: 5, output: 30, currency: "USD", source: "provider-default" };
+}
+
+function inferProviderKindFromModel(model: string): LlmProviderKind {
+  const normalizedModel = model.trim().toLowerCase();
+  if (normalizedModel.includes("doubao")) {
+    return "volcengine";
+  }
+  if (normalizedModel.includes("deepseek")) {
+    return "deepseek";
+  }
+  if (normalizedModel.includes("moonshot") || normalizedModel.includes("kimi")) {
+    return "kimi";
+  }
+  if (normalizedModel.includes("gpt")) {
+    return "openai";
+  }
+  return "custom";
+}
+
+function selectConservativeCostMultiplier(mode: RevisionMode) {
+  if (mode === "summary" || mode === "doubts") {
+    return 2.5;
+  }
+  return 3.5;
+}
+
+function buildPricingNote(price: TokenPrice, multiplier: number) {
+  const currencyLabel = price.currency === "USD" ? "美元" : "人民币";
+  const sourceLabel =
+    price.source === "model"
+      ? "当前模型公开单价"
+      : price.source === "provider-default"
+        ? "服务商默认高档位单价"
+        : "OpenAI 兼容高档位兜底单价";
+  return `按${sourceLabel}估算，单位为${currencyLabel}；上界已乘以 ${multiplier} 倍，覆盖分批提示词、重试和自检等额外消耗。`;
+}
+
+function selectVolcenginePriceTier(inputTokens: number) {
   if (inputTokens <= 32_000) {
     return { input: 0.8, output: 8 };
   }
