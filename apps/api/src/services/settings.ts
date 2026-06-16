@@ -47,6 +47,7 @@ export const settingDefinitions: SettingDefinition[] = [
   },
   { key: "volcengine.llm.thinkingEnabled", env: "VOLCENGINE_LLM_THINKING_ENABLED", defaultValue: "false" },
   { key: "personalMemory.enabled", env: "PERSONAL_MEMORY_ENABLED", defaultValue: "true" },
+  { key: "workflow.autoSummaryEnabled", env: "WORKFLOW_AUTO_SUMMARY_ENABLED", defaultValue: "false" },
   { key: "deepseek.apiKey", env: "DEEPSEEK_API_KEY", sensitive: true },
   { key: "deepseek.endpoint", env: "DEEPSEEK_ENDPOINT", defaultValue: PROVIDER_PRESETS.deepseek.defaultEndpoint },
   { key: "deepseek.model", env: "DEEPSEEK_MODEL", defaultValue: PROVIDER_PRESETS.deepseek.defaultModel },

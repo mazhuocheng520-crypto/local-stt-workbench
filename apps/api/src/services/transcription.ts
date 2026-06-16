@@ -23,6 +23,7 @@ import { buildProjectHotwordPreview, parseHotwordSnapshot } from "./hotwords.js"
 import {
   buildTranscriptCredentials,
   readEffectiveSettings,
+  type SettingsMap,
   validateFlashCredentials,
   validateStandardCredentials,
 } from "./settings.js";
@@ -49,6 +50,11 @@ type Logger = {
 };
 
 function enqueueAutoSummary(jobId: string, logger?: Logger) {
+  if (!isAutoSummaryEnabled()) {
+    logger?.info({ jobId }, "自动全文总结未开启，跳过");
+    return;
+  }
+
   setImmediate(() => {
     void import("./revisions.js")
       .then(({ enqueueSummaryRevisionForJob }) => {
@@ -58,6 +64,10 @@ function enqueueAutoSummary(jobId: string, logger?: Logger) {
         logger?.warn({ jobId, message: normalizeTranscriptionError(error) }, "自动全文总结启动失败");
       });
   });
+}
+
+function isAutoSummaryEnabled(settings: SettingsMap = readEffectiveSettings()) {
+  return settings["workflow.autoSummaryEnabled"] === "true";
 }
 
 // 转写成功后，如果用户在「本地笔记同步」里开启了自动同步且配置了 Vault 路径，
@@ -1770,6 +1780,7 @@ export const __transcriptionTestInternals = {
   findReplaceRanges,
   formatSpeakerId,
   normalizeTranscriptionError,
+  isAutoSummaryEnabled,
   parseChapters,
   readHotwordCount,
   validateFlashInput,

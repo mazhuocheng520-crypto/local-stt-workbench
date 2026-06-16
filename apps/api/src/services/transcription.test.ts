@@ -5,6 +5,12 @@ vi.mock("../db/client.js", () => ({ db: {} }));
 const { __transcriptionTestInternals } = await import("./transcription.js");
 
 describe("transcription frequent term substring filtering", () => {
+  it("only enables automatic summary after an explicit opt-in", () => {
+    expect(__transcriptionTestInternals.isAutoSummaryEnabled({})).toBe(false);
+    expect(__transcriptionTestInternals.isAutoSummaryEnabled({ "workflow.autoSummaryEnabled": "false" })).toBe(false);
+    expect(__transcriptionTestInternals.isAutoSummaryEnabled({ "workflow.autoSummaryEnabled": "true" })).toBe(true);
+  });
+
   it("removes short terms when every occurrence is covered by a longer term", () => {
     const candidates = candidatesFromText("日不落歌曲 日不落巡演 日不落", ["日不", "不落", "日不落"]);
 

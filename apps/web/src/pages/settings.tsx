@@ -679,6 +679,24 @@ export function SettingsPage() {
                     </span>
                   </label>
                 </div>
+                <div className="rounded-lg border border-border bg-muted/20 p-4">
+                  <label className="flex min-w-0 items-start gap-3">
+                    <input
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-input text-primary focus:ring-primary/40"
+                      type="checkbox"
+                      checked={form["workflow.autoSummaryEnabled"] === "true"}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, "workflow.autoSummaryEnabled": event.target.checked ? "true" : "false" }))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">转写完成后自动生成全文总结</span>
+                      <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                        开启后，每次转写成功都会自动调用 AI 整理；默认关闭，手动整理入口不受影响。
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </SettingsSection>
 
               <NotificationPreferenceSection />
