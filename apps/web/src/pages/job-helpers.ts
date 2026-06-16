@@ -7,11 +7,13 @@ import type {
   TranscriptSegment,
   TranscriptSummaryResult,
 } from "@local-stt/shared";
+import type { PendingTermInput } from "./job/shared";
 
 export const OVERVIEW_VISIBLE_THRESHOLD = 4;
 export const OVERVIEW_INITIAL_LIMIT = 2;
 export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 20;
 export const SUMMARY_CHAPTER_INITIAL_LIMIT = 8;
+export const PENDING_TERM_CONFIRM_CHUNK_SIZE = 200;
 
 export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision" | "export";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
@@ -131,6 +133,42 @@ export type PrecheckGuidance = {
   primaryLabel: string;
   primaryAction: "start_precheck" | "open_pending";
 };
+
+export type PendingTermConfirmResult = {
+  items: PendingTermInput[];
+  created: number;
+  updated: number;
+  skipped: number;
+  updatedSegments?: TranscriptSegment[];
+  replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
+};
+
+export function chunkPendingTermInputs(items: PendingTermInput[], size = PENDING_TERM_CONFIRM_CHUNK_SIZE) {
+  const safeSize = Math.max(1, size);
+  const chunks: PendingTermInput[][] = [];
+  for (let index = 0; index < items.length; index += safeSize) {
+    chunks.push(items.slice(index, index + safeSize));
+  }
+  return chunks;
+}
+
+export function emptyPendingTermConfirmResult(items: PendingTermInput[] = []): PendingTermConfirmResult {
+  return { items, created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
+}
+
+export function mergePendingTermConfirmResults(items: PendingTermInput[], results: PendingTermConfirmResult[]): PendingTermConfirmResult {
+  return results.reduce<PendingTermConfirmResult>(
+    (merged, result) => ({
+      items: merged.items,
+      created: merged.created + result.created,
+      updated: merged.updated + result.updated,
+      skipped: merged.skipped + result.skipped,
+      updatedSegments: [...(merged.updatedSegments ?? []), ...(result.updatedSegments ?? [])],
+      replacementMisses: [...(merged.replacementMisses ?? []), ...(result.replacementMisses ?? [])],
+    }),
+    emptyPendingTermConfirmResult(items)
+  );
+}
 
 export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
   const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;

@@ -64,9 +64,13 @@ import {
 } from "./_shared";
 import {
   buildPrecheckGuidance,
+  chunkPendingTermInputs,
   deriveWorkbenchProgress,
+  emptyPendingTermConfirmResult,
   findArticleChapterForSummaryChapter,
+  mergePendingTermConfirmResults,
   shouldScrollToRevisionResult,
+  type PendingTermConfirmResult,
   type RevisionStatusSnapshot,
 } from "./job-helpers";
 import { JobStatusBadge } from "@/components/job-status-badge";
@@ -196,15 +200,6 @@ type PendingActionKeyInput = {
   term: string;
   segmentId?: string;
   source: "frequent_term" | "doubt";
-};
-
-type PendingTermConfirmResult = {
-  items: PendingTermInput[];
-  created: number;
-  updated: number;
-  skipped: number;
-  updatedSegments?: TranscriptSegment[];
-  replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
 };
 
 type CorrectionLearningPrompt = {
@@ -950,15 +945,18 @@ export function JobPage() {
 
   const confirmPendingTerms = useCallback(
     async (items: PendingTermInput[]): Promise<PendingTermConfirmResult> => {
-      const result: PendingTermConfirmResult = { items, created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
       if (items.length === 0) {
-        return result;
+        return emptyPendingTermConfirmResult(items);
       }
       if (!id) {
         throw new Error("找不到当前任务");
       }
 
-      return confirmPendingTermsToDictionary(id, items);
+      const results: PendingTermConfirmResult[] = [];
+      for (const chunk of chunkPendingTermInputs(items)) {
+        results.push(await confirmPendingTermsToDictionary(id, chunk));
+      }
+      return mergePendingTermConfirmResults(items, results);
     },
     [id]
   );

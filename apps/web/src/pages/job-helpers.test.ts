@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPrecheckGuidance,
+  chunkPendingTermInputs,
   cleanChapterTitle,
   deriveWorkbenchProgress,
   findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  mergePendingTermConfirmResults,
   normalizeEditableText,
   shouldScrollToRevisionResult,
 } from "./job-helpers";
+import type { PendingTermInput } from "./job/shared";
 
 describe("job page helpers", () => {
   it("removes markdown heading markers from chapter titles", () => {
@@ -288,4 +291,51 @@ describe("job page helpers", () => {
     expect(normalizeEditableText("第一行\r\n第二行\r第三行")).toBe("第一行\n第二行\n第三行");
     expect(normalizeEditableText("A\u200BB\u200CC\uFEFFD")).toBe("ABCD");
   });
+
+  it("chunks pending term confirmations at the API limit", () => {
+    const items = makePendingTermInputs(401);
+
+    const chunks = chunkPendingTermInputs(items);
+
+    expect(chunks.map((chunk) => chunk.length)).toEqual([200, 200, 1]);
+  });
+
+  it("merges chunked pending term confirmation results", () => {
+    const items = makePendingTermInputs(3);
+
+    const result = mergePendingTermConfirmResults(items, [
+      {
+        items: items.slice(0, 2),
+        created: 1,
+        updated: 1,
+        skipped: 0,
+        updatedSegments: [{ id: "11111111-1111-4111-8111-111111111111" } as never],
+        replacementMisses: [],
+      },
+      {
+        items: items.slice(2),
+        created: 0,
+        updated: 0,
+        skipped: 1,
+        updatedSegments: [],
+        replacementMisses: [{ segmentId: "22222222-2222-4222-8222-222222222222", from: "旧词", to: "新词" }],
+      },
+    ]);
+
+    expect(result.items).toBe(items);
+    expect(result.created).toBe(1);
+    expect(result.updated).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(result.updatedSegments).toHaveLength(1);
+    expect(result.replacementMisses).toEqual([{ segmentId: "22222222-2222-4222-8222-222222222222", from: "旧词", to: "新词" }]);
+  });
 });
+
+function makePendingTermInputs(count: number): PendingTermInput[] {
+  return Array.from({ length: count }, (_, index) => ({
+    term: `词${index}`,
+    dictionaryId: "33333333-3333-4333-8333-333333333333",
+    segmentId: `${String(index).padStart(8, "0")}-3333-4333-8333-333333333333`,
+    source: "doubt",
+  }));
+}
