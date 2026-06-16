@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../db/client.js", () => ({ db: {} }));
+vi.mock("./error-reports.js", () => ({ createErrorReport: vi.fn() }));
 
+const { createErrorReport } = await import("./error-reports.js");
 const { __transcriptionTestInternals } = await import("./transcription.js");
 
 describe("transcription frequent term substring filtering", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
   it("only enables automatic summary after an explicit opt-in", () => {
     expect(__transcriptionTestInternals.isAutoSummaryEnabled({})).toBe(false);
     expect(__transcriptionTestInternals.isAutoSummaryEnabled({ "workflow.autoSummaryEnabled": "false" })).toBe(false);
@@ -15,6 +21,20 @@ describe("transcription frequent term substring filtering", () => {
     expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter()).toBe(false);
     expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter({ aiFilter: false })).toBe(false);
     expect(__transcriptionTestInternals.shouldUseFrequentTermsAiFilter({ aiFilter: true })).toBe(true);
+  });
+
+  it("records automatic Obsidian sync failures for the UI", () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    __transcriptionTestInternals.reportAutoObsidianSyncFailure("job-1", new Error("Vault denied"), logger);
+
+    expect(createErrorReport).toHaveBeenCalledWith({
+      source: "api",
+      message: "自动同步到本地笔记失败：Vault denied",
+      context: { jobId: "job-1" },
+      userAction: "auto_obsidian_sync",
+    });
+    expect(logger.warn).toHaveBeenCalledWith({ jobId: "job-1", message: "Vault denied" }, "自动同步到本地笔记失败");
   });
 
   it("removes short terms when every occurrence is covered by a longer term", () => {

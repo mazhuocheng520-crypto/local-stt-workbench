@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { getObsidianConfig, saveObsidianConfig, syncAllToObsidian } from "@/lib/api";
+import { getObsidianConfig, listErrorReports, saveObsidianConfig, syncAllToObsidian } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useDocumentTitle } from "./_shared";
 
@@ -13,6 +13,7 @@ export function ObsidianPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const configQuery = useQuery({ queryKey: ["obsidian-config"], queryFn: getObsidianConfig });
+  const errorReportsQuery = useQuery({ queryKey: ["error-reports", "obsidian-auto-sync"], queryFn: () => listErrorReports(20) });
   const [vaultPath, setVaultPath] = useState("");
   const [pickedVaultName, setPickedVaultName] = useState("");
   const [subfolder, setSubfolder] = useState("听课记/");
@@ -34,6 +35,11 @@ export function ObsidianPage() {
     setAutoSyncEnabled(config.autoSyncEnabled);
     setOptions(config.syncOptions);
   }, [configQuery.data]);
+
+  const latestAutoSyncError = useMemo(
+    () => errorReportsQuery.data?.items.find((report) => report.userAction === "auto_obsidian_sync") ?? null,
+    [errorReportsQuery.data?.items]
+  );
 
   const saveMutation = useMutation({
     mutationFn: () => saveObsidianConfig({ vaultPath, subfolder, autoSyncEnabled, syncOptions: options }),
@@ -125,6 +131,13 @@ export function ObsidianPage() {
             <span className="mt-0.5 block text-xs text-muted-foreground">开启后，每条录音转写完成会自动写入上面的笔记本文件夹（需先保存设置）。</span>
           </span>
         </label>
+        {latestAutoSyncError && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+            <p className="font-medium">最近一次自动同步失败</p>
+            <p className="mt-1">{latestAutoSyncError.message}</p>
+            <p className="mt-1 text-xs opacity-80">{new Date(latestAutoSyncError.occurredAt).toLocaleString()}</p>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
           <Option label="含原文" checked={options.includeOriginal} onChange={(value) => setOptions((current) => ({ ...current, includeOriginal: value }))} />
           <Option label="含 AI 整理" checked={options.includeAiDraft} onChange={(value) => setOptions((current) => ({ ...current, includeAiDraft: value }))} />

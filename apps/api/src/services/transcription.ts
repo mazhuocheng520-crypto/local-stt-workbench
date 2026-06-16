@@ -18,6 +18,7 @@ import {
 import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { recordErrorCorrection } from "./error-corrections.js";
+import { createErrorReport } from "./error-reports.js";
 import { getActiveTranscriptProvider } from "./providers.js";
 import { buildProjectHotwordPreview, parseHotwordSnapshot } from "./hotwords.js";
 import {
@@ -71,7 +72,7 @@ function isAutoSummaryEnabled(settings: SettingsMap = readEffectiveSettings()) {
 }
 
 // 转写成功后，如果用户在「本地笔记同步」里开启了自动同步且配置了 Vault 路径，
-// 就把这条任务的转写结果自动写入本地笔记文件夹。失败只记录日志，不影响转写流程。
+// 就把这条任务的转写结果自动写入本地笔记文件夹。失败会留在最近错误里，不影响转写流程。
 function enqueueAutoObsidianSync(jobId: string, logger?: Logger) {
   setImmediate(() => {
     void import("./obsidian.js")
@@ -84,9 +85,24 @@ function enqueueAutoObsidianSync(jobId: string, logger?: Logger) {
         logger?.info({ jobId, path: result.path }, "自动同步到本地笔记完成");
       })
       .catch((error: unknown) => {
-        logger?.warn({ jobId, message: normalizeTranscriptionError(error) }, "自动同步到本地笔记失败");
+        reportAutoObsidianSyncFailure(jobId, error, logger);
       });
   });
+}
+
+function reportAutoObsidianSyncFailure(jobId: string, error: unknown, logger?: Logger) {
+  const message = normalizeTranscriptionError(error);
+  logger?.warn({ jobId, message }, "自动同步到本地笔记失败");
+  try {
+    createErrorReport({
+      source: "api",
+      message: `自动同步到本地笔记失败：${message}`,
+      context: { jobId },
+      userAction: "auto_obsidian_sync",
+    });
+  } catch (reportError) {
+    logger?.warn({ jobId, message: normalizeTranscriptionError(reportError) }, "自动同步失败记录写入失败");
+  }
 }
 
 export async function createTranscriptJob(
@@ -1786,6 +1802,7 @@ export const __transcriptionTestInternals = {
   normalizeTranscriptionError,
   isAutoSummaryEnabled,
   parseChapters,
+  reportAutoObsidianSyncFailure,
   readHotwordCount,
   shouldUseFrequentTermsAiFilter,
   validateFlashInput,
