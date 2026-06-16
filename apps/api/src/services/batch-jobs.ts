@@ -6,7 +6,7 @@ import PizZip from "pizzip";
 import { dataDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { batchJobs } from "../db/schema.js";
-import { notFound } from "../http/errors.js";
+import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { createTranscriptJob, exportTranscriptJob } from "./transcription.js";
 import type { TranscriptTransport } from "./transcript-provider.js";
@@ -66,7 +66,7 @@ export function getBatchJob(id: string) {
 }
 
 export function createBatchJob(type: BatchType, payload: BatchPayload) {
-  const items = listPayloadItems(type, payload);
+  const items = requirePayloadItems(type, payload);
   const timestamp = nowIso();
   const job = {
     id: randomUUID(),
@@ -201,6 +201,27 @@ function listPayloadItems(type: BatchType, payload: BatchPayload) {
   return payload.mediaIds ?? [];
 }
 
+function requirePayloadItems(type: BatchType, payload: BatchPayload) {
+  const items = listPayloadItems(type, payload);
+  if (items.length === 0) {
+    throw badRequest(emptyBatchMessage(type));
+  }
+  return items;
+}
+
+function emptyBatchMessage(type: BatchType) {
+  if (type === "export") {
+    return "批量导出至少需要一个已完成的转写任务";
+  }
+  if (type === "transcribe") {
+    return "批量转写至少需要一个媒体文件";
+  }
+  if (type === "delete") {
+    return "批量删除至少需要一个媒体文件";
+  }
+  return "批处理至少需要一个待处理文件";
+}
+
 function buildRetryPayload(type: BatchType, payload: BatchPayload): BatchPayload {
   const failedItemIds = payload.failures?.map((failure) => failure.itemId).filter(Boolean) ?? [];
   const retryPayload: BatchPayload = {
@@ -288,6 +309,7 @@ export const __batchJobTestInternals = {
   formatDateForFilename,
   listPayloadItems,
   parsePayload,
+  requirePayloadItems,
   runWithConcurrency,
   uniqueZipName,
   writeBatchExportZip,

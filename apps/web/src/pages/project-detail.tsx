@@ -172,6 +172,14 @@ export function ProjectDetailPage() {
     },
   });
 
+  const mediaFiles = useMemo(() => projectQuery.data?.mediaFiles ?? [], [projectQuery.data?.mediaFiles]);
+  const selectedMediaFiles = useMemo(
+    () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
+    [mediaFiles, selectedMediaIds]
+  );
+  const selectedExportableJobIds = useMemo(() => getExportableJobIds(selectedMediaFiles), [selectedMediaFiles]);
+  const selectedExportBlockedCount = selectedMediaFiles.length - selectedExportableJobIds.length;
+
   const batchMutation = useMutation({
     mutationFn: (input: {
       type: "transcribe" | "export" | "delete";
@@ -182,10 +190,10 @@ export function ProjectDetailPage() {
     }) => {
       const targetMediaIds = input.mediaIds ?? selectedMediaIds;
       if (input.type === "export") {
-        const jobIds = mediaFiles
-          .filter((media) => targetMediaIds.includes(media.id))
-          .map((media) => media.latestJob?.id)
-          .filter((jobId): jobId is string => Boolean(jobId));
+        const jobIds = getExportableJobIds(mediaFiles.filter((media) => targetMediaIds.includes(media.id)));
+        if (jobIds.length === 0) {
+          throw new Error("所选媒体里没有可导出的成功转写，请先完成转写。");
+        }
         return createBatchJob({ type: "export", jobIds, format: "md" });
       }
       if (input.type === "transcribe") {
@@ -200,12 +208,20 @@ export function ProjectDetailPage() {
       return createBatchJob({ type: input.type, mediaIds: targetMediaIds });
     },
     onMutate: (input) => {
-      const count = input.mediaIds?.length ?? selectedMediaIds.length;
+      const targetMediaIds = input.mediaIds ?? selectedMediaIds;
+      const count =
+        input.type === "export"
+          ? getExportableJobIds(mediaFiles.filter((media) => targetMediaIds.includes(media.id))).length
+          : targetMediaIds.length;
+      const skipped = input.type === "export" ? targetMediaIds.length - count : 0;
+      if (input.type === "export" && count === 0) {
+        return;
+      }
       const message =
         input.type === "transcribe"
           ? `已创建批量转写任务，共 ${count} 个文件。长音频可能需要几分钟。`
           : input.type === "export"
-            ? `已创建批量导出任务，通常 1 分钟内生成 zip。`
+            ? `已创建批量导出任务，共 ${count} 个转写结果${skipped > 0 ? `，已跳过 ${skipped} 个未完成转写的媒体` : ""}。`
             : `已创建批量删除任务，共 ${count} 个文件。`;
       toast({ tone: "info", message });
     },
@@ -225,11 +241,7 @@ export function ProjectDetailPage() {
     },
   });
 
-  const mediaFiles = useMemo(() => projectQuery.data?.mediaFiles ?? [], [projectQuery.data?.mediaFiles]);
-  const selectedMediaFiles = useMemo(
-    () => mediaFiles.filter((media) => selectedMediaIds.includes(media.id)),
-    [mediaFiles, selectedMediaIds]
-  );
+  const canBatchExport = selectedExportableJobIds.length > 0 && !batchMutation.isPending;
   const readyToTranscribeMedia = useMemo(
     () => mediaFiles.filter((media) => media.status === "converted" && !media.latestJob),
     [mediaFiles]
@@ -354,7 +366,18 @@ export function ProjectDetailPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
                   <div>
                     <h2 className="text-lg font-medium">媒体文件</h2>
-                    {batchMode && <p className="text-sm text-muted-foreground">已选择 {selectedMediaIds.length} 个媒体</p>}
+                    {batchMode && (
+                      <div className="space-y-1">
+                        <p className="text-sm text-muted-foreground">已选择 {selectedMediaIds.length} 个媒体</p>
+                        {selectedMediaIds.length > 0 && selectedExportBlockedCount > 0 && (
+                          <p className="text-sm text-amber-700 dark:text-amber-300">
+                            {selectedExportableJobIds.length > 0
+                              ? `批量导出将跳过 ${selectedExportBlockedCount} 个还没有成功转写的媒体。`
+                              : "所选媒体还没有成功转写，暂时不能批量导出。"}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {readyToTranscribeMedia.length >= 2 && (
@@ -387,7 +410,12 @@ export function ProjectDetailPage() {
                             type="button"
                             variant="outline"
                             size="sm"
-                            disabled={selectedMediaIds.length === 0 || batchMutation.isPending}
+                            disabled={!canBatchExport}
+                            title={
+                              selectedMediaIds.length > 0 && selectedExportableJobIds.length === 0
+                                ? "所选媒体还没有成功转写，不能导出。"
+                                : undefined
+                            }
                             onClick={() => batchMutation.mutate({ type: "export" })}
                           >
                             批量导出
@@ -1919,6 +1947,13 @@ function isFlashEligible(media: MediaFile) {
     media.audioSizeBytes !== null &&
     media.audioSizeBytes <= flashMaxBytes
   );
+}
+
+function getExportableJobIds(mediaFiles: MediaFile[]) {
+  return mediaFiles
+    .map((media) => media.latestJob)
+    .filter((job): job is TranscriptJob => job?.status === "succeeded")
+    .map((job) => job.id);
 }
 
 function getJobProgressPercent(job: TranscriptJob) {

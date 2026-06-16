@@ -104,6 +104,9 @@ export function BatchJobsPage() {
                         已生成 {payload.result.exportedFiles} 个文件的 zip：{payload.result.filename}（{formatBytes(payload.result.sizeBytes)}）
                       </p>
                     )}
+                    {job.type === "export" && job.status === "succeeded" && !payload.result && (
+                      <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">这个旧导出任务没有下载结果，请回项目里重新导出。</p>
+                    )}
                     {payload.failures && payload.failures.length > 0 && (
                       <details className="mt-2 rounded-md border bg-background p-3 text-sm">
                         <summary className="cursor-pointer font-medium">查看失败详情（{payload.failures.length} 条）</summary>

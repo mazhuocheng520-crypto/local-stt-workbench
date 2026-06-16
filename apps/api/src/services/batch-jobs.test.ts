@@ -47,6 +47,12 @@ describe("batch job helpers", () => {
     expect(__batchJobTestInternals.parsePayload("{bad json")).toEqual({});
   });
 
+  it("拒绝创建空批处理任务", () => {
+    expect(() => __batchJobTestInternals.requirePayloadItems("export", { jobIds: [] })).toThrow("批量导出至少需要一个已完成的转写任务");
+    expect(() => __batchJobTestInternals.requirePayloadItems("transcribe", { mediaIds: [] })).toThrow("批量转写至少需要一个媒体文件");
+    expect(__batchJobTestInternals.requirePayloadItems("delete", { mediaIds: ["m1"] })).toEqual(["m1"]);
+  });
+
   it("重试失败批次时只保留失败项", () => {
     expect(
       __batchJobTestInternals.buildRetryPayload("transcribe", {
