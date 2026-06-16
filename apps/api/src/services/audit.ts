@@ -25,6 +25,7 @@ export type EntityType =
   | "project_asset"
   | "project_term"
   | "reference_material"
+  | "backup"
   | "batch_job"
   | "obsidian_config"
   | "prompt_template"

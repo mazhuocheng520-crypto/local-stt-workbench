@@ -27,6 +27,7 @@ import { triggerBrowserDownload } from "@/lib/download";
 import {
   clearErrorReports,
   authorizeOpenAIOAuth,
+  createManualBackup,
   createLlmProfile,
   createPromptTemplate,
   deleteLlmProfile,
@@ -37,6 +38,7 @@ import {
   getMetrics,
   getOpenAIOAuthStatus,
   getSettings,
+  listBackups,
   listLlmProfiles,
   listErrorReports,
   listPromptTemplates,
@@ -51,6 +53,7 @@ import {
   updatePromptTemplate,
   updateLlmProfile,
   uploadUrlImportCookies,
+  type BackupsResponse,
   type UpsertLlmProfileRequest,
   type UrlImportCookiesSource,
 } from "@/lib/api";
@@ -330,6 +333,7 @@ export function SettingsPage() {
   const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
+  const backupsQuery = useQuery({ queryKey: ["backups"], queryFn: listBackups });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
   const [profileEditor, setProfileEditor] = useState<LlmProfileEditorState | null>(null);
@@ -544,6 +548,18 @@ export function SettingsPage() {
     onError: (error) => toast(toErrorToast(error, "清空最近错误失败")),
   });
 
+  const createBackupMutation = useMutation({
+    mutationFn: createManualBackup,
+    onSuccess: async (backup) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["backups"] }),
+        queryClient.invalidateQueries({ queryKey: ["metrics"] }),
+      ]);
+      toast({ tone: "success", message: `手动备份已创建：${backup.name}` });
+    },
+    onError: (error) => toast(toErrorToast(error, "创建备份失败")),
+  });
+
   const buildDiagnostics = async () => {
     const [healthResult, metricsResult, settingsResult, errorReportsResult, profilesResult] = await Promise.allSettled([
       healthQuery.refetch(),
@@ -592,6 +608,18 @@ export function SettingsPage() {
       toast({ tone: "success", message: "已下载诊断包，敏感密钥已脱敏" });
     } catch {
       toast({ tone: "error", message: "下载诊断包失败，请稍后重试" });
+    }
+  };
+
+  const copyPath = async (path: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("当前浏览器不支持复制到剪贴板");
+      }
+      await navigator.clipboard.writeText(path);
+      toast({ tone: "success", message: "路径已复制" });
+    } catch {
+      toast({ tone: "error", message: "复制路径失败，请手动选择路径" });
     }
   };
 
@@ -763,6 +791,13 @@ export function SettingsPage() {
                 <Button type="button" variant="outline" className="mt-4" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
                   查看操作历史
                 </Button>
+                <BackupCenter
+                  response={backupsQuery.data ?? null}
+                  loading={backupsQuery.isLoading}
+                  creating={createBackupMutation.isPending}
+                  onCreate={() => createBackupMutation.mutate()}
+                  onCopyPath={copyPath}
+                />
               </SettingsSection>
 
               <SettingsSection
@@ -1976,6 +2011,104 @@ function SecretInput({
       </Button>
     </div>
   );
+}
+
+function BackupCenter({
+  response,
+  loading,
+  creating,
+  onCreate,
+  onCopyPath,
+}: {
+  response: BackupsResponse | null;
+  loading: boolean;
+  creating: boolean;
+  onCreate: () => void;
+  onCopyPath: (path: string) => void;
+}) {
+  const backups = response?.backups ?? [];
+  const recentBackups = backups.slice(0, 6);
+  return (
+    <div className="mt-5 rounded-xl border border-border bg-muted/20 p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="text-base font-semibold">备份中心</h3>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            这里只创建和查看备份，不提供恢复或删除。恢复请先停止服务，再人工执行 `pnpm restore &lt;备份目录&gt;`。
+          </p>
+        </div>
+        <Button type="button" onClick={onCreate} disabled={creating}>
+          <Database className="h-4 w-4" />
+          {creating ? "正在备份..." : "创建手动备份"}
+        </Button>
+      </div>
+      <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
+        <div>
+          <p className="text-muted-foreground">备份目录</p>
+          <p className="mt-1 break-all font-mono text-foreground">{response?.backupRoot ?? "读取中..."}</p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">最近备份</p>
+          <p className="mt-1 text-foreground">{backups[0] ? formatBackupCreatedAt(backups[0].createdAt) : "暂无"}</p>
+        </div>
+      </div>
+      <div className="mt-4 space-y-2">
+        {loading ? (
+          <p className="text-sm text-muted-foreground">正在读取备份列表...</p>
+        ) : recentBackups.length === 0 ? (
+          <p className="text-sm text-muted-foreground">还没有备份。</p>
+        ) : (
+          recentBackups.map((backup) => (
+            <div key={backup.id} className="rounded-lg border border-border bg-background px-3 py-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{formatBackupType(backup.type)}</span>
+                    <span className="text-sm text-muted-foreground">{formatBackupCreatedAt(backup.createdAt)}</span>
+                    {!backup.manifestOk && <span className="text-sm text-amber-700 dark:text-amber-300">manifest 缺失</span>}
+                    {!backup.databaseIncluded && <span className="text-sm text-destructive">未包含 app.db</span>}
+                  </div>
+                  <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{backup.path}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">包含：{formatBackupTargets(backup.copied)}</p>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => onCopyPath(backup.path)}>
+                  <ClipboardList className="h-4 w-4" />
+                  复制路径
+                </Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatBackupType(type: "manual" | "auto" | "legacy") {
+  if (type === "manual") return "手动备份";
+  if (type === "auto") return "自动备份";
+  return "旧版备份";
+}
+
+function formatBackupCreatedAt(value: string | null) {
+  return value ? new Date(value).toLocaleString() : "时间未知";
+}
+
+function formatBackupTargets(targets: string[]) {
+  if (targets.length === 0) {
+    return "manifest 未记录";
+  }
+  return targets.map(formatBackupTarget).join("、");
+}
+
+function formatBackupTarget(target: string) {
+  const labels: Record<string, string> = {
+    "app.db": "数据库",
+    projects: "项目文件",
+    "reference-materials": "参考资料",
+    "credential-key.bin": "凭证加密 key",
+  };
+  return labels[target] ?? target;
 }
 
 function InfoCard({ label, value }: { label: string; value: string }) {

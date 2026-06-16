@@ -10,6 +10,7 @@ import { logsDir, workspaceRoot } from "./config/paths.js";
 import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
+import { registerBackupRoutes } from "./routes/backups.js";
 import { registerBatchJobRoutes } from "./routes/batch-jobs.js";
 import { registerCodexOAuthRoutes } from "./routes/codex-oauth.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
@@ -133,6 +134,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerLlmProfileRoutes(app);
   await registerSearchRoutes(app);
   await registerAuditRoutes(app);
+  await registerBackupRoutes(app);
   await registerTranscriptionRoutes(app);
   await registerDictionaryRoutes(app);
   await registerErrorCorrectionRoutes(app);

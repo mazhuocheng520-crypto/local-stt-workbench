@@ -3,6 +3,8 @@ import {
   createDictionaryRequestSchema,
   createProjectRequestSchema,
   batchJobSchema,
+  backupRecordSchema,
+  backupsResponseSchema,
   dictEntryListResponseSchema,
   dictEntrySchema,
   dictionarySchema,
@@ -40,6 +42,8 @@ import {
   type CreateDictEntryRequest,
   type CreateDictionaryRequest,
   type BatchJob,
+  type BackupRecord,
+  type BackupsResponse,
   type DictEntry,
   type DictEntryListResponse,
   type Dictionary,
@@ -86,6 +90,7 @@ import { readFriendlyResponseError, readFriendlyXhrError, toUserErrorMessage } f
 import { apiUrl } from "./api-url";
 
 export { apiUrl } from "./api-url";
+export type { BackupRecord, BackupsResponse };
 
 const maxMediaUploadBytes = 2 * 1024 * 1024 * 1024;
 const maxProjectAssetUploadBytes = 50 * 1024 * 1024;
@@ -453,6 +458,16 @@ export type SystemMetrics = {
 
 export async function getMetrics(): Promise<SystemMetrics> {
   return requestJson("/api/metrics");
+}
+
+export async function listBackups(): Promise<BackupsResponse> {
+  const data = await requestJson<unknown>("/api/backups");
+  return backupsResponseSchema.parse(data);
+}
+
+export async function createManualBackup(): Promise<BackupRecord> {
+  const data = await requestJson<unknown>("/api/backups/manual", { method: "POST" });
+  return backupRecordSchema.parse(data);
 }
 
 export async function getMedia(id: string): Promise<MediaFile> {
@@ -1263,6 +1278,7 @@ export type EntityType =
   | "project_asset"
   | "project_term"
   | "reference_material"
+  | "backup"
   | "batch_job"
   | "obsidian_config"
   | "llm_profile"

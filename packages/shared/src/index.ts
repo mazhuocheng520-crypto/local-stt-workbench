@@ -279,6 +279,23 @@ export const batchJobSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const backupRecordSchema = z.object({
+  id: z.string(),
+  type: z.enum(["manual", "auto", "legacy"]),
+  name: z.string(),
+  path: z.string(),
+  createdAt: z.string().nullable(),
+  copied: z.array(z.string()),
+  manifestOk: z.boolean(),
+  databaseIncluded: z.boolean(),
+});
+
+export const backupsResponseSchema = z.object({
+  backupRoot: z.string(),
+  dataDir: z.string(),
+  backups: z.array(backupRecordSchema),
+});
+
 export const obsidianSyncOptionsSchema = z.object({
   includeOriginal: z.boolean().default(true),
   includeAiDraft: z.boolean().default(true),
@@ -695,6 +712,8 @@ export type HallucinationSegment = z.infer<typeof hallucinationSegmentSchema>;
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
 export type TranscriptRevisionBatch = z.infer<typeof transcriptRevisionBatchSchema>;
 export type BatchJob = z.infer<typeof batchJobSchema>;
+export type BackupRecord = z.infer<typeof backupRecordSchema>;
+export type BackupsResponse = z.infer<typeof backupsResponseSchema>;
 export type ObsidianSyncOptions = z.infer<typeof obsidianSyncOptionsSchema>;
 export type ObsidianConfig = z.infer<typeof obsidianConfigSchema>;
 export type RecentTranscriptJob = z.infer<typeof recentTranscriptJobSchema>;
