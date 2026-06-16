@@ -25,6 +25,50 @@ export type WorkbenchProgressStep = {
   action: "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
 };
 
+export type WorkbenchExportAvailabilityInput = {
+  formatCount: number;
+  segmentCount: number;
+  markedCount: number;
+  hasSummary: boolean;
+  hasAiDraft: boolean;
+  includeSummary: boolean;
+  includeAiDraft: boolean;
+  includeOriginalSegments: boolean;
+  includeHighlights: boolean;
+  highlightsOnly: boolean;
+};
+
+export function getWorkbenchExportAvailability(input: WorkbenchExportAvailabilityInput) {
+  if (input.formatCount === 0) {
+    return { canExport: false, reason: "请至少选择一种导出格式。" };
+  }
+
+  if (input.segmentCount === 0) {
+    return { canExport: false, reason: "当前任务还没有可导出的转写分段。" };
+  }
+
+  if (input.highlightsOnly) {
+    return input.markedCount > 0
+      ? { canExport: true, reason: null }
+      : { canExport: false, reason: "没有精华段落，不能只导出精华。" };
+  }
+
+  const hasSelectedContent =
+    (input.includeOriginalSegments && input.segmentCount > 0) ||
+    (input.includeSummary && input.hasSummary) ||
+    (input.includeAiDraft && input.hasAiDraft) ||
+    (input.includeHighlights && input.markedCount > 0);
+
+  if (!hasSelectedContent) {
+    return {
+      canExport: false,
+      reason: "当前导出偏好没有选中任何已有内容，请勾选原始分段、总结、AI 整理稿或精华。",
+    };
+  }
+
+  return { canExport: true, reason: null };
+}
+
 export function deriveWorkbenchProgress(input: {
   jobStatus: TranscriptJobStatus;
   precheckStatus: TranscriptRevisionStatus | null;

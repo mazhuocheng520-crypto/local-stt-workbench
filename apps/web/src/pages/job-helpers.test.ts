@@ -6,6 +6,7 @@ import {
   deriveWorkbenchProgress,
   findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
+  getWorkbenchExportAvailability,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
   mergePendingTermConfirmResults,
@@ -195,6 +196,31 @@ describe("job page helpers", () => {
 
     expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(progress.steps[1]?.action).toBe("none");
+  });
+
+  it("blocks empty workbench exports before calling the API", () => {
+    const base = {
+      formatCount: 1,
+      segmentCount: 3,
+      markedCount: 0,
+      hasSummary: false,
+      hasAiDraft: false,
+      includeSummary: false,
+      includeAiDraft: false,
+      includeOriginalSegments: true,
+      includeHighlights: false,
+      highlightsOnly: false,
+    };
+
+    expect(getWorkbenchExportAvailability(base).canExport).toBe(true);
+    expect(getWorkbenchExportAvailability({ ...base, formatCount: 0 })).toMatchObject({ canExport: false });
+    expect(getWorkbenchExportAvailability({ ...base, segmentCount: 0 })).toMatchObject({ canExport: false });
+    expect(getWorkbenchExportAvailability({ ...base, includeOriginalSegments: false })).toMatchObject({ canExport: false });
+    expect(getWorkbenchExportAvailability({ ...base, highlightsOnly: true })).toMatchObject({ canExport: false });
+    expect(getWorkbenchExportAvailability({ ...base, highlightsOnly: true, markedCount: 2 })).toMatchObject({ canExport: true });
+    expect(getWorkbenchExportAvailability({ ...base, includeOriginalSegments: false, includeSummary: true, hasSummary: true })).toMatchObject({
+      canExport: true,
+    });
   });
 
   it("builds guidance for missing precheck", () => {

@@ -68,6 +68,7 @@ import {
   deriveWorkbenchProgress,
   emptyPendingTermConfirmResult,
   findArticleChapterForSummaryChapter,
+  getWorkbenchExportAvailability,
   mergePendingTermConfirmResults,
   shouldScrollToRevisionResult,
   type PendingTermConfirmResult,
@@ -812,6 +813,38 @@ export function JobPage() {
   const deferredSegments = useDeferredValue(segments);
   const editedCount = useMemo(() => segments.filter((segment) => segment.edited).length, [segments]);
   const markedSegments = useMemo(() => deferredSegments.filter((segment) => segment.isMarked), [deferredSegments]);
+  const hasExportableAiDraft = useMemo(
+    () => revisions.some((revision) => revision.status === "succeeded" && revision.mode !== "summary" && revision.mode !== "doubts"),
+    [revisions]
+  );
+  const exportAvailability = useMemo(
+    () =>
+      getWorkbenchExportAvailability({
+        formatCount: exportPreference.formats.length,
+        segmentCount: segments.length,
+        markedCount: markedSegments.length,
+        hasSummary: Boolean(summaryResult || summaryRevision?.status === "succeeded"),
+        hasAiDraft: hasExportableAiDraft,
+        includeSummary: exportPreference.options.includeSummary,
+        includeAiDraft: exportPreference.options.includeAiDraft,
+        includeOriginalSegments: exportPreference.options.includeOriginalSegments,
+        includeHighlights: exportPreference.options.includeHighlights,
+        highlightsOnly: exportPreference.options.highlightsOnly,
+      }),
+    [
+      exportPreference.formats.length,
+      exportPreference.options.highlightsOnly,
+      exportPreference.options.includeAiDraft,
+      exportPreference.options.includeHighlights,
+      exportPreference.options.includeOriginalSegments,
+      exportPreference.options.includeSummary,
+      hasExportableAiDraft,
+      markedSegments.length,
+      segments.length,
+      summaryResult,
+      summaryRevision?.status,
+    ]
+  );
   const activeSegmentIndex = useMemo(
     () => findActiveSegmentIndex(deferredSegments, currentTimeMs),
     [deferredSegments, currentTimeMs]
@@ -1923,6 +1956,13 @@ export function JobPage() {
       key,
     });
   };
+  const startPreferenceExport = () => {
+    if (!exportAvailability.canExport) {
+      toast({ tone: "warning", message: exportAvailability.reason ?? "当前没有可导出的内容。" });
+      return;
+    }
+    exportSelectedMutation.mutate(exportPreference);
+  };
   const handleAiModeSelected = (mode: TranscriptRevisionMode) => {
     setSelectedAiMode(mode);
     setSelectedRevisionId(null);
@@ -1948,7 +1988,7 @@ export function JobPage() {
                 <p className="truncate text-sm font-semibold text-muted-foreground">{job.mediaName ?? job.mediaFileId}</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 items-center gap-3 xl:grid-cols-[minmax(0,1fr)_auto] lg:col-span-2">
+            <div className="grid grid-cols-1 items-center gap-3 lg:col-span-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="shrink-0 [&>*]:whitespace-nowrap">
                   <JobStatusBadge status={job.status} />
@@ -1968,16 +2008,22 @@ export function JobPage() {
                   </Badge>
                 )}
               </div>
-              <div className="flex min-w-0 flex-col gap-2 xl:items-end">
+              <div className="flex min-w-0 flex-col gap-2">
                 {workbenchProgress.visible && (
                   <WorkbenchProgressBar
                     steps={workbenchProgress.steps}
                     pendingPrecheckCount={workbenchProgress.pendingPrecheckCount}
                     precheckBusy={precheckBusy}
+                    segmentCount={segments.length}
+                    editedCount={editedCount}
+                    markedCount={markedSegments.length}
+                    revisionCount={revisions.length}
+                    exportDisabled={!exportAvailability.canExport || exportSelectedMutation.isPending}
+                    exportDisabledReason={exportAvailability.reason}
                     onRunPrecheck={() => precheckRevisionMutation.mutate()}
                     onOpenPending={revealFrequentPanel}
                     onStartRevision={() => beginFullRevision(selectedAiMode)}
-                    onExport={() => exportSelectedMutation.mutate(exportPreference)}
+                    onExport={startPreferenceExport}
                   />
                 )}
                 <div className="flex items-center gap-2 sm:justify-end">
@@ -1993,7 +2039,13 @@ export function JobPage() {
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button type="button" variant="outline" size="sm" disabled={exportSelectedMutation.isPending || segments.length === 0}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={exportSelectedMutation.isPending || segments.length === 0}
+                        title={segments.length === 0 ? exportAvailability.reason ?? "当前任务还没有可导出的转写分段。" : undefined}
+                      >
                         {exportSelectedMutation.isPending ? (
                           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         ) : (
@@ -2003,7 +2055,7 @@ export function JobPage() {
                         <ChevronDown className="ml-2 h-4 w-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-64">
+                    <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto">
                       <DropdownMenuLabel>格式</DropdownMenuLabel>
                       {(["md", "txt", "srt", "vtt"] as TranscriptExportFormat[]).map((format) => (
                         <DropdownMenuCheckboxItem
@@ -2039,8 +2091,9 @@ export function JobPage() {
                         <Button
                           type="button"
                           className="w-full"
-                          disabled={exportPreference.formats.length === 0 || exportSelectedMutation.isPending}
-                          onClick={() => exportSelectedMutation.mutate(exportPreference)}
+                          disabled={!exportAvailability.canExport || exportSelectedMutation.isPending}
+                          title={exportAvailability.reason ?? undefined}
+                          onClick={startPreferenceExport}
                         >
                           {exportSelectedMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
                           开始导出
@@ -2132,6 +2185,59 @@ export function JobPage() {
         </div>
       </div>
 
+      {job.status === "succeeded" && (
+        <div ref={frequentPanelContainerRef} className={cn("scroll-mt-72", mobilePane !== "pending" && "hidden md:block")}>
+          <FrequentTermsPanel
+            open={frequentPanelOpen}
+            onToggle={() => setFrequentPanelOpen((current) => !current)}
+            threshold={frequentThreshold}
+            onThresholdChange={setFrequentThreshold}
+            terms={visiblePrecheckTerms}
+            loading={frequentTermsQuery.isLoading}
+            highlightSeq={frequentPanelHighlightSeq}
+            classifiedBy={frequentTermsResult?.classifiedBy ?? null}
+            aiFilterEnabled={frequentAiFilterEnabled}
+            onAiFilterChange={setFrequentAiFilterEnabled}
+            precheckStatus={precheckStatus}
+            precheckFailureCount={doubtRevision?.partialFailureCount ?? 0}
+            precheckBusy={precheckBusy}
+            onRunPrecheck={() => precheckRevisionMutation.mutate()}
+            retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
+            onRetryFailedPrecheck={() => {
+              if (doubtRevision) {
+                retryFailedRevisionBatchesMutation.mutate(doubtRevision.id);
+              }
+            }}
+            onContinueWithoutPrecheck={() => beginFullRevision(selectedAiMode, true, undefined, { bypassPrecheck: true })}
+            activeTerm={activeFrequentTerm?.term ?? null}
+            onLocate={locateFrequentTerm}
+            onLocateOccurrence={locateFrequentOccurrence}
+            onEditOccurrence={(term, occurrence, scope) =>
+              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, scope, replacement: term.term })
+            }
+            onEditDoubt={handleEditDoubt}
+            doubtRevision={doubtRevision}
+            postCheckRevision={postCheckRevision}
+            postCheckActionBusy={hallucinationActionMutation.isPending}
+            onPostCheckAction={(revisionId, segmentId, action) =>
+              hallucinationActionMutation.mutateAsync({ revisionId, segmentId, action }).then(() => undefined)
+            }
+            dictionaries={professionalDictionariesQuery.data ?? []}
+            targetDictionaryId={targetDictionaryId}
+            onTargetDictionaryChange={setTargetDictionaryId}
+            ignoredKeys={processedPendingKeys}
+            adding={confirmPendingTermMutation.isPending}
+            hasSucceededRevision={hasSucceededContentRevision}
+            onAddToDictionary={(input) => confirmPendingTermMutation.mutateAsync(input).then(() => undefined)}
+            onAddManyToDictionary={confirmPendingTermsInBatch}
+            onIgnore={ignorePendingItem}
+            onIgnoreMany={ignorePendingItemsInBatch}
+            onJumpToSegment={jumpToSegment}
+            onGoToRevision={() => document.getElementById("ai-revision-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          />
+        </div>
+      )}
+
       <WorkbenchSummaryCard
         className={cn(mobilePane !== "text" && "hidden md:block")}
         revision={summaryRevision}
@@ -2196,59 +2302,6 @@ export function JobPage() {
             </div>
           </div>
         </section>
-      )}
-
-      {job.status === "succeeded" && (
-        <div ref={frequentPanelContainerRef} className={cn("scroll-mt-72", mobilePane !== "pending" && "hidden md:block")}>
-          <FrequentTermsPanel
-            open={frequentPanelOpen}
-            onToggle={() => setFrequentPanelOpen((current) => !current)}
-            threshold={frequentThreshold}
-            onThresholdChange={setFrequentThreshold}
-            terms={visiblePrecheckTerms}
-            loading={frequentTermsQuery.isLoading}
-            highlightSeq={frequentPanelHighlightSeq}
-            classifiedBy={frequentTermsResult?.classifiedBy ?? null}
-            aiFilterEnabled={frequentAiFilterEnabled}
-            onAiFilterChange={setFrequentAiFilterEnabled}
-            precheckStatus={precheckStatus}
-            precheckFailureCount={doubtRevision?.partialFailureCount ?? 0}
-            precheckBusy={precheckBusy}
-            onRunPrecheck={() => precheckRevisionMutation.mutate()}
-            retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
-            onRetryFailedPrecheck={() => {
-              if (doubtRevision) {
-                retryFailedRevisionBatchesMutation.mutate(doubtRevision.id);
-              }
-            }}
-            onContinueWithoutPrecheck={() => beginFullRevision(selectedAiMode, true, undefined, { bypassPrecheck: true })}
-            activeTerm={activeFrequentTerm?.term ?? null}
-            onLocate={locateFrequentTerm}
-            onLocateOccurrence={locateFrequentOccurrence}
-            onEditOccurrence={(term, occurrence, scope) =>
-              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, scope, replacement: term.term })
-            }
-            onEditDoubt={handleEditDoubt}
-            doubtRevision={doubtRevision}
-            postCheckRevision={postCheckRevision}
-            postCheckActionBusy={hallucinationActionMutation.isPending}
-            onPostCheckAction={(revisionId, segmentId, action) =>
-              hallucinationActionMutation.mutateAsync({ revisionId, segmentId, action }).then(() => undefined)
-            }
-            dictionaries={professionalDictionariesQuery.data ?? []}
-            targetDictionaryId={targetDictionaryId}
-            onTargetDictionaryChange={setTargetDictionaryId}
-            ignoredKeys={processedPendingKeys}
-            adding={confirmPendingTermMutation.isPending}
-            hasSucceededRevision={hasSucceededContentRevision}
-            onAddToDictionary={(input) => confirmPendingTermMutation.mutateAsync(input).then(() => undefined)}
-            onAddManyToDictionary={confirmPendingTermsInBatch}
-            onIgnore={ignorePendingItem}
-            onIgnoreMany={ignorePendingItemsInBatch}
-            onJumpToSegment={jumpToSegment}
-            onGoToRevision={() => document.getElementById("ai-revision-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-          />
-        </div>
       )}
 
       <div id="workbench-editor-grid" className={cn("grid w-full scroll-mt-72 gap-4 xl:grid-cols-[minmax(420px,42fr)_minmax(0,58fr)]", mobilePane !== "text" && "hidden md:grid")}>
