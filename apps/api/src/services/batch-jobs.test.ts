@@ -47,6 +47,49 @@ describe("batch job helpers", () => {
     expect(__batchJobTestInternals.parsePayload("{bad json")).toEqual({});
   });
 
+  it("重试失败批次时只保留失败项", () => {
+    expect(
+      __batchJobTestInternals.buildRetryPayload("transcribe", {
+        mediaIds: ["m1", "m2", "m3"],
+        transport: "standard",
+        dictionaryIds: ["d1"],
+        includeProjectTerms: true,
+        failures: [{ itemId: "m2", message: "provider timeout" }],
+      })
+    ).toEqual({
+      mediaIds: ["m2"],
+      transport: "standard",
+      dictionaryIds: ["d1"],
+      includeProjectTerms: true,
+    });
+
+    expect(
+      __batchJobTestInternals.buildRetryPayload("export", {
+        jobIds: ["j1", "j2", "j3"],
+        format: "md",
+        failures: [
+          { itemId: "j1", message: "missing segment" },
+          { itemId: "j3", message: "missing segment" },
+        ],
+      })
+    ).toEqual({
+      jobIds: ["j1", "j3"],
+      format: "md",
+    });
+  });
+
+  it("重试旧批次缺少失败详情时保留原始条目", () => {
+    expect(
+      __batchJobTestInternals.buildRetryPayload("transcribe", {
+        mediaIds: ["m1", "m2"],
+        transport: "flash",
+      })
+    ).toEqual({
+      mediaIds: ["m1", "m2"],
+      transport: "flash",
+    });
+  });
+
   it("生成安全且不重复的 zip 文件名", () => {
     const usedNames = new Set<string>();
 

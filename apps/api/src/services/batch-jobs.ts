@@ -95,14 +95,7 @@ export function cancelBatchJob(id: string) {
 export function retryBatchJob(id: string) {
   const job = getBatchJob(id);
   const payload = parsePayload(job.payloadJson);
-  return createBatchJob(job.type, {
-    mediaIds: payload.mediaIds,
-    jobIds: payload.jobIds,
-    format: payload.format,
-    transport: payload.transport,
-    dictionaryIds: payload.dictionaryIds,
-    includeProjectTerms: payload.includeProjectTerms,
-  });
+  return createBatchJob(job.type, buildRetryPayload(job.type, payload));
 }
 
 export function getBatchExportDownload(id: string) {
@@ -208,6 +201,24 @@ function listPayloadItems(type: BatchType, payload: BatchPayload) {
   return payload.mediaIds ?? [];
 }
 
+function buildRetryPayload(type: BatchType, payload: BatchPayload): BatchPayload {
+  const failedItemIds = payload.failures?.map((failure) => failure.itemId).filter(Boolean) ?? [];
+  const retryPayload: BatchPayload = {
+    format: payload.format,
+    transport: payload.transport,
+    dictionaryIds: payload.dictionaryIds,
+    includeProjectTerms: payload.includeProjectTerms,
+  };
+
+  if (type === "export") {
+    retryPayload.jobIds = failedItemIds.length > 0 ? failedItemIds : payload.jobIds;
+  } else {
+    retryPayload.mediaIds = failedItemIds.length > 0 ? failedItemIds : payload.mediaIds;
+  }
+
+  return retryPayload;
+}
+
 async function writeBatchExportZip(batchId: string, format: NonNullable<BatchPayload["format"]>, files: BatchExportFile[]) {
   const outputDir = join(dataDir, "batch-exports");
   await mkdir(outputDir, { recursive: true });
@@ -273,6 +284,7 @@ async function runWithConcurrency<T>(items: T[], concurrency: number, worker: (i
 }
 
 export const __batchJobTestInternals = {
+  buildRetryPayload,
   formatDateForFilename,
   listPayloadItems,
   parsePayload,
