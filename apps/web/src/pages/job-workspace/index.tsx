@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Dictionary, FrequentTerm, TranscriptRevision, TranscriptRevisionDiffItem, TranscriptSegment, TranscriptSummaryResult } from "@local-stt/shared";
+import type {
+  Dictionary,
+  FrequentTerm,
+  TranscriptRevision,
+  TranscriptRevisionDiffItem,
+  TranscriptRevisionMode,
+  TranscriptSegment,
+  TranscriptSummaryResult,
+} from "@local-stt/shared";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -20,8 +28,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { QueryErrorState } from "@/components/query-error-state";
+import { RevisionEstimateDialog } from "@/components/revision-ui";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbarFrame, TextToolbarProvider } from "@/components/text-toolbar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -30,6 +40,7 @@ import {
   batchReplaceJobTerm,
   confirmPendingTermsToDictionary,
   createFullRevision,
+  estimateJobRevision,
   exportJobFile,
   recordPendingAction,
   retryFailedRevisionBatches,
@@ -64,6 +75,7 @@ import {
   getDoubtTerm,
   findClosestSegmentByMs,
   formatRevisionModeName,
+  fullRevisionModes,
   getRevisionDiffItems,
   isRevisionArticleDiff,
   type PendingIgnoreInput,
@@ -131,6 +143,10 @@ export function JobWorkspacePage() {
   const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
   const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt | null>(null);
   const [targetDictionaryId, setTargetDictionaryId] = useState("");
+  const [selectedRevisionMode, setSelectedRevisionMode] = useState<TranscriptRevisionMode>("polished");
+  const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
+  const [estimateOpen, setEstimateOpen] = useState(false);
+  const [selectedLlmProfileId, setSelectedLlmProfileId] = useState("");
   const [selectedExportFormats, setSelectedExportFormats] = useState<TranscriptExportFormat[]>(["md"]);
   const [selectedExportOptions, setSelectedExportOptions] = useState<TranscriptExportOptions>(defaultExportOptions);
 
@@ -145,6 +161,7 @@ export function JobWorkspacePage() {
     commonDictionariesQuery,
     projectDictionariesQuery,
     projectReferencesQuery,
+    llmProfilesQuery,
     obsidianConfigQuery,
   } = useJobWorkspaceData({
     jobId: id,
@@ -167,12 +184,13 @@ export function JobWorkspacePage() {
     [commonDictionariesQuery.data, professionalDictionariesQuery.data, projectDictionariesQuery.data]
   );
   const effectiveTargetDictionaryId = targetDictionaryId || dictionaries[0]?.id || "";
+  const llmProfiles = llmProfilesQuery.data ?? [];
   const summaryRevision = useMemo(
     () => revisions.find((revision) => revision.mode === "summary" && revision.status === "succeeded") ?? null,
     [revisions]
   );
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
-  const selectedRevision = useMemo(() => findLatestContentRevision(revisions), [revisions]);
+  const selectedRevision = useMemo(() => findLatestContentRevision(revisions, selectedRevisionMode), [revisions, selectedRevisionMode]);
   const doubtRevision = useMemo(() => revisions.find((revision) => revision.mode === "doubts") ?? null, [revisions]);
   const persistedPendingKeys = useMemo(
     () => (pendingActionsQuery.data?.items ?? []).map((item) => `${item.source}:${item.term}:${item.segmentId ?? ""}`),
@@ -191,9 +209,13 @@ export function JobWorkspacePage() {
   const processedPendingKeys = precheckQueue.processedPendingKeys;
   const pendingDoubtCount = precheckQueue.visiblePrecheckDoubts.length;
   const pendingFrequentCount = precheckQueue.visiblePrecheckTerms.length;
+  const precheckCompleted = doubtRevision?.status === "succeeded" || doubtRevision?.status === "partial_failure";
+  const precheckReady = precheckCompleted && !frequentTermsQuery.isLoading;
+  const precheckGateActive = !precheckReady || pendingDoubtCount + pendingFrequentCount > 0;
   const editedCount = segments.filter((segment) => segment.edited).length;
   const markedCount = segments.filter((segment) => segment.isMarked).length;
   const contentRevisionCount = revisions.filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts").length;
+  const revisionBusy = revisions.some((revision) => revision.status === "pending" || revision.status === "running");
   const hasSucceededRevision = revisions.some((revision) => revision.mode !== "doubts" && revision.status === "succeeded");
   const exportAvailability = getWorkbenchExportAvailability({
     formatCount: selectedExportFormats.length,
@@ -228,6 +250,10 @@ export function JobWorkspacePage() {
   const chapters = summaryResult?.chapters ?? jobQuery.data?.chapters ?? [];
   const projectDictionaryIds = useMemo(() => (projectDictionariesQuery.data ?? []).map((item) => item.id), [projectDictionariesQuery.data]);
   const projectReferenceIds = useMemo(() => (projectReferencesQuery.data ?? []).map((item) => item.id), [projectReferencesQuery.data]);
+  const revisionContext = useMemo(
+    () => ({ dictionaryIds: projectDictionaryIds, referenceIds: projectReferenceIds }),
+    [projectDictionaryIds, projectReferenceIds]
+  );
 
   const seekToMs = useCallback((ms: number) => {
     const nextSeconds = Math.max(0, ms / 1000);
@@ -297,6 +323,31 @@ export function JobWorkspacePage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "重试失败批次失败")),
+  });
+
+  const estimateMutation = useMutation({
+    mutationFn: (mode: TranscriptRevisionMode) => estimateJobRevision(id!, mode, selectedLlmProfileId || null, revisionContext),
+    onMutate: (mode) => {
+      setPendingRevisionMode(mode);
+      toast({ tone: "info", message: "正在估算整理费用。" });
+    },
+    onSuccess: () => {
+      setEstimateOpen(true);
+      toast({ tone: "success", message: "费用估算完成，请确认是否开始。" });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 整理估算失败")),
+  });
+
+  const fullRevisionMutation = useMutation({
+    mutationFn: (mode: TranscriptRevisionMode) => createFullRevision(id!, mode, undefined, selectedLlmProfileId || null, revisionContext),
+    onMutate: () => toast({ tone: "info", message: "正在创建 AI 整理任务，完成后会自动刷新。" }),
+    onSuccess: async () => {
+      setEstimateOpen(false);
+      setActiveStage("revision");
+      toast({ tone: "info", message: "AI 整理中，完成后会自动显示对比。" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "AI 整理创建失败")),
   });
 
   const confirmPendingTermMutation = useMutation({
@@ -661,6 +712,21 @@ export function JobWorkspacePage() {
             ignoredPendingKeys={processedPendingKeys}
             addingPendingTerm={confirmPendingTermMutation.isPending}
             hasSucceededRevision={hasSucceededRevision}
+            revisionModes={fullRevisionModes}
+            selectedRevisionMode={selectedRevisionMode}
+            llmProfiles={llmProfiles}
+            selectedLlmProfileId={selectedLlmProfileId}
+            revisionBusy={revisionBusy || fullRevisionMutation.isPending}
+            revisionEstimateBusy={estimateMutation.isPending}
+            revisionStartDisabled={
+              job.status !== "succeeded" ||
+              segments.length === 0 ||
+              precheckGateActive ||
+              estimateMutation.isPending ||
+              fullRevisionMutation.isPending ||
+              revisionBusy
+            }
+            revisionStartTitle={precheckGateActive ? "先完成词组核对，再开始 AI 整理。" : undefined}
             selectedRevision={selectedRevision}
             summaryRevision={summaryRevision}
             summaryResult={summaryResult}
@@ -696,6 +762,12 @@ export function JobWorkspacePage() {
             onIgnorePendingItem={ignorePendingItem}
             onIgnorePendingItems={ignorePendingItemsInBatch}
             onJumpToPendingSegment={jumpToPendingSegment}
+            onRevisionModeChange={setSelectedRevisionMode}
+            onLlmProfileChange={setSelectedLlmProfileId}
+            onStartRevision={(mode) => {
+              setSelectedRevisionMode(mode);
+              estimateMutation.mutate(mode);
+            }}
             onSavedSegment={(segment) => {
               queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
                 current?.map((item) => (item.id === segment.id ? segment : item)) ?? current
@@ -754,6 +826,14 @@ export function JobWorkspacePage() {
           onChange={(replacement) => setFrequentTermEditPrompt({ ...frequentTermEditPrompt, replacement })}
           onCancel={() => setFrequentTermEditPrompt(null)}
           onSubmit={() => termReplaceMutation.mutate(frequentTermEditPrompt)}
+        />
+      ) : null}
+      {estimateOpen && estimateMutation.data ? (
+        <RevisionEstimateDialog
+          estimate={estimateMutation.data}
+          busy={fullRevisionMutation.isPending}
+          onCancel={() => setEstimateOpen(false)}
+          onConfirm={() => fullRevisionMutation.mutate(pendingRevisionMode)}
         />
       ) : null}
     </div>
@@ -818,6 +898,14 @@ function StageWorkspace({
   ignoredPendingKeys,
   addingPendingTerm,
   hasSucceededRevision,
+  revisionModes,
+  selectedRevisionMode,
+  llmProfiles,
+  selectedLlmProfileId,
+  revisionBusy,
+  revisionEstimateBusy,
+  revisionStartDisabled,
+  revisionStartTitle,
   selectedRevision,
   summaryRevision,
   summaryResult,
@@ -847,6 +935,9 @@ function StageWorkspace({
   onIgnorePendingItem,
   onIgnorePendingItems,
   onJumpToPendingSegment,
+  onRevisionModeChange,
+  onLlmProfileChange,
+  onStartRevision,
   onSavedSegment,
   onJumpToSegment,
 }: {
@@ -869,6 +960,14 @@ function StageWorkspace({
   ignoredPendingKeys: string[];
   addingPendingTerm: boolean;
   hasSucceededRevision: boolean;
+  revisionModes: typeof fullRevisionModes;
+  selectedRevisionMode: TranscriptRevisionMode;
+  llmProfiles: NonNullable<ReturnType<typeof useJobWorkspaceData>["llmProfilesQuery"]["data"]>;
+  selectedLlmProfileId: string;
+  revisionBusy: boolean;
+  revisionEstimateBusy: boolean;
+  revisionStartDisabled: boolean;
+  revisionStartTitle?: string;
   selectedRevision: TranscriptRevision | null;
   summaryRevision: TranscriptRevision | null;
   summaryResult: TranscriptSummaryResult | null;
@@ -898,6 +997,9 @@ function StageWorkspace({
   onIgnorePendingItem: (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
   onIgnorePendingItems: (items: PendingIgnoreInput[]) => Promise<void>;
   onJumpToPendingSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
+  onRevisionModeChange: (mode: TranscriptRevisionMode) => void;
+  onLlmProfileChange: (profileId: string) => void;
+  onStartRevision: (mode: TranscriptRevisionMode) => void;
   onSavedSegment: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
 }) {
@@ -974,7 +1076,56 @@ function StageWorkspace({
     return (
       <TextToolbarProvider>
         <TextToolbarFrame>
-          <div className="grid min-h-[calc(100dvh-178px)] gap-0 xl:grid-cols-[minmax(320px,42fr)_minmax(0,58fr)]">
+          <div className="border-b bg-card px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">模式</span>
+              <div className="flex overflow-hidden rounded-md border bg-background">
+                {revisionModes.map((mode) => (
+                  <button
+                    key={mode.mode}
+                    type="button"
+                    title={mode.description}
+                    className={cn(
+                      "border-r px-3 py-1.5 text-sm transition-colors last:border-r-0",
+                      selectedRevisionMode === mode.mode ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
+                    )}
+                    onClick={() => onRevisionModeChange(mode.mode)}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex min-w-[180px] items-center gap-2 text-xs text-muted-foreground">
+                <span>模型</span>
+                <select
+                  className="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40"
+                  value={selectedLlmProfileId}
+                  disabled={llmProfiles.length === 0}
+                  onChange={(event) => onLlmProfileChange(event.target.value)}
+                >
+                  <option value="">默认服务</option>
+                  {llmProfiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.isDefault ? "默认：" : ""}
+                      {profile.name} · {profile.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                disabled={revisionStartDisabled}
+                title={revisionStartTitle}
+                onClick={() => onStartRevision(selectedRevisionMode)}
+              >
+                <Sparkles className="h-4 w-4" />
+                {revisionEstimateBusy ? "估算中..." : revisionBusy ? "整理中..." : "开始整理"}
+              </Button>
+              <ExternalServiceDisclosure kind="ai-revision" compact className="basis-full" />
+            </div>
+          </div>
+          <div className="grid min-h-[calc(100dvh-230px)] gap-0 xl:grid-cols-[minmax(320px,42fr)_minmax(0,58fr)]">
             <div className="border-r">
               <ContinuousTranscriptView
                 segments={segments}
@@ -1006,7 +1157,7 @@ function StageWorkspace({
                   onHallucinationAction={() => undefined}
                 />
               ) : (
-                <EmptyStage title="还没有 AI 整理稿" description="下一轮迁入费用估算、确认、取消和版本选择后，可在这里直接开始整理。" />
+                <EmptyStage title="还没有 AI 整理稿" description="完成词组核对后，可在上方选择模式并估算费用。" />
               )}
             </div>
           </div>
@@ -1250,12 +1401,11 @@ function MetricTile({ label, value }: { label: string; value: string }) {
   );
 }
 
-function findLatestContentRevision(revisions: TranscriptRevision[]) {
-  return (
-    [...revisions]
-      .filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts" && revision.status === "succeeded")
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null
-  );
+function findLatestContentRevision(revisions: TranscriptRevision[], preferredMode: TranscriptRevisionMode) {
+  const sorted = [...revisions]
+    .filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts" && revision.status === "succeeded")
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return sorted.find((revision) => revision.mode === preferredMode) ?? sorted[0] ?? null;
 }
 
 function pendingItemKey(item: { source: "frequent_term" | "doubt"; term?: string; segmentId?: string }) {
