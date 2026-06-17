@@ -91,8 +91,9 @@ export default function AppShell() {
             <Route path="dictionaries/:id" element={<DictionaryDetailPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="jobs/:id" element={<Outlet />}>
-              <Route index element={<JobPage />} />
+              <Route index element={<JobWorkspacePage />} />
               <Route path="v2" element={<JobWorkspacePage />} />
+              <Route path="legacy" element={<JobPage />} />
               <Route path="highlights" element={<HighlightsPage />} />
             </Route>
             <Route path="batch-jobs" element={<BatchJobsPage />} />

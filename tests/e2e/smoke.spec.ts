@@ -171,8 +171,67 @@ async function mockWorkbenchApi(page: Page) {
       return;
     }
 
+    if (path === `/api/jobs/${disclosureJobId}/revisions`) {
+      await route.fulfill({
+        json: [
+          {
+            id: "77777777-7777-4777-8777-000000000101",
+            jobId: disclosureJobId,
+            scope: "full",
+            mode: "doubts",
+            targetSegmentId: null,
+            status: "succeeded",
+            provider: "openai",
+            model: "gpt-4o-mini",
+            llmProfileId: disclosureProfileId,
+            llmProfileLabel: "Mock OpenAI",
+            diff: [],
+            contentJson: null,
+            resultJson: null,
+            hallucinationSegments: [],
+            progressPercent: 100,
+            progressStep: null,
+            progressDetail: null,
+            estimatedRemainingSeconds: null,
+            partialFailureCount: 0,
+            batches: [],
+            cancelledAt: null,
+            tokensUsed: 0,
+            estimatedCost: null,
+            finalCost: null,
+            errorMessage: null,
+            createdAt: now,
+            finishedAt: now,
+          },
+        ],
+      });
+      return;
+    }
+
+    if (path === `/api/jobs/${disclosureJobId}/revisions/estimate`) {
+      await route.fulfill({
+        json: {
+          model: "gpt-4o-mini",
+          provider: "openai",
+          llmProfileId: disclosureProfileId,
+          llmProfileLabel: "Mock OpenAI",
+          mode: request.postDataJSON().mode ?? "polished",
+          inputTokens: 120,
+          outputTokens: 60,
+          totalTokens: 180,
+          estimatedCost: 0.18,
+          estimatedCostLow: 0.12,
+          estimatedCostHigh: 0.24,
+          estimatedCostCurrency: "CNY",
+          pricingSource: "fallback",
+          pricingNote: "mock estimate",
+          segmentCount: 1,
+        },
+      });
+      return;
+    }
+
     if (
-      path === `/api/jobs/${disclosureJobId}/revisions` ||
       path === `/api/projects/${disclosureProjectId}/dictionaries` ||
       path === `/api/projects/${disclosureProjectId}/references` ||
       path === `/api/projects/${disclosureProjectId}/assets` ||
@@ -444,11 +503,16 @@ test("smoke 5: 项目详情页在上传和转写入口展示外部服务披露",
 test("smoke 6: 工作台在 AI 整理入口展示发送内容和费用披露", async ({ page }) => {
   await page.goto(`/app/jobs/${disclosureJobId}`);
 
-  await expect(page.getByText("AI 整理会发送文本到当前模型服务")).toBeVisible();
-  await expect(page.getByText(/逐字稿、已选词库、参考资料摘要、个人记忆和当前模板/)).toBeVisible();
-  await expect(page.getByText(/实际账单以服务商最终 token 消耗为准/)).toBeVisible();
+  await expect(page.getByTestId("workbench-stage-revision")).toBeVisible();
+  await expect(page.locator(`a[href="/app/jobs/${disclosureJobId}/legacy"]`)).toBeVisible();
+  await page.getByTestId("workbench-stage-revision").click();
+  await expect(page.getByTestId("revision-start")).toBeEnabled();
+  await page.getByTestId("revision-start").click();
+  await expect(page.getByText(/预计花费：/)).toBeVisible();
+  await expect(page.getByTestId("revision-estimate-confirm")).toBeVisible();
+  await page.getByRole("button", { name: "取消" }).click();
 
-  await page.getByRole("button", { name: "导出" }).click();
+  await page.getByTestId("workbench-stage-export").click();
   const obsidianSetupLink = page.getByRole("link", { name: "配置 Obsidian 后同步" });
   await expect(obsidianSetupLink).toBeVisible();
   await obsidianSetupLink.click();
@@ -460,6 +524,7 @@ test("smoke 7: 移动端工作台不横向溢出且滚动后播放器保持紧�
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/app/jobs/${disclosureJobId}`);
 
+  await expect(page.getByTestId("workbench-stage-proofread")).toBeVisible();
   await expect(page.getByRole("button", { name: /播放音频|暂停音频/ })).toBeVisible();
   const initialScrollWidth = await page.evaluate(() =>
     Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)
@@ -468,7 +533,9 @@ test("smoke 7: 移动端工作台不横向溢出且滚动后播放器保持紧�
 
   await page.evaluate(() => window.scrollTo(0, 520));
   await page.waitForFunction(() => window.scrollY > 240);
-  await expect(page.getByRole("button", { name: "回到顶部看上下文" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /播放音频|暂停音频/ })).toBeVisible();
+  await page.getByTestId("workbench-stage-export").click();
+  await expect(page.getByTestId("workbench-export")).toBeVisible();
 
   const scrolledWidth = await page.evaluate(() =>
     Math.max(document.documentElement.scrollWidth, document.body.scrollWidth)

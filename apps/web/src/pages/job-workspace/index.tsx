@@ -937,7 +937,7 @@ export function JobWorkspacePage() {
           <div className="flex flex-wrap items-center gap-2">
             <PrimaryStageButton primaryAction={stageProgress.primaryAction} exportAvailability={exportAvailability} onSelectStage={setActiveStage} />
             <Button asChild variant="outline" size="sm">
-              <Link to={`/app/jobs/${id}`}>回旧版</Link>
+              <Link to={`/app/jobs/${id}/legacy`}>回旧版</Link>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
