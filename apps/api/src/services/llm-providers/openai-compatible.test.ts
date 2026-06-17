@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../personal-memory.js", () => ({
+  readPersonalMemoryText: () => "",
+}));
+
 import { OpenAICompatibleProvider, type OpenAICompatibleCredentials } from "./openai-compatible.js";
 
 const creds: OpenAICompatibleCredentials = {
