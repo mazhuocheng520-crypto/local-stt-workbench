@@ -1,100 +1,135 @@
-# 工作台换范式重建记录
+# 工作台 v2 阶段工作区上线记录
 
 日期：2026-06-17  
 分支：`codex/workbench-v2-20260617`  
-入口：`/app/jobs/:id/v2`，旧版 `/app/jobs/:id` 保持可用
+默认入口：`/app/jobs/:id`  
+灰度别名：`/app/jobs/:id/v2`  
+旧版回滚入口：`/app/jobs/:id/legacy`
 
 ## PM 结论
 
-本轮没有原地重写旧 `JobPage`，而是按“并行新建 + 灰度切换”落地阶段工作区。原因很明确：旧工作台承载了转写校对、词组核对、AI 整理、导出、Obsidian、播放器等高风险能力，直接替换会把回归面放大；先用隐藏路由验证新范式，可以做到功能迁移可逆、旧版不受影响。
+本轮已经把工作台从“单长滚动页”推进到“阶段工作区·三栏”，并完成默认入口切换。新默认页是 `JobWorkspacePage`，旧 `JobPage` 没有硬删，只降级到 `/legacy`，所以仍然可以回滚和对照。
 
-当前 v2 已经从“静态新壳”推进到可操作灰度版：阶段轨道、共享数据层、词组核对、AI 整理费用确认、应用修订确认、导出同步、常驻播放器、热词快照、快捷键和移动端基础响应式均已接入。旧版仍保留为默认入口，因为整理上下文细粒度选择、单段整理、单个整理稿导出和手动纠错学习等长尾能力还需要继续迁入后再切默认。
+这次没有改变产品定位，也没有删除核心功能。相反，目标是把原本散在长页面里的校对、核对、整理、总结、导出、同步和播放器收束成 5 个阶段，让用户一次只处理一个任务，同时保留花钱操作和危险操作的确认门。
 
-## 新范式说明
+数据层没有做高风险大重构。v2 和旧版当前仍各自声明查询接线，但共用同一批 `queryKey` 和 `@/lib/api` 函数；状态派生、待确认队列、导出可用性等判断仍以 `job-helpers.ts` 为单一来源。等旧版后续硬删时，接线重复会自然消失。
 
-新工作台采用“顶部细条 + 左侧阶段轨道 + 中央单焦点工作区 + 右侧检查器 + 底部播放器”。
+## 新范式
 
-- 顶部细条：任务状态、当前主操作、回旧版入口、更多入口。
-- 左侧阶段轨道：转写校对、词组核对、AI 整理、成品总结、导出同步。
-- 中央工作区：一次只处理一个阶段，减少单长页来回滚动。
-- 右侧检查器：当前阶段、当前片段、待处理计数、整理稿、Obsidian 状态。
-- 底部播放器：保持波形、播放、定位能力常驻。
+新工作台采用：
+
+- 顶部细条：任务名、状态、唯一主操作、导出/同步入口、更多菜单。
+- 左栏阶段轨道：转写校对、词组核对、AI 整理、成品总结、导出同步。
+- 中栏单焦点工作区：当前阶段的主工作面。
+- 右栏上下文检查器：当前段、修订、待办计数、上下文和同步状态。
+- 底部常驻播放器：波形、播放、定位、倍速/音量能力继续保留。
+
+产品理由：原长页最大问题不是能力少，而是能力都堆在一条滚动线上。阶段轨道让用户先判断“现在该做什么”，中栏让用户只处理当前阶段，右栏把相关上下文固定在旁边，减少来回找内容。
 
 ## 旧到新功能映射
 
-| 旧版能力 | v2 当前位置 | 状态 |
+| 功能 | v2 位置 | 状态 |
 | --- | --- | --- |
-| 原文分段校对、单段编辑 | 阶段① 转写校对 | 已迁入，复用 `ContinuousTranscriptView` |
-| 应用修订回写原文 | 阶段③ AI 整理工具条 | 已迁入，保留 `SimpleConfirmDialog` 二次确认 |
-| 手动纠错/批量替换学习 | 阶段①/② | 部分迁入；词组替换已迁入，手动纠错学习仍依赖旧版 |
-| 词组/疑点待确认 | 阶段② 词组核对 | 已迁入，复用 `FrequentTermsPanel` |
-| >200 自动分批提交 | 阶段② 词组核对 | 已保留，复用 `chunkPendingTermInputs` |
-| 失败批次重试 | 阶段②/③ | 已接入 `retryFailedRevisionBatches` |
-| AI 整理多模式 | 阶段③ AI 整理 | 已迁入基础模式切换 |
-| AI 费用估算与确认 | 阶段③ AI 整理 | 已迁入，确认前不创建整理任务 |
-| AI 取消/重试/重新生成 | 阶段③ AI 整理 | 已接入 |
-| 单段整理 | 阶段③ 后续迁入 | 未切入 v2，旧版保留 |
-| 全文总结/章节/术语/行动建议/关键点 | 阶段④ 成品总结 | 已迁入，复用 `WorkbenchSummaryCard`/`ChapterStrip` |
-| 导出多格式/内容偏好 | 阶段⑤ 导出同步 | 已迁入 |
-| 空结果不能导出 | 阶段⑤ 导出同步 | 已保留，复用 `getWorkbenchExportAvailability` |
-| 单个整理稿单独导出 | 阶段③ 后续迁入 | 未切入 v2，旧版保留 |
-| Obsidian 同步与配置入口 | 阶段⑤ 导出同步 | 已迁入 |
-| 波形播放器/定位 | 底部播放器 | 已迁入 |
-| 失败诊断 | 页面级错误态 | 部分迁入；阶段内细粒度诊断仍需补齐 |
-| 热词快照 | 顶部“更多” | 已迁入，复用 `JobHotwordSnapshotPanel` |
-| 整理上下文选择 | 阶段③ 后续迁入 | 当前使用项目已关联上下文；细粒度选择器未迁入 |
-| 快捷键弹窗 | 顶部“更多” | 已迁入，复用 `ShortcutsDialog` |
-| 加载/错误/空态 | 页面和主要阶段 | 基础已迁入，细分阶段还需完善 |
+| 原文分段校对、虚拟列表、单段编辑 | 阶段 1 转写校对 | 已迁入，复用 `ContinuousTranscriptView` / `SegmentRow` |
+| 应用修订回写原文 | 阶段 3 AI 整理 | 已迁入，保留 `SimpleConfirmDialog` 二次确认 |
+| 手动纠错/批量替换学习 | 阶段 1 转写校对 | 已迁入，保留 localStorage correction stats 与可学习词判定 |
+| 词组/疑点待确认核对 | 阶段 2 词组核对 | 已迁入，复用 `FrequentTermsPanel` |
+| 确认入库、替换、忽略、定位 | 阶段 2 词组核对 | 已迁入，请求体由 e2e 覆盖 |
+| 重试失败批次、超过 200 自动分批提交 | 阶段 2/3 | 已迁入，继续复用原 helper 和 mutation |
+| AI 整理多模式 | 阶段 3 AI 整理 | 已迁入 |
+| 整理费用估算与确认 | 阶段 3 AI 整理 | 已迁入，确认前不会创建付费任务 |
+| AI 过滤候选二次确认、取消 | 阶段 2/3 | 已迁入，危险/花钱确认保留 |
+| 单段整理 | 阶段 1/3 | 已迁入，复用 `SegmentRevisionModeDialog` 与原 mutation |
+| 整理上下文细粒度选择器 | 阶段 3 AI 整理 | 已迁入，复用 `RevisionContextSelector` |
+| revision 版本历史 | 阶段 3 AI 整理 | 已迁入 |
+| 单个整理稿单独导出 | 阶段 3 AI 整理版本区 | 已迁入，使用 `sanitizeFilename` 与浏览器下载 |
+| 全文总结、章节、术语、行动建议、关键点 | 阶段 4 成品总结 | 已迁入，复用 `WorkbenchSummaryCard` / `ChapterStrip` |
+| 导出多格式、内容偏好 | 阶段 5 导出同步 | 已迁入 |
+| 空结果不能导出 | 阶段 5 导出同步 | 已迁入，复用 `getWorkbenchExportAvailability` |
+| Obsidian 同步与配置入口 | 阶段 5 导出同步 | 已迁入 |
+| 音频播放器 `WaveformView` | 底部常驻播放器 | 已迁入 |
+| 失败诊断、复制诊断、重试入口 | 页面级与阶段内失败卡 | 已迁入，转写/核对/整理/导出均有阶段失败态 |
+| 热词快照 | 顶部更多菜单 | 已迁入，复用 `JobHotwordSnapshotPanel` |
+| 快捷键 | 顶部更多菜单 | 已迁入，复用 `ShortcutsDialog` |
+| 加载态、错误态、空态 | 页面与阶段工作区 | 已迁入，保留 `LoadingSkeleton` / `QueryErrorState` 风格 |
+
+## 自动化测试
+
+新增 `tests/e2e/workbench-v2.spec.ts`，纳入 Playwright e2e，覆盖：
+
+- 阶段轨道渲染与阶段切换。
+- 更多菜单打开热词快照和快捷键。
+- 词组核对确认入库，请求体正确。
+- 词组核对忽略，请求体正确。
+- AI 整理先估算费用，确认前不创建付费任务。
+- 应用修订先弹确认，确认前不写回原文。
+- 单段整理请求体正确。
+- 单个整理稿单独导出。
+- 导出空结果拦截。
+- 正常导出请求体正确。
+- 390px 移动端无横向溢出。
+
+更新 `tests/e2e/smoke.spec.ts`：
+
+- smoke 6 改为验证默认 `/app/jobs/:id` 已进入 v2、旧版 `/legacy` 回滚入口存在、AI 整理费用估算确认框出现、Obsidian 配置入口可达。
+- smoke 7 改为验证 v2 移动端阶段轨道、播放器常驻、导出阶段可切换、390px 无横向溢出。
 
 ## Before/After 量化
 
-| 路径 | 旧版 | v2 灰度版 |
+| 核心任务 | 旧版 | v2 默认 |
 | --- | --- | --- |
-| 进入工作台后定位待处理词组 | 单长页滚动到待确认区 | 左侧点“词组核对”或顶部主操作进入 |
-| AI 整理前费用确认 | 旧版大页按钮后弹确认 | v2 阶段③按钮后弹同一费用确认 |
-| 应用修订 | AI 区内按钮 + 二次确认 | 阶段③工具条按钮 + 二次确认 |
-| 导出空结果防护 | 顶部/导出区拦截 | 阶段⑤拦截，同一判断函数 |
-| 移动端横向溢出 | 旧 e2e 已覆盖旧版 | v2 390px 实测 `scrollWidth=390` |
+| 定位待确认词组 | 进入长页后滚动寻找待确认区域 | 左栏点“词组核对”，或顶部主操作直达 |
+| 进入 AI 整理 | 在长页中定位整理区域 | 左栏点“AI 整理”，中栏直接显示模式、版本、费用入口 |
+| 应用修订 | 在整理区域内操作，仍需二次确认 | 阶段 3 工具条操作，二次确认保留 |
+| 导出 | 在长页导出区操作 | 阶段 5 独立配置格式/内容偏好，空结果按钮禁用 |
+| Obsidian 同步 | 导出/同步入口分散在长页 | 阶段 5 统一处理导出和同步 |
+| 移动端横向溢出 | 旧版已有 smoke 覆盖 | v2 390px e2e 覆盖，`scrollWidth <= 390` |
 
-核心任务点击数目前是“持平或下降”，不是所有路径都下降：费用确认和应用修订确认属于必要防护，不能为了压点击数取消。下降主要来自阶段轨道直达，用户不需要在长页中查找待确认、整理、导出区域。
+点击数不是所有路径都强行减少。费用确认、应用修订确认、花钱类操作确认属于产品安全护栏，不能为了压点击数删掉。v2 的收益主要来自“阶段直达”和“一次只处理一个阶段”，减少用户在长页里找区域、判断状态、上下文来回跳的成本。
 
 ## 截图证据
 
-- v2 桌面壳：`artifacts/workbench-v2-round1-desktop.png`
-- 阶段状态：`artifacts/workbench-v2-round2-stage-progress.png`
-- 导出同步：`artifacts/workbench-v2-round4-export.png`
-- 词组核对：`artifacts/workbench-v2-round5-precheck.png`
-- AI 费用确认：`artifacts/workbench-v2-round6-revision-confirm.png`
-- 应用修订确认：`artifacts/workbench-v2-round7-apply-confirm.png`
-- 移动端无溢出：`artifacts/workbench-v2-round8-mobile.png`
-- 更多菜单：`artifacts/workbench-v2-round9-more-menu.png`
+- `artifacts/workbench-v2-round1-desktop.png`
+- `artifacts/workbench-v2-round2-stage-progress.png`
+- `artifacts/workbench-v2-round4-export.png`
+- `artifacts/workbench-v2-round5-precheck.png`
+- `artifacts/workbench-v2-round6-revision-confirm.png`
+- `artifacts/workbench-v2-round7-apply-confirm.png`
+- `artifacts/workbench-v2-round8-mobile.png`
+- `artifacts/workbench-v2-round9-more-menu.png`
 
-## 验证结果
+## 回归验证
 
-- `pnpm verify`：通过
-- `pnpm e2e`：9/9 通过
-- Playwright v2 导出验证：通过，`POST /api/jobs/:id/export` 请求体正确
-- Playwright v2 词组核对验证：通过，确认入库和忽略请求体正确
-- Playwright v2 AI 费用确认验证：通过，确认前不会创建整理任务
-- Playwright v2 应用修订验证：通过，确认前不会应用修订
-- Playwright v2 移动端验证：通过，390px 无横向溢出
-- Playwright v2 更多菜单验证：通过，热词快照和快捷键入口可用
+本轮最终回归结果：
+
+- `pnpm verify`：通过，包含 `typecheck` / `lint` / `test` / `build`。
+- `pnpm e2e`：通过，14/14。
+- `pnpm smoke:api`：通过，`status=200`，`db=ok`。
+- `pnpm exec playwright test tests/e2e/workbench-v2.spec.ts`：通过，5/5，且已加 console/pageerror 断言，v2 关键路径 console 0 errors。
+- `pnpm exec playwright test tests/e2e/smoke.spec.ts -g "smoke 6|smoke 7"`：通过，2/2。
+
+单测统计：shared 6/6，web 70/70，api 192/192。
 
 ## Commit 清单
 
-- `8c86bed feat: add parallel staged workbench shell`：新增 v2 并行路由和三栏外壳，避免原地重写旧页。
-- `9b3ad59 feat: drive workspace stages from shared progress state`：阶段轨道接入真实状态，让“下一步”由同一状态机驱动。
-- `48faa57 refactor: share precheck queue derivation`：抽出待确认队列推导，避免新旧壳复制筛选逻辑。
-- `9e52827 feat: enable staged workspace export sync`：阶段⑤接入导出与 Obsidian，同步空结果拦截。
-- `1fc47da feat: move precheck review into staged workspace`：阶段②迁入词组/疑点核对。
-- `8f57f4e feat: gate staged workspace revisions with cost confirmation`：阶段③迁入 AI 整理费用估算和确认。
-- `8d85730 feat: confirm applying revisions in staged workspace`：阶段③迁入应用修订二次确认。
-- `f145174 docs: document staged workbench rebuild status`：记录灰度态交付、映射、验证与风险。
-- `f4befe4 feat: expose hotword snapshot and shortcuts in staged workspace`：顶部更多菜单迁入热词快照与快捷键。
+- `8c86bed feat: add parallel staged workbench shell`：并行新建 v2 shell 和隐藏入口，避免直接重写旧工作台。
+- `9b3ad59 feat: drive workspace stages from shared progress state`：阶段轨道接入共享进度状态。
+- `48faa57 refactor: share precheck queue derivation`：待确认队列改为共享 helper。
+- `9e52827 feat: enable staged workspace export sync`：迁入导出和 Obsidian 同步。
+- `1fc47da feat: move precheck review into staged workspace`：迁入词组/疑点核对。
+- `8f57f4e feat: gate staged workspace revisions with cost confirmation`：迁入 AI 整理费用估算和确认。
+- `8d85730 feat: confirm applying revisions in staged workspace`：迁入应用修订二次确认。
+- `f145174 docs: document staged workbench rebuild status`：记录灰度阶段交付状态。
+- `f4befe4 feat: expose hotword snapshot and shortcuts in staged workspace`：更多菜单迁入热词快照和快捷键。
+- `b0a8842 docs: update staged workbench rebuild handoff`：补充阶段工作区交接说明。
+- `c045935 feat: align staged workbench long-tail actions`：补齐单段整理、上下文选择、单稿导出、纠错学习和阶段失败态。
+- `7dc8f55 test: isolate llm provider tests from settings database`：隔离 provider 单测对设置库的间接依赖。
+- `15e5738 test: cover workbench v2 critical paths`：新增 v2 e2e，并补稳定选择器。
+- `b56157a feat: make workbench v2 the default route`：默认入口切到 v2，旧版降级到 `/legacy` 回滚入口。
 
-## 风险与下一步
+## 风险与遗留
 
-- v2 仍为隐藏入口，不建议立即切默认。
-- 单段整理、整理上下文选择器、单个整理稿导出、手动纠错学习提示还需要迁入。
-- `project-list.tsx` 未触碰；原工作区首页未提交改动不属于本分支。
-- 没有不可逆产品决策；旧版仍保留，可随时回退。
+- 旧 `JobPage` 本轮没有硬删，仍保留在 `/app/jobs/:id/legacy`。是否删除旧版属于不可逆产品决策，留给后续拍板。
+- v2 和旧版查询接线仍有重复，但 queryKey、API 函数和派生判断没有分叉。等旧版删除后再收敛，风险更低。
+- `project-list.tsx` 未触碰；其它工作区中已有的首页未提交改动不属于本分支。
+- 没有后端接口契约变更，没有数据库/用户数据变更，没有新增依赖。
