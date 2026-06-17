@@ -361,6 +361,7 @@ function ContinuousSegmentChunk({
       <IfMode mode="standard">
         <button
           type="button"
+          data-testid={`segment-revise-${segment.id}`}
           className="mx-0.5 inline-flex h-6 w-6 items-center justify-center rounded border align-baseline text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
           title={revising ? "AI 校对中..." : "AI 校对此段"}
           aria-label={`AI 校对第 ${segment.idx + 1} 段`}

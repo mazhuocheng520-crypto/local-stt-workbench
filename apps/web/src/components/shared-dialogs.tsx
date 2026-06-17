@@ -27,7 +27,7 @@ export function SimpleConfirmDialog({
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             取消
           </Button>
-          <Button type="button" variant="destructive" onClick={onConfirm} disabled={busy}>
+          <Button type="button" variant="destructive" data-testid="simple-confirm-confirm" onClick={onConfirm} disabled={busy}>
             {busy ? busyLabel : confirmLabel}
           </Button>
         </div>

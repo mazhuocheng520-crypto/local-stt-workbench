@@ -8,7 +8,7 @@ export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
   const snapshot = job.hotwordSnapshot;
   if (!snapshot) {
     return (
-      <section className="rounded-lg border bg-card/95 px-4 py-3 text-sm shadow-sm backdrop-blur">
+      <section data-testid="hotword-snapshot-panel" className="rounded-lg border bg-card/95 px-4 py-3 text-sm shadow-sm backdrop-blur">
         <div className="flex items-start gap-3">
           <Info className="mt-0.5 h-4 w-4 text-muted-foreground" />
           <div>
@@ -33,7 +33,7 @@ export function JobHotwordSnapshotPanel({ job }: { job: TranscriptJob }) {
   const visibleItems = snapshot.items.slice(0, 80);
 
   return (
-    <section className="rounded-lg border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
+    <section data-testid="hotword-snapshot-panel" className="rounded-lg border bg-card/95 px-4 py-3 shadow-sm backdrop-blur">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <p className="text-sm font-medium">本次热词快照</p>

@@ -948,7 +948,7 @@ export function JobWorkspacePage() {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => setActiveStage("precheck")}>热词/疑点核对</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setActiveStage("revision")}>整理上下文</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setHotwordSnapshotOpen((current) => !current)}>
+                <DropdownMenuItem data-testid="more-hotword-snapshot" onClick={() => setHotwordSnapshotOpen((current) => !current)}>
                   {hotwordSnapshotOpen ? "隐藏热词快照" : "查看热词快照"}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>快捷键</DropdownMenuItem>
@@ -1239,6 +1239,7 @@ function StageRailButton({
   return (
     <button
       type="button"
+      data-testid={`workbench-stage-${stage.id}`}
       className={cn(
         "flex min-w-56 items-center gap-3 rounded-md border px-3 py-3 text-left transition-colors xl:w-full",
         active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent"
@@ -1558,6 +1559,7 @@ function StageWorkspace({
               <Button
                 type="button"
                 size="sm"
+                data-testid="revision-start"
                 disabled={revisionStartDisabled}
                 title={revisionStartTitle}
                 onClick={() => onStartRevision(selectedRevisionMode)}
@@ -1570,6 +1572,7 @@ function StageWorkspace({
                   type="button"
                   size="sm"
                   variant="outline"
+                  data-testid="revision-apply"
                   disabled={revisionApplyBusy || selectedRevisionChangedCount === 0}
                   onClick={() => onApplyRevision(selectedRevision)}
                 >
@@ -1577,7 +1580,7 @@ function StageWorkspace({
                 </Button>
               ) : null}
               {selectedRevision?.status === "succeeded" ? (
-                <Button type="button" size="sm" variant="outline" onClick={() => onExportRevisionDraft(selectedRevision)}>
+                <Button type="button" size="sm" variant="outline" data-testid="revision-export-current" onClick={() => onExportRevisionDraft(selectedRevision)}>
                   <Download className="h-4 w-4" />
                   导出此整理稿
                 </Button>
@@ -1708,7 +1711,7 @@ function StageWorkspace({
           ) : (
             <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">当前内容满足导出条件。</p>
           )}
-          <Button type="button" className="w-full" disabled={!exportAvailability.canExport || exportBusy} onClick={onExport}>
+          <Button type="button" className="w-full" data-testid="workbench-export" disabled={!exportAvailability.canExport || exportBusy} onClick={onExport}>
             <Download className="h-4 w-4" />
             {exportBusy ? "正在导出..." : "导出成品"}
           </Button>

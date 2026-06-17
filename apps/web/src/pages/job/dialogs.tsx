@@ -61,7 +61,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
+    <div data-testid="shortcuts-dialog" className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-lg rounded-lg border bg-background p-5 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">快捷键</h2>

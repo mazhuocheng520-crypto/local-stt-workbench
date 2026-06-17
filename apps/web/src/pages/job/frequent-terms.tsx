@@ -388,6 +388,7 @@ export function FrequentTermsPanel({
               <button
                 key={tab.key}
                 type="button"
+                data-testid={`precheck-tab-${tab.key}`}
                 className={cn(
                   "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 text-sm",
                   activeTab === tab.key ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-accent"
@@ -516,6 +517,7 @@ export function FrequentTermsPanel({
                             <Button
                               type="button"
                               size="sm"
+                              data-testid={`precheck-confirm-term-${term.firstSegmentId}`}
                               disabled={!targetDictionaryId || adding}
                               title={confirmDisabledTitle}
                               onClick={() => void onAddToDictionary({ term: term.term, dictionaryId: targetDictionaryId, segmentId: term.firstSegmentId, source: "frequent_term" })}
@@ -541,7 +543,7 @@ export function FrequentTermsPanel({
                               全部替换
                             </Button>
                             <Button type="button" size="sm" variant="outline" onClick={() => onLocate(term)}>跳到片段</Button>
-                            <Button type="button" size="sm" variant="ghost" onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
+                            <Button type="button" size="sm" variant="ghost" data-testid={`precheck-ignore-term-${term.firstSegmentId}`} onClick={() => onIgnore(`frequent_term:${term.term}:${term.firstSegmentId}`, { term: term.term, segmentId: term.firstSegmentId, source: "frequent_term" })}>忽略</Button>
                           </div>
                         </div>
                         {expandedTerm === term.term && (

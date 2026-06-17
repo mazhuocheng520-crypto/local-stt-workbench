@@ -504,7 +504,7 @@ export function RevisionEstimateDialog({
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             取消
           </Button>
-          <Button type="button" onClick={onConfirm} disabled={busy}>
+          <Button type="button" data-testid="revision-estimate-confirm" onClick={onConfirm} disabled={busy}>
             {busy ? "正在创建..." : "确认并生成"}
           </Button>
         </div>
