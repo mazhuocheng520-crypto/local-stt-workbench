@@ -12,6 +12,7 @@ const summaryRevisionId = "10000000-0000-4000-8000-000000000008";
 const dictionaryId = "10000000-0000-4000-8000-000000000009";
 const referenceId = "10000000-0000-4000-8000-000000000010";
 const profileId = "10000000-0000-4000-8000-000000000011";
+const consoleErrorsByPage = new WeakMap<Page, string[]>();
 
 type RequestLog = {
   confirmBodies: unknown[];
@@ -22,6 +23,23 @@ type RequestLog = {
   applyRevisionIds: string[];
   exportBodies: unknown[];
 };
+
+test.beforeEach(async ({ page }) => {
+  const consoleErrors: string[] = [];
+  consoleErrorsByPage.set(page, consoleErrors);
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    consoleErrors.push(error.message);
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  expect(consoleErrorsByPage.get(page) ?? []).toEqual([]);
+});
 
 function segment(id: string, idx: number, text: string) {
   return {
@@ -152,6 +170,11 @@ async function mockWorkbenchV2Api(page: Page, state = createMockState()) {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
+
+    if (path === "/api/projects" || path === "/api/projects/recent-jobs" || path === "/api/batch-jobs") {
+      await route.fulfill({ json: [] });
+      return;
+    }
 
     if (path === `/api/jobs/${jobId}`) {
       await route.fulfill({
@@ -294,9 +317,7 @@ async function mockWorkbenchV2Api(page: Page, state = createMockState()) {
     }
 
     if (path === "/api/dictionaries") {
-      await route.fulfill({
-        json: [{ id: dictionaryId, name: "Mock dictionary", scope: "project", kind: "professional", projectId, description: null, enabled: true, priority: 1, createdAt: now, updatedAt: now, entryCount: 2 }],
-      });
+      await route.fulfill({ json: [] });
       return;
     }
 
