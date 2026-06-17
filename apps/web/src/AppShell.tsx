@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { CommandPalette } from "./components/command-palette";
 import { AuditHistory } from "./components/AuditHistory";
@@ -14,6 +14,7 @@ const NewDictionaryPage = lazy(() => import("./pages/new-dictionary").then((modu
 const DictionaryDetailPage = lazy(() => import("./pages/dictionary-detail").then((module) => ({ default: module.DictionaryDetailPage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((module) => ({ default: module.SettingsPage })));
 const JobPage = lazy(() => import("./pages/job").then((module) => ({ default: module.JobPage })));
+const JobWorkspacePage = lazy(() => import("./pages/job-workspace").then((module) => ({ default: module.JobWorkspacePage })));
 const HighlightsPage = lazy(() => import("./pages/highlights").then((module) => ({ default: module.HighlightsPage })));
 const BatchJobsPage = lazy(() => import("./pages/batch-jobs").then((module) => ({ default: module.BatchJobsPage })));
 const ObsidianPage = lazy(() => import("./pages/obsidian").then((module) => ({ default: module.ObsidianPage })));
@@ -89,8 +90,11 @@ export default function AppShell() {
             <Route path="dictionaries/new" element={<NewDictionaryPage />} />
             <Route path="dictionaries/:id" element={<DictionaryDetailPage />} />
             <Route path="settings" element={<SettingsPage />} />
-            <Route path="jobs/:id" element={<JobPage />} />
-            <Route path="jobs/:id/highlights" element={<HighlightsPage />} />
+            <Route path="jobs/:id" element={<Outlet />}>
+              <Route index element={<JobPage />} />
+              <Route path="v2" element={<JobWorkspacePage />} />
+              <Route path="highlights" element={<HighlightsPage />} />
+            </Route>
             <Route path="batch-jobs" element={<BatchJobsPage />} />
             <Route path="obsidian" element={<ObsidianPage />} />
             <Route path="trash" element={<TrashPage />} />

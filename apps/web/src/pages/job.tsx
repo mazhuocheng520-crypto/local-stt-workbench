@@ -8,7 +8,7 @@ import {
   useState,
   Suspense,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
   FrequentTerm,
@@ -88,25 +88,12 @@ import {
   createSegmentRevision,
   exportJobFile,
   estimateJobRevision,
-  getJob,
-  getJobSegments,
-  getFrequentTerms,
-  getObsidianConfig,
-  listJobPendingActions,
-  listProjectTerms,
-  listJobRevisions,
-  listLlmProfiles,
   updateSegmentMark,
   updateSegment,
   updateRevisionDiff,
   confirmPendingTermsToDictionary,
   createDictionaryEntry,
-  listDictionaries,
-  listProjectDictionaries,
-  listProjectReferences,
-  listReferenceMaterials,
   recordPendingAction,
-  listPromptTemplates,
   acceptHallucinationSegment,
   rejectHallucinationSegment,
   regenerateHallucinationSegment,
@@ -157,6 +144,7 @@ import {
 import { JobHotwordSnapshotPanel } from "./job/hotword-snapshot-panel";
 import { RevisionContextSelector, type RevisionContextSelection } from "./job/revision-context-selector";
 import { WaveformView } from "./job/waveform-view";
+import { useJobWorkspaceData } from "./job-workspace/use-job-workspace-data";
 
 const RevisionEstimateDialog = lazy(() =>
   import("@/components/revision-ui").then((module) => ({ default: module.RevisionEstimateDialog }))
@@ -215,31 +203,8 @@ type CorrectionLearningStat = {
   prompted: boolean;
 };
 
-const segmentBatchSize = 500;
-
 function pendingItemKey(item: PendingActionKeyInput) {
   return `${item.source}:${item.term}:${item.segmentId ?? ""}`;
-}
-
-async function getJobSegmentsInBatches(jobId: string, onProgress: (loadedCount: number) => void) {
-  const loaded: TranscriptSegment[] = [];
-  let cursor: number | undefined;
-
-  for (;;) {
-    const batch = await getJobSegments(jobId, { cursor, limit: segmentBatchSize });
-    loaded.push(...batch);
-    onProgress(loaded.length);
-
-    if (batch.length < segmentBatchSize) {
-      return loaded;
-    }
-
-    const lastSegment = batch[batch.length - 1];
-    if (!lastSegment || lastSegment.idx === cursor) {
-      return loaded;
-    }
-    cursor = lastSegment.idx;
-  }
 }
 
 function inferManualCorrectionPair(beforeText: string, afterText: string) {
@@ -521,89 +486,30 @@ export function JobPage() {
   const [exportPreference, setExportPreference] = useState<ExportPreference>(() => readExportPreference());
   const [segmentsLoadedCount, setSegmentsLoadedCount] = useState(0);
 
-  const jobQuery = useQuery({
-    queryKey: ["job", id],
-    queryFn: () => getJob(id!),
-    enabled: Boolean(id),
-    refetchInterval: (query) => (query.state.data?.status === "running" ? 3000 : false),
+  const {
+    jobQuery,
+    segmentsQuery,
+    revisionsQuery,
+    pendingActionsQuery,
+    frequentTermsQuery,
+    projectTermsQuery,
+    professionalDictionariesQuery,
+    commonDictionariesQuery,
+    projectDictionariesQuery,
+    referenceMaterialsQuery,
+    projectReferencesQuery,
+    promptTemplatesQuery,
+    llmProfilesQuery,
+    obsidianConfigQuery,
+  } = useJobWorkspaceData({
+    jobId: id,
+    frequentThreshold,
+    frequentAiFilterEnabled,
+    frequentPanelOpen,
+    onSegmentsLoadedCountChange: setSegmentsLoadedCount,
+    isRevisionStreamActive: () => Boolean(sseActiveRevisionIdRef.current),
   });
   useDocumentTitle(jobQuery.data?.mediaName ? `${jobQuery.data.mediaName} · ${appTitle}` : `工作台 · ${appTitle}`);
-  const segmentsQuery = useQuery({
-    queryKey: ["job", id, "segments"],
-    queryFn: () => {
-      setSegmentsLoadedCount(0);
-      return jobQuery.data?.status === "succeeded"
-        ? getJobSegmentsInBatches(id!, setSegmentsLoadedCount)
-        : getJobSegments(id!);
-    },
-    enabled: Boolean(id) && Boolean(jobQuery.data),
-  });
-  const revisionsQuery = useQuery({
-    queryKey: ["job", id, "revisions"],
-    queryFn: () => listJobRevisions(id!),
-    enabled: Boolean(id),
-    refetchInterval: (query) =>
-      sseActiveRevisionIdRef.current
-        ? false
-        : query.state.data?.some((revision) => revision.status === "pending" || revision.status === "running")
-          ? 2000
-          : false,
-  });
-  const pendingActionsQuery = useQuery({
-    queryKey: ["job", id, "pending-actions"],
-    queryFn: () => listJobPendingActions(id!),
-    enabled: Boolean(id),
-  });
-  const frequentTermsQuery = useQuery({
-    queryKey: ["job", id, "frequent-terms", frequentThreshold, frequentAiFilterEnabled],
-    queryFn: () => getFrequentTerms(id!, frequentThreshold, { aiFilter: frequentAiFilterEnabled }),
-    enabled: Boolean(id) && jobQuery.data?.status === "succeeded" && frequentPanelOpen,
-  });
-  const projectTermsQuery = useQuery({
-    queryKey: ["project", jobQuery.data?.projectId, "terms", "marks"],
-    queryFn: () => listProjectTerms(jobQuery.data!.projectId!, { enabled: true, size: 1000 }),
-    enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
-  });
-  const professionalDictionariesQuery = useQuery({
-    queryKey: ["dictionaries", "professional", "job"],
-    queryFn: () => listDictionaries({ scope: "global", kind: "professional" }),
-    enabled: jobQuery.data?.status === "succeeded",
-  });
-  const commonDictionariesQuery = useQuery({
-    queryKey: ["dictionaries", "common", "job"],
-    queryFn: () => listDictionaries({ scope: "global", kind: "common" }),
-    enabled: jobQuery.data?.status === "succeeded",
-  });
-  const projectDictionariesQuery = useQuery({
-    queryKey: ["project", jobQuery.data?.projectId, "dictionaries"],
-    queryFn: () => listProjectDictionaries(jobQuery.data!.projectId!),
-    enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
-  });
-  const referenceMaterialsQuery = useQuery({
-    queryKey: ["reference-materials", "job"],
-    queryFn: () => listReferenceMaterials(),
-    enabled: jobQuery.data?.status === "succeeded",
-  });
-  const projectReferencesQuery = useQuery({
-    queryKey: ["project", jobQuery.data?.projectId, "references"],
-    queryFn: () => listProjectReferences(jobQuery.data!.projectId!),
-    enabled: Boolean(jobQuery.data?.projectId) && jobQuery.data?.status === "succeeded",
-  });
-  const promptTemplatesQuery = useQuery({
-    queryKey: ["prompt-templates"],
-    queryFn: listPromptTemplates,
-    enabled: jobQuery.data?.status === "succeeded",
-  });
-  const llmProfilesQuery = useQuery({
-    queryKey: ["llm-profiles"],
-    queryFn: listLlmProfiles,
-    enabled: jobQuery.data?.status === "succeeded",
-  });
-  const obsidianConfigQuery = useQuery({
-    queryKey: ["obsidian-config"],
-    queryFn: getObsidianConfig,
-    enabled: jobQuery.data?.status === "succeeded",
-  });
 
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
   useEffect(() => {
