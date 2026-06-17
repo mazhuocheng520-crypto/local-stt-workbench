@@ -68,7 +68,9 @@ import {
 } from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
 import { ChapterStrip } from "../job/chapter-strip";
+import { ShortcutsDialog } from "../job/dialogs";
 import { FrequentTermEditDialog, FrequentTermsPanel, type FrequentTermEditPrompt, type FrequentTermOccurrence } from "../job/frequent-terms";
+import { JobHotwordSnapshotPanel } from "../job/hotword-snapshot-panel";
 import { ContinuousTranscriptView } from "../job/segment-views";
 import { WorkbenchSummaryCard } from "../job/summary-card";
 import { WaveformView } from "../job/waveform-view";
@@ -136,6 +138,8 @@ export function JobWorkspacePage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [activeStage, setActiveStage] = useState<WorkspaceStageId>("proofread");
   const [focusedSegmentId, setFocusedSegmentId] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [hotwordSnapshotOpen, setHotwordSnapshotOpen] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -702,6 +706,10 @@ export function JobWorkspacePage() {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => setActiveStage("precheck")}>热词/疑点核对</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setActiveStage("revision")}>整理上下文</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setHotwordSnapshotOpen((current) => !current)}>
+                  {hotwordSnapshotOpen ? "隐藏热词快照" : "查看热词快照"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>快捷键</DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link to={`/app/jobs/${id}/highlights`}>精华片段</Link>
                 </DropdownMenuItem>
@@ -710,6 +718,12 @@ export function JobWorkspacePage() {
           </div>
         </div>
       </header>
+
+      {hotwordSnapshotOpen ? (
+        <section className="border-b bg-muted/20 p-3">
+          <JobHotwordSnapshotPanel job={job} />
+        </section>
+      ) : null}
 
       <div className="grid min-h-[calc(100dvh-11rem)] grid-cols-1 xl:grid-cols-[240px_minmax(0,1fr)_320px]">
         <aside className="border-b bg-muted/20 p-3 xl:border-b-0 xl:border-r">
@@ -900,6 +914,7 @@ export function JobWorkspacePage() {
           onConfirm={() => applyRevisionMutation.mutate(applyRevisionConfirm.revision)}
         />
       ) : null}
+      {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
     </div>
   );
 }
