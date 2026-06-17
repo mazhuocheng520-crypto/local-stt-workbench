@@ -32,12 +32,15 @@ import { ExternalServiceDisclosure } from "@/components/external-service-disclos
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { QueryErrorState } from "@/components/query-error-state";
 import { RevisionEstimateDialog } from "@/components/revision-ui";
+import { SimpleConfirmDialog } from "@/components/shared-dialogs";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbarFrame, TextToolbarProvider } from "@/components/text-toolbar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   apiUrl,
+  applyRevision,
   batchReplaceJobTerm,
+  cancelRevision,
   confirmPendingTermsToDictionary,
   createFullRevision,
   estimateJobRevision,
@@ -146,6 +149,7 @@ export function JobWorkspacePage() {
   const [selectedRevisionMode, setSelectedRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [estimateOpen, setEstimateOpen] = useState(false);
+  const [applyRevisionConfirm, setApplyRevisionConfirm] = useState<{ revision: TranscriptRevision; changedCount: number } | null>(null);
   const [selectedLlmProfileId, setSelectedLlmProfileId] = useState("");
   const [selectedExportFormats, setSelectedExportFormats] = useState<TranscriptExportFormat[]>(["md"]);
   const [selectedExportOptions, setSelectedExportOptions] = useState<TranscriptExportOptions>(defaultExportOptions);
@@ -191,6 +195,18 @@ export function JobWorkspacePage() {
   );
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
   const selectedRevision = useMemo(() => findLatestContentRevision(revisions, selectedRevisionMode), [revisions, selectedRevisionMode]);
+  const selectedRevisionDiffItems = useMemo(
+    () => (selectedRevision ? getRevisionDiffItems(selectedRevision) : []),
+    [selectedRevision]
+  );
+  const selectedRevisionCanApply =
+    Boolean(selectedRevision) &&
+    (selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "polished") &&
+    selectedRevisionDiffItems.length > 0;
+  const selectedRevisionChangedCount = useMemo(
+    () => selectedRevisionDiffItems.filter((item) => item.originalText !== item.revisedText).length,
+    [selectedRevisionDiffItems]
+  );
   const doubtRevision = useMemo(() => revisions.find((revision) => revision.mode === "doubts") ?? null, [revisions]);
   const persistedPendingKeys = useMemo(
     () => (pendingActionsQuery.data?.items ?? []).map((item) => `${item.source}:${item.term}:${item.segmentId ?? ""}`),
@@ -348,6 +364,26 @@ export function JobWorkspacePage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "AI 整理创建失败")),
+  });
+
+  const applyRevisionMutation = useMutation({
+    mutationFn: (revision: TranscriptRevision) => applyRevision(revision.id),
+    onSuccess: async (result) => {
+      setApplyRevisionConfirm(null);
+      toast({ tone: "success", message: `已应用 ${result.applied} 条修订` });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "segments"] });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "应用修订失败")),
+  });
+
+  const cancelRevisionMutation = useMutation({
+    mutationFn: cancelRevision,
+    onSuccess: async () => {
+      toast({ tone: "info", message: "已取消 AI 整理" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "取消整理失败")),
   });
 
   const confirmPendingTermMutation = useMutation({
@@ -727,6 +763,11 @@ export function JobWorkspacePage() {
               revisionBusy
             }
             revisionStartTitle={precheckGateActive ? "先完成词组核对，再开始 AI 整理。" : undefined}
+            selectedRevisionCanApply={selectedRevisionCanApply}
+            selectedRevisionChangedCount={selectedRevisionChangedCount}
+            revisionApplyBusy={applyRevisionMutation.isPending}
+            revisionCancelBusy={cancelRevisionMutation.isPending}
+            revisionRetryBusy={retryFailedRevisionBatchesMutation.isPending}
             selectedRevision={selectedRevision}
             summaryRevision={summaryRevision}
             summaryResult={summaryResult}
@@ -767,6 +808,18 @@ export function JobWorkspacePage() {
             onStartRevision={(mode) => {
               setSelectedRevisionMode(mode);
               estimateMutation.mutate(mode);
+            }}
+            onApplyRevision={(revision) =>
+              setApplyRevisionConfirm({
+                revision,
+                changedCount: selectedRevisionChangedCount,
+              })
+            }
+            onCancelRevision={(revision) => cancelRevisionMutation.mutate(revision.id)}
+            onRetryRevision={(revision) => retryFailedRevisionBatchesMutation.mutate(revision.id)}
+            onRegenerateRevision={(revision) => {
+              setSelectedRevisionMode(revision.mode);
+              estimateMutation.mutate(revision.mode);
             }}
             onSavedSegment={(segment) => {
               queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
@@ -834,6 +887,17 @@ export function JobWorkspacePage() {
           busy={fullRevisionMutation.isPending}
           onCancel={() => setEstimateOpen(false)}
           onConfirm={() => fullRevisionMutation.mutate(pendingRevisionMode)}
+        />
+      ) : null}
+      {applyRevisionConfirm ? (
+        <SimpleConfirmDialog
+          title={`确认应用 ${applyRevisionConfirm.changedCount} 条修订?`}
+          description="会把整理稿内容写入原文分段，覆盖这些分段的当前文本（包括手工修改），操作不可撤销。建议先导出备份当前内容。"
+          busy={applyRevisionMutation.isPending}
+          busyLabel="应用中..."
+          confirmLabel="应用修订"
+          onCancel={() => setApplyRevisionConfirm(null)}
+          onConfirm={() => applyRevisionMutation.mutate(applyRevisionConfirm.revision)}
         />
       ) : null}
     </div>
@@ -906,6 +970,11 @@ function StageWorkspace({
   revisionEstimateBusy,
   revisionStartDisabled,
   revisionStartTitle,
+  selectedRevisionCanApply,
+  selectedRevisionChangedCount,
+  revisionApplyBusy,
+  revisionCancelBusy,
+  revisionRetryBusy,
   selectedRevision,
   summaryRevision,
   summaryResult,
@@ -938,6 +1007,10 @@ function StageWorkspace({
   onRevisionModeChange,
   onLlmProfileChange,
   onStartRevision,
+  onApplyRevision,
+  onCancelRevision,
+  onRetryRevision,
+  onRegenerateRevision,
   onSavedSegment,
   onJumpToSegment,
 }: {
@@ -968,6 +1041,11 @@ function StageWorkspace({
   revisionEstimateBusy: boolean;
   revisionStartDisabled: boolean;
   revisionStartTitle?: string;
+  selectedRevisionCanApply: boolean;
+  selectedRevisionChangedCount: number;
+  revisionApplyBusy: boolean;
+  revisionCancelBusy: boolean;
+  revisionRetryBusy: boolean;
   selectedRevision: TranscriptRevision | null;
   summaryRevision: TranscriptRevision | null;
   summaryResult: TranscriptSummaryResult | null;
@@ -1000,6 +1078,10 @@ function StageWorkspace({
   onRevisionModeChange: (mode: TranscriptRevisionMode) => void;
   onLlmProfileChange: (profileId: string) => void;
   onStartRevision: (mode: TranscriptRevisionMode) => void;
+  onApplyRevision: (revision: TranscriptRevision) => void;
+  onCancelRevision: (revision: TranscriptRevision) => void;
+  onRetryRevision: (revision: TranscriptRevision) => void;
+  onRegenerateRevision: (revision: TranscriptRevision) => void;
   onSavedSegment: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
 }) {
@@ -1122,6 +1204,17 @@ function StageWorkspace({
                 <Sparkles className="h-4 w-4" />
                 {revisionEstimateBusy ? "估算中..." : revisionBusy ? "整理中..." : "开始整理"}
               </Button>
+              {selectedRevision && selectedRevisionCanApply ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={revisionApplyBusy || selectedRevisionChangedCount === 0}
+                  onClick={() => onApplyRevision(selectedRevision)}
+                >
+                  {revisionApplyBusy ? "应用中..." : "应用修订"}
+                </Button>
+              ) : null}
               <ExternalServiceDisclosure kind="ai-revision" compact className="basis-full" />
             </div>
           </div>
@@ -1147,12 +1240,12 @@ function StageWorkspace({
                   revision={selectedRevision}
                   segments={segments}
                   loading={false}
-                  cancelBusy={false}
-                  onCancel={() => undefined}
-                  regenerateBusy={false}
-                  onRegenerate={() => undefined}
-                  retryFailedBusy={false}
-                  onRetryFailed={() => undefined}
+                  cancelBusy={revisionCancelBusy}
+                  onCancel={() => onCancelRevision(selectedRevision)}
+                  regenerateBusy={revisionEstimateBusy}
+                  onRegenerate={() => onRegenerateRevision(selectedRevision)}
+                  retryFailedBusy={revisionRetryBusy}
+                  onRetryFailed={() => onRetryRevision(selectedRevision)}
                   onJumpToSegment={(segmentId, startMs) => onJumpToSegment(segmentId, startMs)}
                   onHallucinationAction={() => undefined}
                 />
