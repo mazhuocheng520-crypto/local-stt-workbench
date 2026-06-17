@@ -8,7 +8,7 @@
 
 本轮没有原地重写旧 `JobPage`，而是按“并行新建 + 灰度切换”落地阶段工作区。原因很明确：旧工作台承载了转写校对、词组核对、AI 整理、导出、Obsidian、播放器等高风险能力，直接替换会把回归面放大；先用隐藏路由验证新范式，可以做到功能迁移可逆、旧版不受影响。
 
-当前 v2 已经从“静态新壳”推进到可操作灰度版：阶段轨道、共享数据层、词组核对、AI 整理费用确认、应用修订确认、导出同步、常驻播放器和移动端基础响应式均已接入。旧版仍保留为默认入口，因为热词快照、快捷键、整理上下文细粒度选择、单段整理等长尾能力还需要继续迁入后再切默认。
+当前 v2 已经从“静态新壳”推进到可操作灰度版：阶段轨道、共享数据层、词组核对、AI 整理费用确认、应用修订确认、导出同步、常驻播放器、热词快照、快捷键和移动端基础响应式均已接入。旧版仍保留为默认入口，因为整理上下文细粒度选择、单段整理、单个整理稿导出和手动纠错学习等长尾能力还需要继续迁入后再切默认。
 
 ## 新范式说明
 
@@ -41,9 +41,9 @@
 | Obsidian 同步与配置入口 | 阶段⑤ 导出同步 | 已迁入 |
 | 波形播放器/定位 | 底部播放器 | 已迁入 |
 | 失败诊断 | 页面级错误态 | 部分迁入；阶段内细粒度诊断仍需补齐 |
-| 热词快照 | 顶部“更多”后续迁入 | 未切入 v2，旧版保留 |
+| 热词快照 | 顶部“更多” | 已迁入，复用 `JobHotwordSnapshotPanel` |
 | 整理上下文选择 | 阶段③ 后续迁入 | 当前使用项目已关联上下文；细粒度选择器未迁入 |
-| 快捷键弹窗 | 顶部“更多”后续迁入 | 未切入 v2，旧版保留 |
+| 快捷键弹窗 | 顶部“更多” | 已迁入，复用 `ShortcutsDialog` |
 | 加载/错误/空态 | 页面和主要阶段 | 基础已迁入，细分阶段还需完善 |
 
 ## Before/After 量化
@@ -67,6 +67,7 @@
 - AI 费用确认：`artifacts/workbench-v2-round6-revision-confirm.png`
 - 应用修订确认：`artifacts/workbench-v2-round7-apply-confirm.png`
 - 移动端无溢出：`artifacts/workbench-v2-round8-mobile.png`
+- 更多菜单：`artifacts/workbench-v2-round9-more-menu.png`
 
 ## 验证结果
 
@@ -77,6 +78,7 @@
 - Playwright v2 AI 费用确认验证：通过，确认前不会创建整理任务
 - Playwright v2 应用修订验证：通过，确认前不会应用修订
 - Playwright v2 移动端验证：通过，390px 无横向溢出
+- Playwright v2 更多菜单验证：通过，热词快照和快捷键入口可用
 
 ## Commit 清单
 
@@ -87,10 +89,12 @@
 - `1fc47da feat: move precheck review into staged workspace`：阶段②迁入词组/疑点核对。
 - `8f57f4e feat: gate staged workspace revisions with cost confirmation`：阶段③迁入 AI 整理费用估算和确认。
 - `8d85730 feat: confirm applying revisions in staged workspace`：阶段③迁入应用修订二次确认。
+- `f145174 docs: document staged workbench rebuild status`：记录灰度态交付、映射、验证与风险。
+- `f4befe4 feat: expose hotword snapshot and shortcuts in staged workspace`：顶部更多菜单迁入热词快照与快捷键。
 
 ## 风险与下一步
 
 - v2 仍为隐藏入口，不建议立即切默认。
-- 单段整理、热词快照、快捷键、整理上下文选择器、单个整理稿导出还需要迁入。
+- 单段整理、整理上下文选择器、单个整理稿导出、手动纠错学习提示还需要迁入。
 - `project-list.tsx` 未触碰；原工作区首页未提交改动不属于本分支。
 - 没有不可逆产品决策；旧版仍保留，可随时回退。
