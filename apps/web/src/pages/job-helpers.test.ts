@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPrecheckGuidance,
+  buildWorkbenchPrecheckQueue,
   chunkPendingTermInputs,
   cleanChapterTitle,
   deriveWorkbenchProgress,
@@ -15,6 +16,27 @@ import {
   shouldScrollToRevisionResult,
 } from "./job-helpers";
 import type { PendingTermInput } from "./job/shared";
+
+function makeFrequentTerm(term: string, firstSegmentId: string, category: "proper_noun" | "domain_term") {
+  return {
+    term,
+    count: 1,
+    firstSegmentId,
+    firstSegmentIdx: 0,
+    category,
+    occurrences: [],
+  };
+}
+
+function makeDoubtItem(segmentId: string, term: string) {
+  return {
+    kind: "question",
+    segmentId,
+    originalText: term,
+    revisedText: term,
+    accepted: null,
+  } as const;
+}
 
 describe("job page helpers", () => {
   it("removes markdown heading markers from chapter titles", () => {
@@ -197,6 +219,27 @@ describe("job page helpers", () => {
 
     expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(progress.steps[1]?.action).toBe("none");
+  });
+
+  it("builds the shared precheck queue from frequent terms, doubts, and processed keys", () => {
+    const queue = buildWorkbenchPrecheckQueue({
+      frequentTerms: [
+        makeFrequentTerm("产品名", "11111111-1111-4111-8111-111111111111", "proper_noun"),
+        makeFrequentTerm("待核对词", "22222222-2222-4222-8222-222222222222", "domain_term"),
+        makeFrequentTerm("已处理词", "33333333-3333-4333-8333-333333333333", "domain_term"),
+      ],
+      doubtItems: [
+        makeDoubtItem("44444444-4444-4444-8444-444444444444", "疑点词"),
+        makeDoubtItem("55555555-5555-4555-8555-555555555555", "已忽略疑点"),
+      ],
+      persistedPendingKeys: ["frequent_term:已处理词:33333333-3333-4333-8333-333333333333"],
+      ignoredPendingKeys: ["doubt:已忽略疑点:55555555-5555-4555-8555-555555555555"],
+    });
+
+    expect(queue.visiblePrecheckTerms.map((term) => term.term)).toEqual(["待核对词"]);
+    expect(queue.autoConfirmableFrequentTerms.map((term) => term.term)).toEqual(["产品名"]);
+    expect(queue.visiblePrecheckDoubts.map((item) => item.revisedText)).toEqual(["疑点词"]);
+    expect(queue.pendingPrecheckCount).toBe(2);
   });
 
   it("derives staged workbench progress without making summary a required step", () => {

@@ -1,13 +1,15 @@
 import type {
+  FrequentTerm,
   TranscriptChapter,
   TranscriptJobStatus,
   TranscriptRevisionArticle,
+  TranscriptRevisionDiffItem,
   TranscriptRevisionMode,
   TranscriptRevisionStatus,
   TranscriptSegment,
   TranscriptSummaryResult,
 } from "@local-stt/shared";
-import type { PendingTermInput } from "./job/shared";
+import { getVisibleDoubtItems, type PendingTermInput } from "./job/shared";
 
 export const OVERVIEW_VISIBLE_THRESHOLD = 4;
 export const OVERVIEW_INITIAL_LIMIT = 2;
@@ -35,6 +37,37 @@ export type WorkbenchStageProgressItem = {
   action: WorkbenchStageAction;
   blockedReason: string | null;
 };
+
+export type WorkbenchPrecheckQueueInput = {
+  frequentTerms: FrequentTerm[];
+  doubtItems: TranscriptRevisionDiffItem[];
+  persistedPendingKeys: string[];
+  ignoredPendingKeys: string[];
+};
+
+export function buildWorkbenchPrecheckQueue(input: WorkbenchPrecheckQueueInput) {
+  const processedPendingKeySet = new Set([...input.persistedPendingKeys, ...input.ignoredPendingKeys]);
+  const processedPendingKeys = Array.from(processedPendingKeySet);
+  const visiblePrecheckTerms = input.frequentTerms.filter(
+    (term) => term.category !== "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  );
+  const autoConfirmableFrequentTerms = input.frequentTerms.filter(
+    (term) => term.category === "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  );
+  const visiblePrecheckDoubts = getVisibleDoubtItems(
+    input.doubtItems.filter((item) => item.kind === "question"),
+    processedPendingKeySet
+  );
+
+  return {
+    processedPendingKeySet,
+    processedPendingKeys,
+    visiblePrecheckTerms,
+    autoConfirmableFrequentTerms,
+    visiblePrecheckDoubts,
+    pendingPrecheckCount: visiblePrecheckTerms.length + visiblePrecheckDoubts.length,
+  };
+}
 
 export type WorkbenchExportAvailabilityInput = {
   formatCount: number;

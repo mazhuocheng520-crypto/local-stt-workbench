@@ -64,6 +64,7 @@ import {
 } from "./_shared";
 import {
   buildPrecheckGuidance,
+  buildWorkbenchPrecheckQueue,
   chunkPendingTermInputs,
   deriveWorkbenchProgress,
   emptyPendingTermConfirmResult,
@@ -116,7 +117,6 @@ import {
   revisionToMarkdown,
   revisionToPlainText,
   segmentText,
-  getVisibleDoubtItems,
   type PendingIgnoreInput,
   type PendingTermInput,
   buildInlineEditContext,
@@ -1267,26 +1267,22 @@ export function JobPage() {
     () => (pendingActionsQuery.data?.items ?? []).map((item) => pendingItemKey(item)),
     [pendingActionsQuery.data?.items]
   );
-  const processedPendingKeySet = useMemo(() => new Set([...persistedPendingKeys, ...ignoredPendingKeys]), [ignoredPendingKeys, persistedPendingKeys]);
-  const processedPendingKeys = useMemo(() => Array.from(processedPendingKeySet), [processedPendingKeySet]);
-  const visiblePrecheckTerms = useMemo(
-    () => frequentTerms.filter((term) => term.category !== "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
-    [frequentTerms, processedPendingKeySet]
-  );
-  const autoConfirmableFrequentTerms = useMemo(
-    () => frequentTerms.filter((term) => term.category === "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)),
-    [frequentTerms, processedPendingKeySet]
-  );
-  const visiblePrecheckDoubts = useMemo(
+  const precheckQueue = useMemo(
     () =>
-      doubtRevision
-        ? getVisibleDoubtItems(
-            getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question"),
-            processedPendingKeySet
-          )
-        : [],
-    [doubtRevision, processedPendingKeySet]
+      buildWorkbenchPrecheckQueue({
+        frequentTerms,
+        doubtItems: doubtRevision ? getRevisionDiffItems(doubtRevision) : [],
+        persistedPendingKeys,
+        ignoredPendingKeys,
+      }),
+    [doubtRevision, frequentTerms, ignoredPendingKeys, persistedPendingKeys]
   );
+  const {
+    processedPendingKeys,
+    visiblePrecheckTerms,
+    autoConfirmableFrequentTerms,
+    visiblePrecheckDoubts,
+  } = precheckQueue;
 
   useEffect(() => {
     if (!targetDictionaryId || autoConfirmableFrequentTerms.length === 0) {

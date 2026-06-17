@@ -28,7 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { apiUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
-import { deriveWorkbenchStageProgress, getWorkbenchExportAvailability } from "../job-helpers";
+import { buildWorkbenchPrecheckQueue, deriveWorkbenchStageProgress, getWorkbenchExportAvailability } from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
 import { ChapterStrip } from "../job/chapter-strip";
 import { ContinuousTranscriptView } from "../job/segment-views";
@@ -74,6 +74,7 @@ export function JobWorkspacePage() {
     jobQuery,
     segmentsQuery,
     revisionsQuery,
+    pendingActionsQuery,
     frequentTermsQuery,
     projectTermsQuery,
     obsidianConfigQuery,
@@ -96,8 +97,22 @@ export function JobWorkspacePage() {
   const summaryResult = (summaryRevision?.contentJson ?? summaryRevision?.resultJson ?? null) as TranscriptSummaryResult | null;
   const selectedRevision = useMemo(() => findLatestContentRevision(revisions), [revisions]);
   const doubtRevision = useMemo(() => revisions.find((revision) => revision.mode === "doubts") ?? null, [revisions]);
-  const pendingDoubtCount = doubtRevision ? getRevisionDiffItems(doubtRevision).filter((item) => item.kind === "question").length : 0;
-  const pendingFrequentCount = frequentTermsQuery.data?.items.filter((term) => term.category !== "proper_noun").length ?? 0;
+  const persistedPendingKeys = useMemo(
+    () => (pendingActionsQuery.data?.items ?? []).map((item) => `${item.source}:${item.term}:${item.segmentId ?? ""}`),
+    [pendingActionsQuery.data?.items]
+  );
+  const precheckQueue = useMemo(
+    () =>
+      buildWorkbenchPrecheckQueue({
+        frequentTerms: frequentTermsQuery.data?.items ?? [],
+        doubtItems: doubtRevision ? getRevisionDiffItems(doubtRevision) : [],
+        persistedPendingKeys,
+        ignoredPendingKeys: [],
+      }),
+    [doubtRevision, frequentTermsQuery.data?.items, persistedPendingKeys]
+  );
+  const pendingDoubtCount = precheckQueue.visiblePrecheckDoubts.length;
+  const pendingFrequentCount = precheckQueue.visiblePrecheckTerms.length;
   const editedCount = segments.filter((segment) => segment.edited).length;
   const markedCount = segments.filter((segment) => segment.isMarked).length;
   const contentRevisionCount = revisions.filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts").length;
