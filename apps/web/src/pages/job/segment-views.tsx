@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { ProjectTerm, TranscriptSegment } from "@local-stt/shared";
-import { AlertCircle, Loader2, MoreHorizontal, Star } from "lucide-react";
+import { AlertCircle, Loader2, MoreHorizontal, Sparkles, Star } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -253,6 +253,8 @@ export function ContinuousTranscriptView({
   projectTerms,
   onJump,
   onSaved,
+  onRevise,
+  revisingSegmentId,
 }: {
   segments: TranscriptSegment[];
   activeSegmentId: string | null;
@@ -260,6 +262,8 @@ export function ContinuousTranscriptView({
   projectTerms: ProjectTerm[];
   onJump: (ms: number) => void;
   onSaved: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
+  onRevise?: (segmentId: string) => void;
+  revisingSegmentId?: string | null;
 }) {
   const toolbar = useTextToolbar();
   return (
@@ -274,6 +278,8 @@ export function ContinuousTranscriptView({
             projectTerms={projectTerms}
             onJump={onJump}
             onSaved={onSaved}
+            onRevise={onRevise}
+            revisingSegmentId={revisingSegmentId ?? null}
           />
         ))}
       </article>
@@ -288,6 +294,8 @@ function ContinuousSegmentChunk({
   projectTerms,
   onJump,
   onSaved,
+  onRevise,
+  revisingSegmentId,
 }: {
   segment: TranscriptSegment;
   active: boolean;
@@ -295,6 +303,8 @@ function ContinuousSegmentChunk({
   projectTerms: ProjectTerm[];
   onJump: (ms: number) => void;
   onSaved: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
+  onRevise?: (segmentId: string) => void;
+  revisingSegmentId: string | null;
 }) {
   const text = segmentText(segment);
   const spanRef = useRef<HTMLSpanElement | null>(null);
@@ -321,7 +331,10 @@ function ContinuousSegmentChunk({
     insertPlainTextAtSelection(normalizeEditableText(event.clipboardData.getData("text/plain")));
   };
 
+  const revising = revisingSegmentId === segment.id;
+
   return (
+    <>
     <span
       ref={spanRef}
       contentEditable
@@ -344,6 +357,25 @@ function ContinuousSegmentChunk({
     >
       {projectTerms.length > 0 ? renderProjectTermMarks(text, projectTerms) : text}
     </span>
+    {onRevise ? (
+      <IfMode mode="standard">
+        <button
+          type="button"
+          className="mx-0.5 inline-flex h-6 w-6 items-center justify-center rounded border align-baseline text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          title={revising ? "AI 校对中..." : "AI 校对此段"}
+          aria-label={`AI 校对第 ${segment.idx + 1} 段`}
+          disabled={revising}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRevise(segment.id);
+          }}
+        >
+          {revising ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+        </button>
+      </IfMode>
+    ) : null}
+    </>
   );
 }
 

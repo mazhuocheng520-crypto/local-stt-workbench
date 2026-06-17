@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   Dictionary,
   FrequentTerm,
+  ReferenceMaterial,
   TranscriptRevision,
   TranscriptRevisionDiffItem,
   TranscriptRevisionMode,
@@ -15,6 +16,7 @@ import {
   BookOpenCheck,
   CheckCircle2,
   ChevronRight,
+  Clipboard,
   Download,
   FileCheck2,
   FileText,
@@ -43,17 +45,21 @@ import {
   cancelRevision,
   confirmPendingTermsToDictionary,
   createFullRevision,
+  createSegmentRevision,
   estimateJobRevision,
   exportJobFile,
   recordPendingAction,
   retryFailedRevisionBatches,
+  setProjectDictionaries,
+  setProjectReferences,
   syncJobToObsidian,
   updateSegment,
   type TranscriptExportFormat,
   type TranscriptExportOptions,
 } from "@/lib/api";
 import { triggerBrowserDownload } from "@/lib/download";
-import { toErrorToast } from "@/lib/error-messages";
+import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
@@ -68,9 +74,10 @@ import {
 } from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
 import { ChapterStrip } from "../job/chapter-strip";
-import { ShortcutsDialog } from "../job/dialogs";
+import { SegmentRevisionModeDialog, ShortcutsDialog } from "../job/dialogs";
 import { FrequentTermEditDialog, FrequentTermsPanel, type FrequentTermEditPrompt, type FrequentTermOccurrence } from "../job/frequent-terms";
 import { JobHotwordSnapshotPanel } from "../job/hotword-snapshot-panel";
+import { RevisionContextSelector, type RevisionContextSelection } from "../job/revision-context-selector";
 import { ContinuousTranscriptView } from "../job/segment-views";
 import { WorkbenchSummaryCard } from "../job/summary-card";
 import { WaveformView } from "../job/waveform-view";
@@ -85,6 +92,7 @@ import {
   isRevisionArticleDiff,
   type PendingIgnoreInput,
   type PendingTermInput,
+  revisionToMarkdown,
   revisionToPlainText,
   segmentText,
 } from "../job/shared";
@@ -131,11 +139,32 @@ const defaultExportOptions: TranscriptExportOptions = {
   includeTimestamps: true,
 };
 
+type CorrectionLearningPrompt = {
+  from: string;
+  to: string;
+  remainingCount: number;
+  sampleSegmentId: string;
+};
+
+type CorrectionLearningStat = {
+  count: number;
+  prompted: boolean;
+};
+
+type StageFailure = {
+  title: string;
+  description: string;
+  error: unknown;
+  isRetrying?: boolean;
+  onRetry: () => void;
+};
+
 export function JobWorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const correctionStatsRef = useRef(new Map<string, CorrectionLearningStat>());
   const [activeStage, setActiveStage] = useState<WorkspaceStageId>("proofread");
   const [focusedSegmentId, setFocusedSegmentId] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -153,8 +182,12 @@ export function JobWorkspacePage() {
   const [selectedRevisionMode, setSelectedRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [pendingRevisionMode, setPendingRevisionMode] = useState<TranscriptRevisionMode>("polished");
   const [estimateOpen, setEstimateOpen] = useState(false);
+  const [segmentRevisionTarget, setSegmentRevisionTarget] = useState<string | null>(null);
+  const [correctionPrompt, setCorrectionPrompt] = useState<CorrectionLearningPrompt | null>(null);
   const [applyRevisionConfirm, setApplyRevisionConfirm] = useState<{ revision: TranscriptRevision; changedCount: number } | null>(null);
   const [selectedLlmProfileId, setSelectedLlmProfileId] = useState("");
+  const [selectedReferenceDictionaryIds, setSelectedReferenceDictionaryIds] = useState<string[]>([]);
+  const [selectedReferenceMaterialIds, setSelectedReferenceMaterialIds] = useState<string[]>([]);
   const [selectedExportFormats, setSelectedExportFormats] = useState<TranscriptExportFormat[]>(["md"]);
   const [selectedExportOptions, setSelectedExportOptions] = useState<TranscriptExportOptions>(defaultExportOptions);
 
@@ -168,6 +201,7 @@ export function JobWorkspacePage() {
     professionalDictionariesQuery,
     commonDictionariesQuery,
     projectDictionariesQuery,
+    referenceMaterialsQuery,
     projectReferencesQuery,
     llmProfilesQuery,
     obsidianConfigQuery,
@@ -191,6 +225,12 @@ export function JobWorkspacePage() {
     ],
     [commonDictionariesQuery.data, professionalDictionariesQuery.data, projectDictionariesQuery.data]
   );
+  const availableReferenceDictionaries = useMemo(
+    () => mergeById([...(professionalDictionariesQuery.data ?? []), ...(projectDictionariesQuery.data ?? [])]),
+    [professionalDictionariesQuery.data, projectDictionariesQuery.data]
+  );
+  const availableCommonDictionaries = useMemo(() => commonDictionariesQuery.data ?? [], [commonDictionariesQuery.data]);
+  const availableReferenceMaterials = useMemo(() => referenceMaterialsQuery.data ?? [], [referenceMaterialsQuery.data]);
   const effectiveTargetDictionaryId = targetDictionaryId || dictionaries[0]?.id || "";
   const llmProfiles = llmProfilesQuery.data ?? [];
   const summaryRevision = useMemo(
@@ -205,7 +245,7 @@ export function JobWorkspacePage() {
   );
   const selectedRevisionCanApply =
     Boolean(selectedRevision) &&
-    (selectedRevision?.mode === "verbatim" || selectedRevision?.mode === "polished") &&
+    Boolean(selectedRevision && canApplyRevisionMode(selectedRevision.mode)) &&
     selectedRevisionDiffItems.length > 0;
   const selectedRevisionChangedCount = useMemo(
     () => selectedRevisionDiffItems.filter((item) => item.originalText !== item.revisedText).length,
@@ -263,6 +303,69 @@ export function JobWorkspacePage() {
     exportAvailable: exportAvailability.canExport,
   });
   const stageProgressById = useMemo(() => new Map(stageProgress.stages.map((stage) => [stage.id, stage])), [stageProgress.stages]);
+  const stageFailures: Record<WorkspaceStageId, StageFailure | null> = {
+      proofread: segmentsQuery.isError
+        ? {
+            title: "转写分段加载失败",
+            description: "原文校对阶段需要先拿到分段文本。可复制诊断后重试，或回项目页检查任务状态。",
+            error: segmentsQuery.error,
+            isRetrying: segmentsQuery.isFetching,
+            onRetry: () => void segmentsQuery.refetch(),
+          }
+        : null,
+      precheck: revisionsQuery.isError
+        ? {
+            title: "词组核对依赖加载失败",
+            description: "无法读取疑点整理稿，请重试 revisions 查询。",
+            error: revisionsQuery.error,
+            isRetrying: revisionsQuery.isFetching,
+            onRetry: () => void revisionsQuery.refetch(),
+          }
+        : frequentTermsQuery.isError
+          ? {
+              title: "高频词列表加载失败",
+              description: "词组核对阶段无法读取高频词和候选词组。",
+              error: frequentTermsQuery.error,
+              isRetrying: frequentTermsQuery.isFetching,
+              onRetry: () => void frequentTermsQuery.refetch(),
+            }
+          : pendingActionsQuery.isError
+            ? {
+                title: "待确认记录加载失败",
+                description: "无法读取已确认/已忽略记录，可能导致核对队列重复显示。",
+                error: pendingActionsQuery.error,
+                isRetrying: pendingActionsQuery.isFetching,
+                onRetry: () => void pendingActionsQuery.refetch(),
+              }
+            : null,
+      revision: revisionsQuery.isError
+        ? {
+            title: "AI 整理稿加载失败",
+            description: "无法读取整理版本历史，请重试后再开始或查看整理结果。",
+            error: revisionsQuery.error,
+            isRetrying: revisionsQuery.isFetching,
+            onRetry: () => void revisionsQuery.refetch(),
+          }
+        : null,
+      summary: revisionsQuery.isError
+        ? {
+            title: "成品总结加载失败",
+            description: "总结、章节和行动建议来自整理结果，当前无法读取。",
+            error: revisionsQuery.error,
+            isRetrying: revisionsQuery.isFetching,
+            onRetry: () => void revisionsQuery.refetch(),
+          }
+        : null,
+      export: obsidianConfigQuery.isError
+        ? {
+            title: "导出同步配置加载失败",
+            description: "导出仍会保留前端空结果拦截，但 Obsidian 配置状态无法确认。",
+            error: obsidianConfigQuery.error,
+            isRetrying: obsidianConfigQuery.isFetching,
+            onRetry: () => void obsidianConfigQuery.refetch(),
+          }
+        : null,
+  };
   const activeSegment = useMemo(
     () => segments.find((segment) => segment.id === focusedSegmentId) ?? findClosestSegmentByMs(segments, currentTimeMs),
     [currentTimeMs, focusedSegmentId, segments]
@@ -270,9 +373,20 @@ export function JobWorkspacePage() {
   const chapters = summaryResult?.chapters ?? jobQuery.data?.chapters ?? [];
   const projectDictionaryIds = useMemo(() => (projectDictionariesQuery.data ?? []).map((item) => item.id), [projectDictionariesQuery.data]);
   const projectReferenceIds = useMemo(() => (projectReferencesQuery.data ?? []).map((item) => item.id), [projectReferencesQuery.data]);
+  useEffect(() => {
+    setIgnoredPendingKeys([]);
+    correctionStatsRef.current = id ? readCorrectionStats(id) : new Map<string, CorrectionLearningStat>();
+    setCorrectionPrompt(null);
+  }, [id]);
+  useEffect(() => {
+    setSelectedReferenceDictionaryIds(projectDictionaryIds);
+  }, [projectDictionaryIds]);
+  useEffect(() => {
+    setSelectedReferenceMaterialIds(projectReferenceIds);
+  }, [projectReferenceIds]);
   const revisionContext = useMemo(
-    () => ({ dictionaryIds: projectDictionaryIds, referenceIds: projectReferenceIds }),
-    [projectDictionaryIds, projectReferenceIds]
+    (): RevisionContextSelection => ({ dictionaryIds: selectedReferenceDictionaryIds, referenceIds: selectedReferenceMaterialIds }),
+    [selectedReferenceDictionaryIds, selectedReferenceMaterialIds]
   );
 
   const seekToMs = useCallback((ms: number) => {
@@ -323,8 +437,8 @@ export function JobWorkspacePage() {
   const precheckRevisionMutation = useMutation({
     mutationFn: () =>
       createFullRevision(id!, "doubts", undefined, null, {
-        dictionaryIds: projectDictionaryIds,
-        referenceIds: projectReferenceIds,
+        dictionaryIds: selectedReferenceDictionaryIds,
+        referenceIds: selectedReferenceMaterialIds,
       }),
     onMutate: () => toast({ tone: "info", message: "正在生成前置词组核对，请稍等。" }),
     onSuccess: async () => {
@@ -368,6 +482,19 @@ export function JobWorkspacePage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
     },
     onError: (error) => toast(toErrorToast(error, "AI 整理创建失败")),
+  });
+
+  const segmentRevisionMutation = useMutation({
+    mutationFn: (input: { segmentId: string; mode: Exclude<TranscriptRevisionMode, "summary">; profileId?: string | null }) =>
+      createSegmentRevision(input.segmentId, input.mode, input.profileId),
+    onMutate: () => toast({ tone: "info", message: "正在整理这一段，通常 10 秒内完成。" }),
+    onSuccess: async () => {
+      setSegmentRevisionTarget(null);
+      setActiveStage("revision");
+      toast({ tone: "info", message: "单段整理已开始，完成后会自动出现在整理稿区域。" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "单段整理失败")),
   });
 
   const applyRevisionMutation = useMutation({
@@ -431,6 +558,121 @@ export function JobWorkspacePage() {
       await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
     },
     [confirmPendingTerms, id, queryClient, toast, updateSegmentCaches]
+  );
+
+  const projectDictionarySelectionMutation = useMutation({
+    mutationFn: (dictionaryIds: string[]) => {
+      if (!jobQuery.data?.projectId) {
+        throw new Error("找不到当前项目");
+      }
+      return setProjectDictionaries(jobQuery.data.projectId, dictionaryIds);
+    },
+    onSuccess: async (items) => {
+      setSelectedReferenceDictionaryIds(items.map((item) => item.id));
+      await queryClient.invalidateQueries({ queryKey: ["project", jobQuery.data?.projectId, "dictionaries"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "保存参考词库失败")),
+  });
+
+  const projectReferenceSelectionMutation = useMutation({
+    mutationFn: (referenceIds: string[]) => {
+      if (!jobQuery.data?.projectId) {
+        throw new Error("找不到当前项目");
+      }
+      return setProjectReferences(jobQuery.data.projectId, referenceIds);
+    },
+    onSuccess: async (items) => {
+      setSelectedReferenceMaterialIds(items.map((item) => item.id));
+      await queryClient.invalidateQueries({ queryKey: ["project", jobQuery.data?.projectId, "references"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "保存参考资料失败")),
+  });
+
+  const correctionLearningMutation = useMutation({
+    mutationFn: async (prompt: CorrectionLearningPrompt) => {
+      if (!id) {
+        throw new Error("找不到当前任务");
+      }
+
+      let dictionaryResult: PendingTermConfirmResult | null = null;
+      let dictionaryError: unknown = null;
+      if (effectiveTargetDictionaryId) {
+        try {
+          dictionaryResult = await confirmPendingTerms([
+            {
+              term: prompt.from,
+              dictionaryTerm: prompt.to,
+              replacement: { from: prompt.from, to: prompt.to },
+              dictionaryId: effectiveTargetDictionaryId,
+              segmentId: prompt.sampleSegmentId,
+              source: "frequent_term",
+            },
+          ]);
+        } catch (error) {
+          dictionaryError = error;
+        }
+      }
+
+      const replaceResult = await batchReplaceJobTerm(id, prompt.from, prompt.to);
+      return { dictionaryError, dictionaryResult, replaceResult };
+    },
+    onSuccess: async ({ dictionaryError, dictionaryResult, replaceResult }) => {
+      if (dictionaryResult?.updatedSegments?.length) {
+        updateSegmentCaches(dictionaryResult.updatedSegments);
+      }
+      updateSegmentCaches(replaceResult.segments);
+      setCorrectionPrompt(null);
+
+      const updatedCount = replaceResult.updatedCount + (dictionaryResult?.updatedSegments?.length ?? 0);
+      toast({
+        tone: "success",
+        message: dictionaryResult ? `已全部替换 ${updatedCount} 段，并已确认入库` : `已全部替换 ${updatedCount} 段`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
+      if (dictionaryResult) {
+        await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+      }
+      if (dictionaryError) {
+        toast(toErrorToast(dictionaryError, "替换已完成，入库失败"));
+      }
+    },
+    onError: (error) => toast(toErrorToast(error, "全部替换失败")),
+  });
+
+  const handleSegmentSaved = useCallback(
+    (updated: TranscriptSegment, beforeText?: string, afterText?: string) => {
+      updateSegmentCache(updated);
+      const shouldUseFrequentTermReplacement = Boolean(activeFrequentTerm && beforeText?.includes(activeFrequentTerm.term));
+
+      if (beforeText && afterText && !shouldUseFrequentTermReplacement && !correctionPrompt) {
+        const correctionPair = inferManualCorrectionPair(beforeText, afterText);
+        if (correctionPair) {
+          const key = correctionPairKey(correctionPair);
+          const currentStat = correctionStatsRef.current.get(key) ?? { count: 0, prompted: false };
+          const nextStat = { ...currentStat, count: currentStat.count + 1 };
+
+          if (nextStat.count >= 2 && !nextStat.prompted) {
+            const remaining = getRemainingCorrectionOccurrences(segments, correctionPair.from, updated.id);
+            if (remaining.remainingCount > 0 && remaining.sampleSegmentId) {
+              nextStat.prompted = true;
+              setCorrectionPrompt({
+                from: correctionPair.from,
+                to: correctionPair.to,
+                remainingCount: remaining.remainingCount,
+                sampleSegmentId: remaining.sampleSegmentId,
+              });
+            }
+          }
+
+          correctionStatsRef.current.set(key, nextStat);
+          if (id) {
+            writeCorrectionStats(id, correctionStatsRef.current);
+          }
+        }
+      }
+    },
+    [activeFrequentTerm, correctionPrompt, id, segments, updateSegmentCache]
   );
 
   const termReplaceMutation = useMutation({
@@ -744,6 +986,7 @@ export function JobWorkspacePage() {
         <main className="min-w-0 overflow-hidden">
           <StageWorkspace
             stage={activeStage}
+            stageFailure={stageFailures[activeStage]}
             segments={segments}
             projectTerms={projectTermMarks}
             frequentTerms={frequentTermsQuery.data?.items ?? []}
@@ -766,7 +1009,13 @@ export function JobWorkspacePage() {
             selectedRevisionMode={selectedRevisionMode}
             llmProfiles={llmProfiles}
             selectedLlmProfileId={selectedLlmProfileId}
-            revisionBusy={revisionBusy || fullRevisionMutation.isPending}
+            referenceDictionaries={availableReferenceDictionaries}
+            commonDictionaries={availableCommonDictionaries}
+            referenceMaterials={availableReferenceMaterials}
+            selectedReferenceDictionaryIds={selectedReferenceDictionaryIds}
+            selectedReferenceMaterialIds={selectedReferenceMaterialIds}
+            contextSaving={projectDictionarySelectionMutation.isPending || projectReferenceSelectionMutation.isPending}
+            revisionBusy={revisionBusy || fullRevisionMutation.isPending || segmentRevisionMutation.isPending}
             revisionEstimateBusy={estimateMutation.isPending}
             revisionStartDisabled={
               job.status !== "succeeded" ||
@@ -782,6 +1031,7 @@ export function JobWorkspacePage() {
             revisionApplyBusy={applyRevisionMutation.isPending}
             revisionCancelBusy={cancelRevisionMutation.isPending}
             revisionRetryBusy={retryFailedRevisionBatchesMutation.isPending}
+            revisingSegmentId={segmentRevisionMutation.isPending ? segmentRevisionMutation.variables?.segmentId ?? null : null}
             selectedRevision={selectedRevision}
             summaryRevision={summaryRevision}
             summaryResult={summaryResult}
@@ -819,6 +1069,27 @@ export function JobWorkspacePage() {
             onJumpToPendingSegment={jumpToPendingSegment}
             onRevisionModeChange={setSelectedRevisionMode}
             onLlmProfileChange={setSelectedLlmProfileId}
+            onToggleReferenceDictionary={(dictionaryId) => {
+              const next = selectedReferenceDictionaryIds.includes(dictionaryId)
+                ? selectedReferenceDictionaryIds.filter((item) => item !== dictionaryId)
+                : [...selectedReferenceDictionaryIds, dictionaryId];
+              setSelectedReferenceDictionaryIds(next);
+              projectDictionarySelectionMutation.mutate(next);
+            }}
+            onToggleReferenceMaterial={(referenceId) => {
+              const next = selectedReferenceMaterialIds.includes(referenceId)
+                ? selectedReferenceMaterialIds.filter((item) => item !== referenceId)
+                : [...selectedReferenceMaterialIds, referenceId];
+              setSelectedReferenceMaterialIds(next);
+              projectReferenceSelectionMutation.mutate(next);
+            }}
+            onRefreshRevisionContext={() => {
+              void professionalDictionariesQuery.refetch();
+              void commonDictionariesQuery.refetch();
+              void projectDictionariesQuery.refetch();
+              void referenceMaterialsQuery.refetch();
+              void projectReferencesQuery.refetch();
+            }}
             onStartRevision={(mode) => {
               setSelectedRevisionMode(mode);
               estimateMutation.mutate(mode);
@@ -835,11 +1106,14 @@ export function JobWorkspacePage() {
               setSelectedRevisionMode(revision.mode);
               estimateMutation.mutate(revision.mode);
             }}
-            onSavedSegment={(segment) => {
-              queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
-                current?.map((item) => (item.id === segment.id ? segment : item)) ?? current
+            onExportRevisionDraft={(revision) => {
+              triggerBrowserDownload(
+                new Blob([revisionToMarkdown(revision)], { type: "text/markdown;charset=utf-8" }),
+                `${sanitizeFilename(job.mediaName ?? "AI整理稿")}-${formatRevisionModeName(revision.mode)}.md`
               );
             }}
+            onReviseSegment={(segmentId) => setSegmentRevisionTarget(segmentId)}
+            onSavedSegment={handleSegmentSaved}
             onJumpToSegment={jumpToSegment}
           />
         </main>
@@ -914,6 +1188,35 @@ export function JobWorkspacePage() {
           onConfirm={() => applyRevisionMutation.mutate(applyRevisionConfirm.revision)}
         />
       ) : null}
+      {correctionPrompt ? (
+        <div className="fixed inset-x-3 bottom-28 z-50 mx-auto max-w-3xl rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-lg">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <p>
+              检测到你把“{correctionPrompt.from}”改成“{correctionPrompt.to}”已 2 次，剩余 {correctionPrompt.remainingCount} 处相同文本，是否全部替换？
+            </p>
+            <div className="flex shrink-0 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={correctionLearningMutation.isPending}
+                onClick={() => correctionLearningMutation.mutate(correctionPrompt)}
+              >
+                {correctionLearningMutation.isPending ? "正在替换..." : "全部替换"}
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={correctionLearningMutation.isPending} onClick={() => setCorrectionPrompt(null)}>
+                忽略
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {segmentRevisionTarget ? (
+        <SegmentRevisionModeDialog
+          busy={segmentRevisionMutation.isPending}
+          onClose={() => setSegmentRevisionTarget(null)}
+          onSelect={(mode) => segmentRevisionMutation.mutate({ segmentId: segmentRevisionTarget, mode, profileId: selectedLlmProfileId || null })}
+        />
+      ) : null}
       {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
     </div>
   );
@@ -959,6 +1262,7 @@ function StageRailButton({
 
 function StageWorkspace({
   stage,
+  stageFailure,
   segments,
   projectTerms,
   frequentTerms,
@@ -981,6 +1285,12 @@ function StageWorkspace({
   selectedRevisionMode,
   llmProfiles,
   selectedLlmProfileId,
+  referenceDictionaries,
+  commonDictionaries,
+  referenceMaterials,
+  selectedReferenceDictionaryIds,
+  selectedReferenceMaterialIds,
+  contextSaving,
   revisionBusy,
   revisionEstimateBusy,
   revisionStartDisabled,
@@ -990,6 +1300,7 @@ function StageWorkspace({
   revisionApplyBusy,
   revisionCancelBusy,
   revisionRetryBusy,
+  revisingSegmentId,
   selectedRevision,
   summaryRevision,
   summaryResult,
@@ -1021,15 +1332,21 @@ function StageWorkspace({
   onJumpToPendingSegment,
   onRevisionModeChange,
   onLlmProfileChange,
+  onToggleReferenceDictionary,
+  onToggleReferenceMaterial,
+  onRefreshRevisionContext,
   onStartRevision,
   onApplyRevision,
   onCancelRevision,
   onRetryRevision,
   onRegenerateRevision,
+  onExportRevisionDraft,
+  onReviseSegment,
   onSavedSegment,
   onJumpToSegment,
 }: {
   stage: WorkspaceStageId;
+  stageFailure: StageFailure | null;
   segments: TranscriptSegment[];
   projectTerms: NonNullable<ReturnType<typeof useJobWorkspaceData>["projectTermsQuery"]["data"]>["items"];
   frequentTerms: FrequentTerm[];
@@ -1052,6 +1369,12 @@ function StageWorkspace({
   selectedRevisionMode: TranscriptRevisionMode;
   llmProfiles: NonNullable<ReturnType<typeof useJobWorkspaceData>["llmProfilesQuery"]["data"]>;
   selectedLlmProfileId: string;
+  referenceDictionaries: Dictionary[];
+  commonDictionaries: Dictionary[];
+  referenceMaterials: ReferenceMaterial[];
+  selectedReferenceDictionaryIds: string[];
+  selectedReferenceMaterialIds: string[];
+  contextSaving: boolean;
   revisionBusy: boolean;
   revisionEstimateBusy: boolean;
   revisionStartDisabled: boolean;
@@ -1061,6 +1384,7 @@ function StageWorkspace({
   revisionApplyBusy: boolean;
   revisionCancelBusy: boolean;
   revisionRetryBusy: boolean;
+  revisingSegmentId: string | null;
   selectedRevision: TranscriptRevision | null;
   summaryRevision: TranscriptRevision | null;
   summaryResult: TranscriptSummaryResult | null;
@@ -1092,14 +1416,23 @@ function StageWorkspace({
   onJumpToPendingSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
   onRevisionModeChange: (mode: TranscriptRevisionMode) => void;
   onLlmProfileChange: (profileId: string) => void;
+  onToggleReferenceDictionary: (dictionaryId: string) => void;
+  onToggleReferenceMaterial: (referenceId: string) => void;
+  onRefreshRevisionContext: () => void;
   onStartRevision: (mode: TranscriptRevisionMode) => void;
   onApplyRevision: (revision: TranscriptRevision) => void;
   onCancelRevision: (revision: TranscriptRevision) => void;
   onRetryRevision: (revision: TranscriptRevision) => void;
   onRegenerateRevision: (revision: TranscriptRevision) => void;
+  onExportRevisionDraft: (revision: TranscriptRevision) => void;
+  onReviseSegment: (segmentId: string) => void;
   onSavedSegment: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
 }) {
+  if (stageFailure) {
+    return <StageFailureState stage={stage} failure={stageFailure} />;
+  }
+
   if (stage === "proofread") {
     return (
       <TextToolbarProvider>
@@ -1116,6 +1449,8 @@ function StageWorkspace({
               }
             }}
             onSaved={onSavedSegment}
+            onRevise={onReviseSegment}
+            revisingSegmentId={revisingSegmentId}
           />
         </TextToolbarFrame>
       </TextToolbarProvider>
@@ -1209,6 +1544,17 @@ function StageWorkspace({
                   ))}
                 </select>
               </label>
+              <RevisionContextSelector
+                dictionaries={referenceDictionaries}
+                commonDictionaries={commonDictionaries}
+                references={referenceMaterials}
+                selectedDictionaryIds={selectedReferenceDictionaryIds}
+                selectedReferenceIds={selectedReferenceMaterialIds}
+                saving={contextSaving}
+                onToggleDictionary={onToggleReferenceDictionary}
+                onToggleReference={onToggleReferenceMaterial}
+                onRefresh={onRefreshRevisionContext}
+              />
               <Button
                 type="button"
                 size="sm"
@@ -1230,6 +1576,12 @@ function StageWorkspace({
                   {revisionApplyBusy ? "应用中..." : "应用修订"}
                 </Button>
               ) : null}
+              {selectedRevision?.status === "succeeded" ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => onExportRevisionDraft(selectedRevision)}>
+                  <Download className="h-4 w-4" />
+                  导出此整理稿
+                </Button>
+              ) : null}
               <ExternalServiceDisclosure kind="ai-revision" compact className="basis-full" />
             </div>
           </div>
@@ -1247,6 +1599,8 @@ function StageWorkspace({
                   }
                 }}
                 onSaved={onSavedSegment}
+                onRevise={onReviseSegment}
+                revisingSegmentId={revisingSegmentId}
               />
             </div>
             <div className="min-h-[520px] overflow-auto">
@@ -1476,6 +1830,44 @@ function PrimaryStageButton({
   );
 }
 
+function StageFailureState({ stage, failure }: { stage: WorkspaceStageId; failure: StageFailure }) {
+  const message = toUserErrorMessage(failure.error, failure.description);
+  const diagnostic = JSON.stringify(
+    {
+      stage,
+      title: failure.title,
+      message,
+      description: failure.description,
+      error: failure.error instanceof Error ? { name: failure.error.name, message: failure.error.message, stack: failure.error.stack } : failure.error,
+      capturedAt: new Date().toISOString(),
+    },
+    null,
+    2
+  );
+
+  return (
+    <StagePanel title={failure.title} description={failure.description}>
+      <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm">
+        <p className="break-words leading-6 text-muted-foreground">{message}</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={failure.isRetrying} onClick={failure.onRetry}>
+            {failure.isRetrying ? "重试中..." : "重试"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void navigator.clipboard?.writeText(diagnostic)}
+          >
+            <Clipboard className="h-4 w-4" />
+            复制诊断
+          </Button>
+        </div>
+      </div>
+    </StagePanel>
+  );
+}
+
 function StagePanel({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (
     <section className="space-y-4 p-4">
@@ -1516,6 +1908,10 @@ function findLatestContentRevision(revisions: TranscriptRevision[], preferredMod
   return sorted.find((revision) => revision.mode === preferredMode) ?? sorted[0] ?? null;
 }
 
+function canApplyRevisionMode(mode: TranscriptRevisionMode) {
+  return mode === "verbatim" || mode === "polished" || (mode as string) === "fluent";
+}
+
 function pendingItemKey(item: { source: "frequent_term" | "doubt"; term?: string; segmentId?: string }) {
   return `${item.source}:${item.term ?? ""}:${item.segmentId ?? ""}`;
 }
@@ -1551,6 +1947,132 @@ function resolveReplacementRange(current: string, term: string, start: number, e
     return null;
   }
   return { start: relocatedStart, end: relocatedStart + term.length };
+}
+
+function inferManualCorrectionPair(beforeText: string, afterText: string) {
+  if (beforeText === afterText) {
+    return null;
+  }
+
+  const beforeChars = Array.from(beforeText);
+  const afterChars = Array.from(afterText);
+  let prefixLength = 0;
+  while (
+    prefixLength < beforeChars.length &&
+    prefixLength < afterChars.length &&
+    beforeChars[prefixLength] === afterChars[prefixLength]
+  ) {
+    prefixLength += 1;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < beforeChars.length - prefixLength &&
+    suffixLength < afterChars.length - prefixLength &&
+    beforeChars[beforeChars.length - 1 - suffixLength] === afterChars[afterChars.length - 1 - suffixLength]
+  ) {
+    suffixLength += 1;
+  }
+
+  const from = beforeChars.slice(prefixLength, beforeChars.length - suffixLength).join("");
+  const to = afterChars.slice(prefixLength, afterChars.length - suffixLength).join("");
+  if (from.trim() !== from || to.trim() !== to || !isLearnableCorrectionTerm(from) || !isLearnableCorrectionTerm(to)) {
+    return null;
+  }
+
+  return { from, to };
+}
+
+function isLearnableCorrectionTerm(value: string) {
+  const length = Array.from(value).length;
+  return length >= 1 && length <= 10 && !/[\r\n]/.test(value) && !/^[\p{P}\p{S}\s]+$/u.test(value);
+}
+
+function correctionPairKey(pair: { from: string; to: string }) {
+  return JSON.stringify([pair.from, pair.to]);
+}
+
+function correctionStatsStorageKey(jobId: string) {
+  return `workbench.correctionStats.${jobId}`;
+}
+
+function readCorrectionStats(jobId: string) {
+  const raw = safeReadStorage(correctionStatsStorageKey(jobId));
+  if (!raw) {
+    return new Map<string, CorrectionLearningStat>();
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Map<string, CorrectionLearningStat>();
+    }
+
+    const stats = new Map<string, CorrectionLearningStat>();
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        continue;
+      }
+      const stat = value as Partial<CorrectionLearningStat>;
+      const count = Number(stat.count);
+      if (!Number.isFinite(count) || count < 0) {
+        continue;
+      }
+      stats.set(key, { count: Math.floor(count), prompted: stat.prompted === true });
+    }
+    return stats;
+  } catch {
+    return new Map<string, CorrectionLearningStat>();
+  }
+}
+
+function writeCorrectionStats(jobId: string, stats: Map<string, CorrectionLearningStat>) {
+  const value: Record<string, CorrectionLearningStat> = {};
+  for (const [key, stat] of stats) {
+    value[key] = { count: stat.count, prompted: stat.prompted };
+  }
+  safeWriteStorage(correctionStatsStorageKey(jobId), JSON.stringify(value));
+}
+
+function getRemainingCorrectionOccurrences(segments: TranscriptSegment[], from: string, excludeSegmentId: string) {
+  let remainingCount = 0;
+  let sampleSegmentId: string | null = null;
+
+  for (const segment of segments) {
+    if (segment.id === excludeSegmentId) {
+      continue;
+    }
+    const count = countOccurrences(segmentText(segment), from);
+    if (count === 0) {
+      continue;
+    }
+    remainingCount += count;
+    sampleSegmentId ??= segment.id;
+  }
+
+  return { remainingCount, sampleSegmentId };
+}
+
+function countOccurrences(text: string, term: string) {
+  if (!term) {
+    return 0;
+  }
+
+  let count = 0;
+  let index = text.indexOf(term);
+  while (index >= 0) {
+    count += 1;
+    index = text.indexOf(term, index + term.length);
+  }
+  return count;
+}
+
+function mergeById<T extends { id: string }>(items: T[]) {
+  return Array.from(new Map(items.map((item) => [item.id, item])).values());
+}
+
+function sanitizeFilename(value: string) {
+  return value.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "AI整理稿";
 }
 
 function formatStageName(stage: WorkspaceStageId) {
