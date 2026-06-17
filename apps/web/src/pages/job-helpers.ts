@@ -25,6 +25,17 @@ export type WorkbenchProgressStep = {
   action: "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
 };
 
+export type WorkbenchStageId = "proofread" | "precheck" | "revision" | "summary" | "export";
+export type WorkbenchStageAction = "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
+
+export type WorkbenchStageProgressItem = {
+  id: WorkbenchStageId;
+  status: WorkbenchProgressStepStatus;
+  count: number;
+  action: WorkbenchStageAction;
+  blockedReason: string | null;
+};
+
 export type WorkbenchExportAvailabilityInput = {
   formatCount: number;
   segmentCount: number;
@@ -124,6 +135,80 @@ export function deriveWorkbenchProgress(input: {
         action: revisionDone ? "export" : "none",
       },
     ] satisfies WorkbenchProgressStep[],
+  };
+}
+
+export function deriveWorkbenchStageProgress(input: {
+  jobStatus: TranscriptJobStatus;
+  precheckStatus: TranscriptRevisionStatus | null;
+  precheckBusy: boolean;
+  pendingDoubtCount: number;
+  pendingFrequentCount: number;
+  hasSucceededRevision: boolean;
+  hasSummary: boolean;
+  segmentCount: number;
+  revisionCount: number;
+  markedCount: number;
+  exportAvailable: boolean;
+}) {
+  const legacyProgress = deriveWorkbenchProgress(input);
+  const legacyStepById = new Map(legacyProgress.steps.map((step) => [step.id, step]));
+  const pendingPrecheckCount = input.pendingDoubtCount + input.pendingFrequentCount;
+  const revisionDone = input.hasSucceededRevision;
+  const summaryStatus: WorkbenchProgressStepStatus = input.hasSummary ? "done" : revisionDone ? "current" : "pending";
+  const exportStatus: WorkbenchProgressStepStatus =
+    revisionDone && legacyStepById.get("export")?.status === "current" ? "current" : "pending";
+
+  const stages: WorkbenchStageProgressItem[] = [
+    {
+      id: "proofread",
+      status: legacyStepById.get("transcription")?.status ?? "pending",
+      count: input.segmentCount,
+      action: "none",
+      blockedReason: input.jobStatus === "succeeded" ? null : "转写完成后才能校对正文。",
+    },
+    {
+      id: "precheck",
+      status: legacyStepById.get("precheck")?.status ?? "pending",
+      count: pendingPrecheckCount,
+      action: legacyStepById.get("precheck")?.action === "run_precheck" ? "run_precheck" : legacyStepById.get("precheck")?.action === "open_pending" ? "open_pending" : "none",
+      blockedReason: input.jobStatus === "succeeded" ? null : "转写完成后才能核对词组。",
+    },
+    {
+      id: "revision",
+      status: legacyStepById.get("revision")?.status ?? "pending",
+      count: input.revisionCount,
+      action: legacyStepById.get("revision")?.action === "start_revision" ? "start_revision" : "none",
+      blockedReason: legacyStepById.get("revision")?.status === "pending" ? "先完成词组核对，再开始 AI 整理。" : null,
+    },
+    {
+      id: "summary",
+      status: summaryStatus,
+      count: input.hasSummary ? 1 : 0,
+      action: "none",
+      blockedReason: revisionDone ? null : "先生成整理稿，再查看成品总结。",
+    },
+    {
+      id: "export",
+      status: exportStatus,
+      count: input.markedCount,
+      action: exportStatus === "current" && input.exportAvailable ? "export" : "none",
+      blockedReason: revisionDone ? (input.exportAvailable ? null : "当前导出偏好没有可导出的内容。") : "先完成 AI 整理，再导出成品。",
+    },
+  ];
+
+  const primaryAction =
+    stages.find((stage) => stage.action === "run_precheck")?.action ??
+    stages.find((stage) => stage.action === "open_pending")?.action ??
+    stages.find((stage) => stage.action === "start_revision")?.action ??
+    stages.find((stage) => stage.action === "export")?.action ??
+    "none";
+
+  return {
+    visible: legacyProgress.visible,
+    pendingPrecheckCount,
+    primaryAction,
+    stages,
   };
 }
 

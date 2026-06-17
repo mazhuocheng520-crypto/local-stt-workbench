@@ -28,7 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { apiUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
-import { deriveWorkbenchProgress, getWorkbenchExportAvailability } from "../job-helpers";
+import { deriveWorkbenchStageProgress, getWorkbenchExportAvailability } from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
 import { ChapterStrip } from "../job/chapter-strip";
 import { ContinuousTranscriptView } from "../job/segment-views";
@@ -100,15 +100,8 @@ export function JobWorkspacePage() {
   const pendingFrequentCount = frequentTermsQuery.data?.items.filter((term) => term.category !== "proper_noun").length ?? 0;
   const editedCount = segments.filter((segment) => segment.edited).length;
   const markedCount = segments.filter((segment) => segment.isMarked).length;
+  const contentRevisionCount = revisions.filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts").length;
   const hasSucceededRevision = revisions.some((revision) => revision.mode !== "doubts" && revision.status === "succeeded");
-  const progress = deriveWorkbenchProgress({
-    jobStatus: jobQuery.data?.status ?? "pending",
-    precheckStatus: doubtRevision?.status ?? null,
-    precheckBusy: doubtRevision?.status === "pending" || doubtRevision?.status === "running",
-    pendingDoubtCount,
-    pendingFrequentCount,
-    hasSucceededRevision,
-  });
   const exportAvailability = getWorkbenchExportAvailability({
     formatCount: 2,
     segmentCount: segments.length,
@@ -121,6 +114,20 @@ export function JobWorkspacePage() {
     includeHighlights: false,
     highlightsOnly: false,
   });
+  const stageProgress = deriveWorkbenchStageProgress({
+    jobStatus: jobQuery.data?.status ?? "pending",
+    precheckStatus: doubtRevision?.status ?? null,
+    precheckBusy: doubtRevision?.status === "pending" || doubtRevision?.status === "running",
+    pendingDoubtCount,
+    pendingFrequentCount,
+    hasSucceededRevision,
+    hasSummary: Boolean(summaryResult),
+    segmentCount: segments.length,
+    revisionCount: contentRevisionCount,
+    markedCount,
+    exportAvailable: exportAvailability.canExport,
+  });
+  const stageProgressById = useMemo(() => new Map(stageProgress.stages.map((stage) => [stage.id, stage])), [stageProgress.stages]);
   const activeSegment = useMemo(
     () => segments.find((segment) => segment.id === focusedSegmentId) ?? findClosestSegmentByMs(segments, currentTimeMs),
     [currentTimeMs, focusedSegmentId, segments]
@@ -206,7 +213,7 @@ export function JobWorkspacePage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <PrimaryStageButton activeStage={activeStage} exportAvailability={exportAvailability} />
+            <PrimaryStageButton primaryAction={stageProgress.primaryAction} exportAvailability={exportAvailability} onSelectStage={setActiveStage} />
             <Button asChild variant="outline" size="sm">
               <Link to={`/app/jobs/${id}`}>回旧版</Link>
             </Button>
@@ -236,8 +243,8 @@ export function JobWorkspacePage() {
                 key={stage.id}
                 stage={stage}
                 active={stage.id === activeStage}
-                count={getStageCount(stage.id, { segments, pendingDoubtCount, pendingFrequentCount, revisions, summaryResult, markedCount })}
-                status={getStageStatus(stage.id, progress)}
+                count={stageProgressById.get(stage.id)?.count ?? 0}
+                status={stageProgressById.get(stage.id)?.status ?? "pending"}
                 onClick={() => setActiveStage(stage.id)}
               />
             ))}
@@ -569,25 +576,35 @@ function InspectorPanel({
 }
 
 function PrimaryStageButton({
-  activeStage,
+  primaryAction,
   exportAvailability,
+  onSelectStage,
 }: {
-  activeStage: WorkspaceStageId;
+  primaryAction: ReturnType<typeof deriveWorkbenchStageProgress>["primaryAction"];
   exportAvailability: { canExport: boolean; reason: string | null };
+  onSelectStage: (stage: WorkspaceStageId) => void;
 }) {
-  if (activeStage === "export") {
+  if (primaryAction === "export") {
     return (
-      <Button type="button" size="sm" disabled={!exportAvailability.canExport} title={exportAvailability.reason ?? undefined}>
+      <Button type="button" size="sm" disabled={!exportAvailability.canExport} title={exportAvailability.reason ?? undefined} onClick={() => onSelectStage("export")}>
         <Download className="h-4 w-4" />
-        导出成品
+        去导出同步
       </Button>
     );
   }
-  if (activeStage === "revision") {
+  if (primaryAction === "start_revision") {
     return (
-      <Button type="button" size="sm" disabled title="下一轮迁入费用估算和确认">
+      <Button type="button" size="sm" onClick={() => onSelectStage("revision")}>
         <Sparkles className="h-4 w-4" />
-        开始整理
+        去 AI 整理
+      </Button>
+    );
+  }
+  if (primaryAction === "run_precheck" || primaryAction === "open_pending") {
+    return (
+      <Button type="button" size="sm" onClick={() => onSelectStage("precheck")}>
+        <ListChecks className="h-4 w-4" />
+        去词组核对
       </Button>
     );
   }
@@ -638,40 +655,6 @@ function findLatestContentRevision(revisions: TranscriptRevision[]) {
       .filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts" && revision.status === "succeeded")
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null
   );
-}
-
-function getStageCount(
-  stage: WorkspaceStageId,
-  input: {
-    segments: TranscriptSegment[];
-    pendingDoubtCount: number;
-    pendingFrequentCount: number;
-    revisions: TranscriptRevision[];
-    summaryResult: TranscriptSummaryResult | null;
-    markedCount: number;
-  }
-) {
-  if (stage === "proofread") {
-    return input.segments.length;
-  }
-  if (stage === "precheck") {
-    return input.pendingDoubtCount + input.pendingFrequentCount;
-  }
-  if (stage === "revision") {
-    return input.revisions.filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts").length;
-  }
-  if (stage === "summary") {
-    return input.summaryResult ? 1 : 0;
-  }
-  return input.markedCount;
-}
-
-function getStageStatus(stage: WorkspaceStageId, progress: ReturnType<typeof deriveWorkbenchProgress>) {
-  if (stage === "summary") {
-    return progress.steps.some((step) => step.id === "revision" && step.status === "done") ? "current" : "pending";
-  }
-  const mappedId = stage === "proofread" ? "transcription" : stage === "precheck" ? "precheck" : stage === "revision" ? "revision" : "export";
-  return progress.steps.find((step) => step.id === mappedId)?.status ?? "pending";
 }
 
 function formatStageName(stage: WorkspaceStageId) {

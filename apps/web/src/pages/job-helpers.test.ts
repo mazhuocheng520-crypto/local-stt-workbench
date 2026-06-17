@@ -4,6 +4,7 @@ import {
   chunkPendingTermInputs,
   cleanChapterTitle,
   deriveWorkbenchProgress,
+  deriveWorkbenchStageProgress,
   findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
   getWorkbenchExportAvailability,
@@ -196,6 +197,57 @@ describe("job page helpers", () => {
 
     expect(progress.steps.map((step) => step.status)).toEqual(["done", "done", "current", "pending"]);
     expect(progress.steps[1]?.action).toBe("none");
+  });
+
+  it("derives staged workbench progress without making summary a required step", () => {
+    const progress = deriveWorkbenchStageProgress({
+      jobStatus: "succeeded",
+      precheckStatus: "succeeded",
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: true,
+      hasSummary: false,
+      segmentCount: 12,
+      revisionCount: 2,
+      markedCount: 3,
+      exportAvailable: true,
+    });
+
+    expect(progress.primaryAction).toBe("export");
+    expect(progress.stages.map((stage) => [stage.id, stage.status, stage.count, stage.action])).toEqual([
+      ["proofread", "done", 12, "none"],
+      ["precheck", "done", 0, "none"],
+      ["revision", "done", 2, "none"],
+      ["summary", "current", 0, "none"],
+      ["export", "current", 3, "export"],
+    ]);
+  });
+
+  it("prioritizes staged workbench actions in the core flow", () => {
+    const base = {
+      jobStatus: "succeeded" as const,
+      precheckBusy: false,
+      pendingDoubtCount: 0,
+      pendingFrequentCount: 0,
+      hasSucceededRevision: false,
+      hasSummary: false,
+      segmentCount: 4,
+      revisionCount: 0,
+      markedCount: 0,
+      exportAvailable: false,
+    };
+
+    expect(deriveWorkbenchStageProgress({ ...base, precheckStatus: null }).primaryAction).toBe("run_precheck");
+    expect(
+      deriveWorkbenchStageProgress({
+        ...base,
+        precheckStatus: "succeeded",
+        pendingDoubtCount: 1,
+        pendingFrequentCount: 2,
+      }).primaryAction
+    ).toBe("open_pending");
+    expect(deriveWorkbenchStageProgress({ ...base, precheckStatus: "succeeded" }).primaryAction).toBe("start_revision");
   });
 
   it("blocks empty workbench exports before calling the API", () => {
