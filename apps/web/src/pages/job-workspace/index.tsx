@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TranscriptRevision, TranscriptSegment, TranscriptSummaryResult } from "@local-stt/shared";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -25,7 +25,10 @@ import { QueryErrorState } from "@/components/query-error-state";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbarFrame, TextToolbarProvider } from "@/components/text-toolbar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { apiUrl } from "@/lib/api";
+import { apiUrl, exportJobFile, syncJobToObsidian, type TranscriptExportFormat, type TranscriptExportOptions } from "@/lib/api";
+import { triggerBrowserDownload } from "@/lib/download";
+import { toErrorToast } from "@/lib/error-messages";
+import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
 import { buildWorkbenchPrecheckQueue, deriveWorkbenchStageProgress, getWorkbenchExportAvailability } from "../job-helpers";
@@ -59,9 +62,36 @@ const workspaceStages: Array<{
   { id: "export", label: "导出同步", description: "格式、内容、Obsidian", icon: Download },
 ];
 
+const exportFormats: Array<{ value: TranscriptExportFormat; label: string }> = [
+  { value: "md", label: "Markdown" },
+  { value: "txt", label: "TXT" },
+  { value: "srt", label: "SRT" },
+  { value: "vtt", label: "VTT" },
+];
+
+const exportOptionLabels: Array<{ key: keyof TranscriptExportOptions; label: string }> = [
+  { key: "includeOriginalSegments", label: "原文分段" },
+  { key: "includeAiDraft", label: "AI 整理稿" },
+  { key: "includeSummary", label: "总结" },
+  { key: "includeHighlights", label: "精华片段" },
+  { key: "includeTimestamps", label: "时间戳" },
+  { key: "includeSpeakerLabels", label: "说话人" },
+];
+
+const defaultExportOptions: TranscriptExportOptions = {
+  includeSummary: true,
+  includeAiDraft: true,
+  includeOriginalSegments: true,
+  includeHighlights: false,
+  highlightsOnly: false,
+  includeSpeakerLabels: false,
+  includeTimestamps: true,
+};
+
 export function JobWorkspacePage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [activeStage, setActiveStage] = useState<WorkspaceStageId>("proofread");
   const [focusedSegmentId, setFocusedSegmentId] = useState<string | null>(null);
@@ -69,6 +99,8 @@ export function JobWorkspacePage() {
   const [audioDurationSec, setAudioDurationSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [frequentThreshold] = useState(8);
+  const [selectedExportFormats, setSelectedExportFormats] = useState<TranscriptExportFormat[]>(["md"]);
+  const [selectedExportOptions, setSelectedExportOptions] = useState<TranscriptExportOptions>(defaultExportOptions);
 
   const {
     jobQuery,
@@ -118,16 +150,16 @@ export function JobWorkspacePage() {
   const contentRevisionCount = revisions.filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts").length;
   const hasSucceededRevision = revisions.some((revision) => revision.mode !== "doubts" && revision.status === "succeeded");
   const exportAvailability = getWorkbenchExportAvailability({
-    formatCount: 2,
+    formatCount: selectedExportFormats.length,
     segmentCount: segments.length,
     markedCount,
     hasSummary: Boolean(summaryResult),
     hasAiDraft: Boolean(selectedRevision),
-    includeSummary: true,
-    includeAiDraft: true,
-    includeOriginalSegments: true,
-    includeHighlights: false,
-    highlightsOnly: false,
+    includeSummary: selectedExportOptions.includeSummary,
+    includeAiDraft: selectedExportOptions.includeAiDraft,
+    includeOriginalSegments: selectedExportOptions.includeOriginalSegments,
+    includeHighlights: selectedExportOptions.includeHighlights,
+    highlightsOnly: selectedExportOptions.highlightsOnly,
   });
   const stageProgress = deriveWorkbenchStageProgress({
     jobStatus: jobQuery.data?.status ?? "pending",
@@ -148,6 +180,33 @@ export function JobWorkspacePage() {
     [currentTimeMs, focusedSegmentId, segments]
   );
   const chapters = summaryResult?.chapters ?? jobQuery.data?.chapters ?? [];
+  const exportMutation = useMutation({
+    mutationFn: () => Promise.all(selectedExportFormats.map((format) => exportJobFile(id!, format, selectedExportOptions))),
+    onMutate: () => toast({ tone: "info", message: `正在导出 ${selectedExportFormats.length} 个文件。` }),
+    onSuccess: (files) => {
+      for (const file of files) {
+        triggerBrowserDownload(file.blob, file.filename);
+      }
+      toast({ tone: "success", message: "已开始下载导出文件" });
+    },
+    onError: (error) => toast(toErrorToast(error, "导出失败")),
+  });
+  const obsidianSyncMutation = useMutation({
+    mutationFn: () => syncJobToObsidian(id!),
+    onMutate: () => toast({ tone: "info", message: "正在同步到 Obsidian。" }),
+    onSuccess: (result) => toast({ tone: "success", message: `已同步到 Obsidian：${result.path}` }),
+    onError: (error) => toast(toErrorToast(error, "同步到 Obsidian 失败")),
+  });
+
+  const toggleExportFormat = (format: TranscriptExportFormat) => {
+    setSelectedExportFormats((current) =>
+      current.includes(format) ? current.filter((item) => item !== format) : [...current, format]
+    );
+  };
+
+  const toggleExportOption = (key: keyof TranscriptExportOptions) => {
+    setSelectedExportOptions((current) => ({ ...current, [key]: !current[key] }));
+  };
 
   if (jobQuery.isLoading) {
     return (
@@ -277,7 +336,15 @@ export function JobWorkspacePage() {
             chapters={chapters}
             currentTimeMs={currentTimeMs}
             exportAvailability={exportAvailability}
+            selectedExportFormats={selectedExportFormats}
+            selectedExportOptions={selectedExportOptions}
+            exportBusy={exportMutation.isPending}
             obsidianConfigured={Boolean(obsidianConfigQuery.data?.vaultPath?.trim())}
+            obsidianSyncBusy={obsidianSyncMutation.isPending}
+            onToggleExportFormat={toggleExportFormat}
+            onToggleExportOption={toggleExportOption}
+            onExport={() => exportMutation.mutate()}
+            onSyncObsidian={() => obsidianSyncMutation.mutate()}
             onSavedSegment={(segment) => {
               queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
                 current?.map((item) => (item.id === segment.id ? segment : item)) ?? current
@@ -381,7 +448,15 @@ function StageWorkspace({
   chapters,
   currentTimeMs,
   exportAvailability,
+  selectedExportFormats,
+  selectedExportOptions,
+  exportBusy,
   obsidianConfigured,
+  obsidianSyncBusy,
+  onToggleExportFormat,
+  onToggleExportOption,
+  onExport,
+  onSyncObsidian,
   onSavedSegment,
   onJumpToSegment,
 }: {
@@ -394,7 +469,15 @@ function StageWorkspace({
   chapters: NonNullable<TranscriptSummaryResult["chapters"]>;
   currentTimeMs: number;
   exportAvailability: { canExport: boolean; reason: string | null };
+  selectedExportFormats: TranscriptExportFormat[];
+  selectedExportOptions: TranscriptExportOptions;
+  exportBusy: boolean;
   obsidianConfigured: boolean;
+  obsidianSyncBusy: boolean;
+  onToggleExportFormat: (format: TranscriptExportFormat) => void;
+  onToggleExportOption: (key: keyof TranscriptExportOptions) => void;
+  onExport: () => void;
+  onSyncObsidian: () => void;
   onSavedSegment: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
 }) {
@@ -514,16 +597,65 @@ function StageWorkspace({
   }
 
   return (
-    <StagePanel title="导出与同步" description="最终成品出口。空结果拦截已复用现有判断，导出动作下一轮迁入。">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <MetricTile label="导出状态" value={exportAvailability.canExport ? "可导出" : "不可导出"} />
-        <MetricTile label="Obsidian" value={obsidianConfigured ? "已配置" : "待配置"} />
+    <StagePanel title="导出与同步" description="选择格式和内容后导出；没有可导出内容时会在前端拦截。">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="space-y-4">
+          <section className="rounded-md border bg-background p-3">
+            <h3 className="text-sm font-medium">格式</h3>
+            <div className="mt-3 grid gap-2 sm:grid-cols-4">
+              {exportFormats.map((format) => (
+                <label key={format.value} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={selectedExportFormats.includes(format.value)}
+                    onChange={() => onToggleExportFormat(format.value)}
+                  />
+                  {format.label}
+                </label>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-md border bg-background p-3">
+            <h3 className="text-sm font-medium">内容</h3>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {exportOptionLabels.map((option) => (
+                <label key={option.key} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedExportOptions[option.key])}
+                    onChange={() => onToggleExportOption(option.key)}
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <div className="space-y-3">
+          <MetricTile label="导出状态" value={exportAvailability.canExport ? "可导出" : "不可导出"} />
+          <MetricTile label="Obsidian" value={obsidianConfigured ? "已配置" : "待配置"} />
+          {!exportAvailability.canExport ? (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{exportAvailability.reason}</p>
+          ) : (
+            <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">当前内容满足导出条件。</p>
+          )}
+          <Button type="button" className="w-full" disabled={!exportAvailability.canExport || exportBusy} onClick={onExport}>
+            <Download className="h-4 w-4" />
+            {exportBusy ? "正在导出..." : "导出成品"}
+          </Button>
+          {obsidianConfigured ? (
+            <Button type="button" className="w-full" variant="outline" disabled={obsidianSyncBusy} onClick={onSyncObsidian}>
+              {obsidianSyncBusy ? "正在同步..." : "同步到 Obsidian"}
+            </Button>
+          ) : (
+            <Button asChild className="w-full" variant="outline">
+              <Link to="/app/obsidian">配置 Obsidian 后同步</Link>
+            </Button>
+          )}
+        </div>
       </div>
-      {!exportAvailability.canExport ? (
-        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{exportAvailability.reason}</p>
-      ) : (
-        <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">当前内容满足导出条件。</p>
-      )}
     </StagePanel>
   );
 }
