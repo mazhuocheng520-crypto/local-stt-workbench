@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { TranscriptRevision, TranscriptSegment, TranscriptSummaryResult } from "@local-stt/shared";
+import type { Dictionary, FrequentTerm, TranscriptRevision, TranscriptRevisionDiffItem, TranscriptSegment, TranscriptSummaryResult } from "@local-stt/shared";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -25,23 +25,49 @@ import { QueryErrorState } from "@/components/query-error-state";
 import { JobStatusBadge } from "@/components/job-status-badge";
 import { TextToolbarFrame, TextToolbarProvider } from "@/components/text-toolbar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { apiUrl, exportJobFile, syncJobToObsidian, type TranscriptExportFormat, type TranscriptExportOptions } from "@/lib/api";
+import {
+  apiUrl,
+  batchReplaceJobTerm,
+  confirmPendingTermsToDictionary,
+  createFullRevision,
+  exportJobFile,
+  recordPendingAction,
+  retryFailedRevisionBatches,
+  syncJobToObsidian,
+  updateSegment,
+  type TranscriptExportFormat,
+  type TranscriptExportOptions,
+} from "@/lib/api";
 import { triggerBrowserDownload } from "@/lib/download";
 import { toErrorToast } from "@/lib/error-messages";
 import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
-import { buildWorkbenchPrecheckQueue, deriveWorkbenchStageProgress, getWorkbenchExportAvailability } from "../job-helpers";
+import {
+  buildWorkbenchPrecheckQueue,
+  chunkPendingTermInputs,
+  deriveWorkbenchStageProgress,
+  emptyPendingTermConfirmResult,
+  getWorkbenchExportAvailability,
+  mergePendingTermConfirmResults,
+  type PendingTermConfirmResult,
+} from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
 import { ChapterStrip } from "../job/chapter-strip";
+import { FrequentTermEditDialog, FrequentTermsPanel, type FrequentTermEditPrompt, type FrequentTermOccurrence } from "../job/frequent-terms";
 import { ContinuousTranscriptView } from "../job/segment-views";
 import { WorkbenchSummaryCard } from "../job/summary-card";
 import { WaveformView } from "../job/waveform-view";
 import {
+  buildInlineEditContext,
+  getDoubtSuggestedTerm,
+  getDoubtTerm,
   findClosestSegmentByMs,
   formatRevisionModeName,
   getRevisionDiffItems,
   isRevisionArticleDiff,
+  type PendingIgnoreInput,
+  type PendingTermInput,
   revisionToPlainText,
   segmentText,
 } from "../job/shared";
@@ -98,7 +124,13 @@ export function JobWorkspacePage() {
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [audioDurationSec, setAudioDurationSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [frequentThreshold] = useState(8);
+  const [frequentThreshold, setFrequentThreshold] = useState(8);
+  const [frequentAiFilterEnabled, setFrequentAiFilterEnabled] = useState(false);
+  const [activeFrequentTerm, setActiveFrequentTerm] = useState<FrequentTerm | null>(null);
+  const [ignoredPendingKeys, setIgnoredPendingKeys] = useState<string[]>([]);
+  const [frequentPanelHighlightSeq, setFrequentPanelHighlightSeq] = useState(0);
+  const [frequentTermEditPrompt, setFrequentTermEditPrompt] = useState<FrequentTermEditPrompt | null>(null);
+  const [targetDictionaryId, setTargetDictionaryId] = useState("");
   const [selectedExportFormats, setSelectedExportFormats] = useState<TranscriptExportFormat[]>(["md"]);
   const [selectedExportOptions, setSelectedExportOptions] = useState<TranscriptExportOptions>(defaultExportOptions);
 
@@ -109,11 +141,15 @@ export function JobWorkspacePage() {
     pendingActionsQuery,
     frequentTermsQuery,
     projectTermsQuery,
+    professionalDictionariesQuery,
+    commonDictionariesQuery,
+    projectDictionariesQuery,
+    projectReferencesQuery,
     obsidianConfigQuery,
   } = useJobWorkspaceData({
     jobId: id,
     frequentThreshold,
-    frequentAiFilterEnabled: false,
+    frequentAiFilterEnabled,
     frequentPanelOpen: true,
   });
 
@@ -122,6 +158,15 @@ export function JobWorkspacePage() {
   const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
   const revisions = useMemo(() => revisionsQuery.data ?? [], [revisionsQuery.data]);
   const projectTermMarks = useMemo(() => projectTermsQuery.data?.items ?? [], [projectTermsQuery.data]);
+  const dictionaries = useMemo(
+    () => [
+      ...(professionalDictionariesQuery.data ?? []),
+      ...(commonDictionariesQuery.data ?? []),
+      ...(projectDictionariesQuery.data ?? []),
+    ],
+    [commonDictionariesQuery.data, professionalDictionariesQuery.data, projectDictionariesQuery.data]
+  );
+  const effectiveTargetDictionaryId = targetDictionaryId || dictionaries[0]?.id || "";
   const summaryRevision = useMemo(
     () => revisions.find((revision) => revision.mode === "summary" && revision.status === "succeeded") ?? null,
     [revisions]
@@ -139,10 +184,11 @@ export function JobWorkspacePage() {
         frequentTerms: frequentTermsQuery.data?.items ?? [],
         doubtItems: doubtRevision ? getRevisionDiffItems(doubtRevision) : [],
         persistedPendingKeys,
-        ignoredPendingKeys: [],
+        ignoredPendingKeys,
       }),
-    [doubtRevision, frequentTermsQuery.data?.items, persistedPendingKeys]
+    [doubtRevision, frequentTermsQuery.data?.items, ignoredPendingKeys, persistedPendingKeys]
   );
+  const processedPendingKeys = precheckQueue.processedPendingKeys;
   const pendingDoubtCount = precheckQueue.visiblePrecheckDoubts.length;
   const pendingFrequentCount = precheckQueue.visiblePrecheckTerms.length;
   const editedCount = segments.filter((segment) => segment.edited).length;
@@ -180,6 +226,283 @@ export function JobWorkspacePage() {
     [currentTimeMs, focusedSegmentId, segments]
   );
   const chapters = summaryResult?.chapters ?? jobQuery.data?.chapters ?? [];
+  const projectDictionaryIds = useMemo(() => (projectDictionariesQuery.data ?? []).map((item) => item.id), [projectDictionariesQuery.data]);
+  const projectReferenceIds = useMemo(() => (projectReferencesQuery.data ?? []).map((item) => item.id), [projectReferencesQuery.data]);
+
+  const seekToMs = useCallback((ms: number) => {
+    const nextSeconds = Math.max(0, ms / 1000);
+    if (audioRef.current) {
+      audioRef.current.currentTime = nextSeconds;
+    }
+    setCurrentTimeMs(Math.round(nextSeconds * 1000));
+  }, []);
+
+  const updateSegmentCache = useCallback(
+    (updated: TranscriptSegment) => {
+      queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
+        current?.map((segment) => (segment.id === updated.id ? updated : segment)) ?? current
+      );
+    },
+    [id, queryClient]
+  );
+
+  const updateSegmentCaches = useCallback(
+    (updatedSegments: TranscriptSegment[]) => {
+      const updatedById = new Map(updatedSegments.map((segment) => [segment.id, segment]));
+      queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
+        current?.map((segment) => updatedById.get(segment.id) ?? segment) ?? current
+      );
+    },
+    [id, queryClient]
+  );
+
+  const confirmPendingTerms = useCallback(
+    async (items: PendingTermInput[]): Promise<PendingTermConfirmResult> => {
+      if (items.length === 0) {
+        return emptyPendingTermConfirmResult(items);
+      }
+      if (!id) {
+        throw new Error("找不到当前任务");
+      }
+
+      const results: PendingTermConfirmResult[] = [];
+      for (const chunk of chunkPendingTermInputs(items)) {
+        results.push(await confirmPendingTermsToDictionary(id, chunk));
+      }
+      return mergePendingTermConfirmResults(items, results);
+    },
+    [id]
+  );
+
+  const precheckRevisionMutation = useMutation({
+    mutationFn: () =>
+      createFullRevision(id!, "doubts", undefined, null, {
+        dictionaryIds: projectDictionaryIds,
+        referenceIds: projectReferenceIds,
+      }),
+    onMutate: () => toast({ tone: "info", message: "正在生成前置词组核对，请稍等。" }),
+    onSuccess: async () => {
+      setActiveStage("precheck");
+      setFrequentPanelHighlightSeq((current) => current + 1);
+      toast({ tone: "info", message: "前置词组核对已开始，完成后请处理待确认项。" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "前置词组核对失败")),
+  });
+
+  const retryFailedRevisionBatchesMutation = useMutation({
+    mutationFn: retryFailedRevisionBatches,
+    onSuccess: async () => {
+      toast({ tone: "info", message: "已开始重试失败批次" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "revisions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "重试失败批次失败")),
+  });
+
+  const confirmPendingTermMutation = useMutation({
+    mutationFn: async (input: PendingTermInput) => confirmPendingTerms([input]),
+    onSuccess: async (result) => {
+      if (result.updatedSegments?.length) {
+        updateSegmentCaches(result.updatedSegments);
+      }
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of result.items) {
+          next.add(pendingItemKey(item));
+        }
+        return Array.from(next);
+      });
+      toast({ tone: "success", message: formatPendingTermConfirmMessage(result) });
+      await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "确认入库失败")),
+  });
+
+  const confirmPendingTermsInBatch = useCallback(
+    async (items: PendingTermInput[]) => {
+      if (items.length === 0) {
+        return;
+      }
+      const result = await confirmPendingTerms(items);
+      if (result.updatedSegments?.length) {
+        updateSegmentCaches(result.updatedSegments);
+      }
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of result.items) {
+          next.add(pendingItemKey(item));
+        }
+        return Array.from(next);
+      });
+      toast({ tone: "success", message: formatPendingTermConfirmMessage(result) });
+      await queryClient.invalidateQueries({ queryKey: ["dictionaries"] });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+    },
+    [confirmPendingTerms, id, queryClient, toast, updateSegmentCaches]
+  );
+
+  const termReplaceMutation = useMutation({
+    mutationFn: async (prompt: NonNullable<FrequentTermEditPrompt>) => {
+      if (prompt.source === "frequent_term" && prompt.scope === "all") {
+        return {
+          kind: "all" as const,
+          result: await batchReplaceJobTerm(id!, prompt.term.term, prompt.replacement),
+          prompt,
+        };
+      }
+
+      const segmentId = prompt.source === "frequent_term" ? prompt.occurrence.segmentId : prompt.segmentId;
+      const segment = segments.find((item) => item.id === segmentId);
+      if (!segment) {
+        throw new Error("找不到对应分段");
+      }
+      const current = segmentText(segment);
+      const termStart = prompt.source === "frequent_term" ? prompt.occurrence.termStart : prompt.termStart;
+      const termEnd = prompt.source === "frequent_term" ? prompt.occurrence.termEnd : prompt.termEnd;
+      const targetTerm = prompt.source === "frequent_term" ? prompt.term.term : prompt.term;
+      const range = resolveReplacementRange(current, targetTerm, termStart, termEnd);
+      if (!range) {
+        throw new Error("当前分段内容已变化，请重新定位后再替换");
+      }
+      const nextText = `${current.slice(0, range.start)}${prompt.replacement}${current.slice(range.end)}`;
+      return {
+        kind: "current" as const,
+        updated: await updateSegment(segment.id, nextText),
+        prompt,
+      };
+    },
+    onSuccess: async (payload) => {
+      setFrequentTermEditPrompt(null);
+      if (payload.kind === "all") {
+        updateSegmentCaches(payload.result.segments);
+        setActiveFrequentTerm(null);
+        toast({ tone: "success", message: `已全部替换 ${payload.result.updatedCount} 段` });
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
+        return;
+      }
+
+      updateSegmentCache(payload.updated);
+      if (payload.prompt.source === "frequent_term") {
+        setActiveFrequentTerm(payload.prompt.term);
+      } else {
+        const key = pendingItemKey({ source: "doubt", term: payload.prompt.term, segmentId: payload.prompt.segmentId });
+        setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
+        await recordPendingAction(id!, {
+          action: "ignore",
+          source: "doubt",
+          term: payload.prompt.term,
+          segmentId: payload.prompt.segmentId,
+        });
+        await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+      }
+      toast({ tone: "success", message: payload.prompt.source === "doubt" ? "已改写当前分段" : "已替换当前热词" });
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "frequent-terms"] });
+    },
+    onError: (error) => toast(toErrorToast(error, "替换待确认项失败")),
+  });
+
+  const ignorePendingItem = useCallback(
+    (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => {
+      setIgnoredPendingKeys((current) => (current.includes(key) ? current : [...current, key]));
+      if (!id) {
+        return;
+      }
+      void recordPendingAction(id, { action: "ignore", ...input })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] }))
+        .catch((error) => toast(toErrorToast(error, "忽略待确认项失败")));
+    },
+    [id, queryClient, toast]
+  );
+
+  const ignorePendingItemsInBatch = useCallback(
+    async (items: PendingIgnoreInput[]) => {
+      setIgnoredPendingKeys((current) => {
+        const next = new Set(current);
+        for (const item of items) {
+          next.add(item.key);
+        }
+        return Array.from(next);
+      });
+      if (!id) {
+        return;
+      }
+      for (const item of items) {
+        await recordPendingAction(id, { action: "ignore", ...item.input });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["job", id, "pending-actions"] });
+      toast({ tone: "success", message: `已忽略 ${items.length} 个待确认项` });
+    },
+    [id, queryClient, toast]
+  );
+
+  const locateFrequentTerm = useCallback(
+    (term: FrequentTerm) => {
+      setActiveStage("proofread");
+      setActiveFrequentTerm(term);
+      setFocusedSegmentId(term.firstSegmentId);
+      const segment = segments.find((item) => item.id === term.firstSegmentId);
+      seekToMs(segment?.startMs ?? 0);
+    },
+    [seekToMs, segments]
+  );
+
+  const locateFrequentOccurrence = useCallback(
+    (term: FrequentTerm, occurrence: FrequentTermOccurrence) => {
+      setActiveStage("proofread");
+      setActiveFrequentTerm(term);
+      setFocusedSegmentId(occurrence.segmentId);
+      seekToMs(occurrence.startMs);
+    },
+    [seekToMs]
+  );
+
+  const jumpToPendingSegment = useCallback(
+    (segmentId: string, startMs?: number, source: "frequent_term" | "doubt" = "doubt", term?: string) => {
+      setActiveStage("proofread");
+      setFocusedSegmentId(segmentId);
+      if (typeof startMs === "number") {
+        seekToMs(startMs);
+      }
+      if (id) {
+        void recordPendingAction(id, { action: "jump", segmentId, term, source });
+      }
+    },
+    [id, seekToMs]
+  );
+
+  const editDoubt = useCallback(
+    (item: TranscriptRevisionDiffItem) => {
+      const segment = segments.find((candidate) => candidate.id === item.segmentId);
+      if (!segment) {
+        toast({ tone: "error", message: "找不到对应分段" });
+        return;
+      }
+      const current = segmentText(segment);
+      const term = getDoubtTerm(item);
+      if (!term) {
+        toast({ tone: "error", message: "这个疑点没有拆出单独词组，请重新核对或跳到片段手动处理" });
+        return;
+      }
+      const start = current.indexOf(term);
+      if (start < 0) {
+        toast({ tone: "error", message: "当前分段没有找到这个原词，请先跳到片段核对文本" });
+        return;
+      }
+      const end = start + term.length;
+      setFrequentTermEditPrompt({
+        source: "doubt",
+        term,
+        segmentId: item.segmentId,
+        termStart: start,
+        termEnd: end,
+        context: buildInlineEditContext(current, start, end),
+        replacement: getDoubtSuggestedTerm(item) || term,
+      });
+    },
+    [segments, toast]
+  );
+
   const exportMutation = useMutation({
     mutationFn: () => Promise.all(selectedExportFormats.map((format) => exportJobFile(id!, format, selectedExportOptions))),
     onMutate: () => toast({ tone: "info", message: `正在导出 ${selectedExportFormats.length} 个文件。` }),
@@ -240,14 +563,6 @@ export function JobWorkspacePage() {
     if (typeof startMs === "number") {
       seekToMs(startMs);
     }
-  };
-
-  const seekToMs = (ms: number) => {
-    const nextSeconds = Math.max(0, ms / 1000);
-    if (audioRef.current) {
-      audioRef.current.currentTime = nextSeconds;
-    }
-    setCurrentTimeMs(Math.round(nextSeconds * 1000));
   };
 
   const togglePlayback = async () => {
@@ -330,6 +645,22 @@ export function JobWorkspacePage() {
             stage={activeStage}
             segments={segments}
             projectTerms={projectTermMarks}
+            frequentTerms={frequentTermsQuery.data?.items ?? []}
+            frequentTermsLoading={frequentTermsQuery.isLoading}
+            frequentTermsClassifiedBy={frequentTermsQuery.data?.classifiedBy ?? null}
+            frequentThreshold={frequentThreshold}
+            frequentAiFilterEnabled={frequentAiFilterEnabled}
+            frequentPanelHighlightSeq={frequentPanelHighlightSeq}
+            activeFrequentTerm={activeFrequentTerm?.term ?? null}
+            doubtRevision={doubtRevision}
+            precheckBusy={doubtRevision?.status === "pending" || doubtRevision?.status === "running" || precheckRevisionMutation.isPending}
+            precheckFailureCount={doubtRevision?.partialFailureCount ?? 0}
+            retryFailedBusy={retryFailedRevisionBatchesMutation.isPending}
+            dictionaries={dictionaries}
+            targetDictionaryId={effectiveTargetDictionaryId}
+            ignoredPendingKeys={processedPendingKeys}
+            addingPendingTerm={confirmPendingTermMutation.isPending}
+            hasSucceededRevision={hasSucceededRevision}
             selectedRevision={selectedRevision}
             summaryRevision={summaryRevision}
             summaryResult={summaryResult}
@@ -345,6 +676,26 @@ export function JobWorkspacePage() {
             onToggleExportOption={toggleExportOption}
             onExport={() => exportMutation.mutate()}
             onSyncObsidian={() => obsidianSyncMutation.mutate()}
+            onFrequentThresholdChange={setFrequentThreshold}
+            onFrequentAiFilterChange={setFrequentAiFilterEnabled}
+            onRunPrecheck={() => precheckRevisionMutation.mutate()}
+            onRetryFailedPrecheck={() => {
+              if (doubtRevision) {
+                retryFailedRevisionBatchesMutation.mutate(doubtRevision.id);
+              }
+            }}
+            onLocateFrequentTerm={locateFrequentTerm}
+            onLocateFrequentOccurrence={locateFrequentOccurrence}
+            onEditFrequentOccurrence={(term, occurrence, scope) =>
+              setFrequentTermEditPrompt({ source: "frequent_term", term, occurrence, scope, replacement: term.term })
+            }
+            onEditDoubt={editDoubt}
+            onTargetDictionaryChange={setTargetDictionaryId}
+            onAddPendingTerm={(input) => confirmPendingTermMutation.mutateAsync(input).then(() => undefined)}
+            onAddPendingTerms={confirmPendingTermsInBatch}
+            onIgnorePendingItem={ignorePendingItem}
+            onIgnorePendingItems={ignorePendingItemsInBatch}
+            onJumpToPendingSegment={jumpToPendingSegment}
             onSavedSegment={(segment) => {
               queryClient.setQueryData<TranscriptSegment[]>(["job", id, "segments"], (current) =>
                 current?.map((item) => (item.id === segment.id ? segment : item)) ?? current
@@ -396,6 +747,15 @@ export function JobWorkspacePage() {
           </div>
         </div>
       </footer>
+      {frequentTermEditPrompt ? (
+        <FrequentTermEditDialog
+          prompt={frequentTermEditPrompt}
+          busy={termReplaceMutation.isPending}
+          onChange={(replacement) => setFrequentTermEditPrompt({ ...frequentTermEditPrompt, replacement })}
+          onCancel={() => setFrequentTermEditPrompt(null)}
+          onSubmit={() => termReplaceMutation.mutate(frequentTermEditPrompt)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -442,6 +802,22 @@ function StageWorkspace({
   stage,
   segments,
   projectTerms,
+  frequentTerms,
+  frequentTermsLoading,
+  frequentTermsClassifiedBy,
+  frequentThreshold,
+  frequentAiFilterEnabled,
+  frequentPanelHighlightSeq,
+  activeFrequentTerm,
+  doubtRevision,
+  precheckBusy,
+  precheckFailureCount,
+  retryFailedBusy,
+  dictionaries,
+  targetDictionaryId,
+  ignoredPendingKeys,
+  addingPendingTerm,
+  hasSucceededRevision,
   selectedRevision,
   summaryRevision,
   summaryResult,
@@ -457,12 +833,42 @@ function StageWorkspace({
   onToggleExportOption,
   onExport,
   onSyncObsidian,
+  onFrequentThresholdChange,
+  onFrequentAiFilterChange,
+  onRunPrecheck,
+  onRetryFailedPrecheck,
+  onLocateFrequentTerm,
+  onLocateFrequentOccurrence,
+  onEditFrequentOccurrence,
+  onEditDoubt,
+  onTargetDictionaryChange,
+  onAddPendingTerm,
+  onAddPendingTerms,
+  onIgnorePendingItem,
+  onIgnorePendingItems,
+  onJumpToPendingSegment,
   onSavedSegment,
   onJumpToSegment,
 }: {
   stage: WorkspaceStageId;
   segments: TranscriptSegment[];
   projectTerms: NonNullable<ReturnType<typeof useJobWorkspaceData>["projectTermsQuery"]["data"]>["items"];
+  frequentTerms: FrequentTerm[];
+  frequentTermsLoading: boolean;
+  frequentTermsClassifiedBy: "ai" | "fallback" | null;
+  frequentThreshold: number;
+  frequentAiFilterEnabled: boolean;
+  frequentPanelHighlightSeq: number;
+  activeFrequentTerm: string | null;
+  doubtRevision: TranscriptRevision | null;
+  precheckBusy: boolean;
+  precheckFailureCount: number;
+  retryFailedBusy: boolean;
+  dictionaries: Dictionary[];
+  targetDictionaryId: string;
+  ignoredPendingKeys: string[];
+  addingPendingTerm: boolean;
+  hasSucceededRevision: boolean;
   selectedRevision: TranscriptRevision | null;
   summaryRevision: TranscriptRevision | null;
   summaryResult: TranscriptSummaryResult | null;
@@ -478,6 +884,20 @@ function StageWorkspace({
   onToggleExportOption: (key: keyof TranscriptExportOptions) => void;
   onExport: () => void;
   onSyncObsidian: () => void;
+  onFrequentThresholdChange: (value: number) => void;
+  onFrequentAiFilterChange: (value: boolean) => void;
+  onRunPrecheck: () => void;
+  onRetryFailedPrecheck: () => void;
+  onLocateFrequentTerm: (term: FrequentTerm) => void;
+  onLocateFrequentOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence) => void;
+  onEditFrequentOccurrence: (term: FrequentTerm, occurrence: FrequentTermOccurrence, scope: "current" | "all") => void;
+  onEditDoubt: (item: TranscriptRevisionDiffItem) => void;
+  onTargetDictionaryChange: (value: string) => void;
+  onAddPendingTerm: (input: PendingTermInput) => Promise<void>;
+  onAddPendingTerms: (items: PendingTermInput[]) => Promise<void>;
+  onIgnorePendingItem: (key: string, input: { term?: string; segmentId?: string; source: "frequent_term" | "doubt" }) => void;
+  onIgnorePendingItems: (items: PendingIgnoreInput[]) => Promise<void>;
+  onJumpToPendingSegment: (segmentId: string, startMs?: number, source?: "frequent_term" | "doubt", term?: string) => void;
   onSavedSegment: (segment: TranscriptSegment, beforeText?: string, afterText?: string) => void;
   onJumpToSegment: (segmentId: string, startMs?: number) => void;
 }) {
@@ -505,14 +925,48 @@ function StageWorkspace({
 
   if (stage === "precheck") {
     return (
-      <StagePanel title="词组/疑点核对" description="下一轮会把待确认列表完整迁入这里；当前先显示真实计数和旧版回退入口。">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <MetricTile label="待确认疑点" value="见右侧" />
-          <MetricTile label="确认入库/替换/忽略" value="保留" />
-          <MetricTile label=">200 分批提交" value="保留" />
-        </div>
-        <p className="text-sm text-muted-foreground">旧版待确认面板仍可用；新版迁入时会复用现有 `FrequentTermsPanel` 的确认、替换、忽略、定位和失败批次重试能力。</p>
-      </StagePanel>
+      <div className="p-4">
+        <FrequentTermsPanel
+          open
+          onToggle={() => undefined}
+          threshold={frequentThreshold}
+          onThresholdChange={onFrequentThresholdChange}
+          terms={frequentTerms}
+          loading={frequentTermsLoading}
+          highlightSeq={frequentPanelHighlightSeq}
+          classifiedBy={frequentTermsClassifiedBy}
+          aiFilterEnabled={frequentAiFilterEnabled}
+          onAiFilterChange={onFrequentAiFilterChange}
+          precheckStatus={doubtRevision?.status ?? null}
+          precheckFailureCount={precheckFailureCount}
+          precheckBusy={precheckBusy}
+          onRunPrecheck={onRunPrecheck}
+          retryFailedBusy={retryFailedBusy}
+          onRetryFailedPrecheck={onRetryFailedPrecheck}
+          onContinueWithoutPrecheck={() => undefined}
+          activeTerm={activeFrequentTerm}
+          onLocate={onLocateFrequentTerm}
+          onLocateOccurrence={onLocateFrequentOccurrence}
+          onEditOccurrence={onEditFrequentOccurrence}
+          onEditDoubt={onEditDoubt}
+          doubtRevision={doubtRevision}
+          postCheckRevision={null}
+          postCheckActionBusy={false}
+          onPostCheckAction={async () => undefined}
+          dictionaries={dictionaries}
+          targetDictionaryId={targetDictionaryId}
+          onTargetDictionaryChange={onTargetDictionaryChange}
+          ignoredKeys={ignoredPendingKeys}
+          adding={addingPendingTerm}
+          hasSucceededRevision={hasSucceededRevision}
+          onAddToDictionary={onAddPendingTerm}
+          onAddManyToDictionary={onAddPendingTerms}
+          onIgnore={onIgnorePendingItem}
+          onIgnoreMany={onIgnorePendingItems}
+          onJumpToSegment={onJumpToPendingSegment}
+          onGoToRevision={() => undefined}
+        />
+      </div>
     );
   }
 
@@ -802,6 +1256,43 @@ function findLatestContentRevision(revisions: TranscriptRevision[]) {
       .filter((revision) => revision.mode !== "summary" && revision.mode !== "doubts" && revision.status === "succeeded")
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null
   );
+}
+
+function pendingItemKey(item: { source: "frequent_term" | "doubt"; term?: string; segmentId?: string }) {
+  return `${item.source}:${item.term ?? ""}:${item.segmentId ?? ""}`;
+}
+
+function formatPendingTermConfirmMessage(result: PendingTermConfirmResult) {
+  const parts = [`已确认 ${result.items.length} 个`];
+  if (result.created > 0) {
+    parts.push(`新入库 ${result.created} 个`);
+  }
+  if (result.skipped > 0) {
+    parts.push(`已存在 ${result.skipped} 个`);
+  }
+  if (result.updated > 0) {
+    parts.push(`更新 ${result.updated} 个`);
+  }
+  if (result.replacementMisses?.length) {
+    parts.push(`${result.replacementMisses.length} 个未自动改原文`);
+  }
+  return parts.join("，");
+}
+
+function resolveReplacementRange(current: string, term: string, start: number, end: number) {
+  if (current.slice(start, end) === term) {
+    return { start, end };
+  }
+
+  const relocatedStart = current.indexOf(term);
+  if (relocatedStart < 0) {
+    return null;
+  }
+  const nextStart = current.indexOf(term, relocatedStart + term.length);
+  if (nextStart >= 0) {
+    return null;
+  }
+  return { start: relocatedStart, end: relocatedStart + term.length };
 }
 
 function formatStageName(stage: WorkspaceStageId) {
