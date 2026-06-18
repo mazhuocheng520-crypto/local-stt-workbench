@@ -879,7 +879,7 @@ export function JobWorkspacePage() {
         <QueryErrorState
           query={jobQuery}
           title="阶段工作区加载失败"
-          description="请检查后端服务是否可用，或回到旧版工作台继续处理。"
+          description="请检查后端服务是否可用，稍后重试或回到项目列表确认任务状态。"
         />
       </div>
     );
