@@ -6,9 +6,10 @@ import PizZip from "pizzip";
 import { dataDir } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { batchJobs } from "../db/schema.js";
-import { notFound } from "../http/errors.js";
+import { badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { createTranscriptJob, exportTranscriptJob } from "./transcription.js";
+import type { TranscriptTransport } from "./transcript-provider.js";
 import { softDeleteMedia } from "./trash.js";
 
 type BatchType = "upload" | "transcribe" | "export" | "delete";
@@ -18,6 +19,9 @@ type BatchPayload = {
   mediaIds?: string[];
   jobIds?: string[];
   format?: "md" | "txt" | "srt" | "vtt";
+  transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   result?: BatchExportResult;
   failures?: BatchFailure[];
 };
@@ -62,7 +66,7 @@ export function getBatchJob(id: string) {
 }
 
 export function createBatchJob(type: BatchType, payload: BatchPayload) {
-  const items = listPayloadItems(type, payload);
+  const items = requirePayloadItems(type, payload);
   const timestamp = nowIso();
   const job = {
     id: randomUUID(),
@@ -91,11 +95,7 @@ export function cancelBatchJob(id: string) {
 export function retryBatchJob(id: string) {
   const job = getBatchJob(id);
   const payload = parsePayload(job.payloadJson);
-  return createBatchJob(job.type, {
-    mediaIds: payload.mediaIds,
-    jobIds: payload.jobIds,
-    format: payload.format,
-  });
+  return createBatchJob(job.type, buildRetryPayload(job.type, payload));
 }
 
 export function getBatchExportDownload(id: string) {
@@ -127,7 +127,10 @@ async function processBatchJob(id: string) {
     }
     try {
       if (job.type === "transcribe") {
-        await createTranscriptJob(itemId, "standard");
+        await createTranscriptJob(itemId, payload.transport ?? "standard", {
+          dictionaryIds: payload.dictionaryIds ?? [],
+          includeProjectTerms: payload.includeProjectTerms !== false,
+        });
       } else if (job.type === "export") {
         const result = exportTranscriptJob(itemId, payload.format ?? "md");
         exportFiles.push({ jobId: itemId, filename: result.filename, content: result.content });
@@ -198,6 +201,45 @@ function listPayloadItems(type: BatchType, payload: BatchPayload) {
   return payload.mediaIds ?? [];
 }
 
+function requirePayloadItems(type: BatchType, payload: BatchPayload) {
+  const items = listPayloadItems(type, payload);
+  if (items.length === 0) {
+    throw badRequest(emptyBatchMessage(type));
+  }
+  return items;
+}
+
+function emptyBatchMessage(type: BatchType) {
+  if (type === "export") {
+    return "批量导出至少需要一个已完成的转写任务";
+  }
+  if (type === "transcribe") {
+    return "批量转写至少需要一个媒体文件";
+  }
+  if (type === "delete") {
+    return "批量删除至少需要一个媒体文件";
+  }
+  return "批处理至少需要一个待处理文件";
+}
+
+function buildRetryPayload(type: BatchType, payload: BatchPayload): BatchPayload {
+  const failedItemIds = payload.failures?.map((failure) => failure.itemId).filter(Boolean) ?? [];
+  const retryPayload: BatchPayload = {
+    format: payload.format,
+    transport: payload.transport,
+    dictionaryIds: payload.dictionaryIds,
+    includeProjectTerms: payload.includeProjectTerms,
+  };
+
+  if (type === "export") {
+    retryPayload.jobIds = failedItemIds.length > 0 ? failedItemIds : payload.jobIds;
+  } else {
+    retryPayload.mediaIds = failedItemIds.length > 0 ? failedItemIds : payload.mediaIds;
+  }
+
+  return retryPayload;
+}
+
 async function writeBatchExportZip(batchId: string, format: NonNullable<BatchPayload["format"]>, files: BatchExportFile[]) {
   const outputDir = join(dataDir, "batch-exports");
   await mkdir(outputDir, { recursive: true });
@@ -263,9 +305,11 @@ async function runWithConcurrency<T>(items: T[], concurrency: number, worker: (i
 }
 
 export const __batchJobTestInternals = {
+  buildRetryPayload,
   formatDateForFilename,
   listPayloadItems,
   parsePayload,
+  requirePayloadItems,
   runWithConcurrency,
   uniqueZipName,
   writeBatchExportZip,

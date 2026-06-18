@@ -6,10 +6,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { join } from "node:path";
 import { ZodError } from "zod";
-import { logsDir } from "./config/paths.js";
+import { logsDir, workspaceRoot } from "./config/paths.js";
 import { applyMigrations, closeDatabase } from "./db/client.js";
 import { HttpError } from "./http/errors.js";
 import { registerAuditRoutes } from "./routes/audit.js";
+import { registerBackupRoutes } from "./routes/backups.js";
 import { registerBatchJobRoutes } from "./routes/batch-jobs.js";
 import { registerCodexOAuthRoutes } from "./routes/codex-oauth.js";
 import { registerDictionaryRoutes } from "./routes/dictionaries.js";
@@ -29,23 +30,37 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerTranscriptionRoutes } from "./routes/transcription.js";
 import { registerTrashRoutes } from "./routes/trash.js";
+import { scheduleStartupAutoBackup } from "./services/auto-backup.js";
 import { ensureDefaultGlobalDictionary } from "./services/dictionaries.js";
 import { createErrorReport } from "./services/error-reports.js";
 import { buildHealthResponse } from "./services/health.js";
 import { ensureMigratedDefaultLlmProfile } from "./services/llm-profiles.js";
 import { ensureBuiltInPromptTemplates } from "./services/prompt-templates.js";
+import { reconcileInterruptedRevisions } from "./services/revisions.js";
 import { startTranscriptJobPoller } from "./services/transcription.js";
 import { startTrashCleanupTimer } from "./services/trash.js";
 
-config({ path: "../../.env" });
+config({ path: join(workspaceRoot, ".env") });
 
-const maxFileBytes = 2 * 1024 * 1024 * 1024;
+const maxJsonBodyBytes = readPositiveIntegerEnv("API_JSON_BODY_LIMIT_BYTES", 5 * 1024 * 1024);
+const maxFileBytes = readPositiveIntegerEnv("API_UPLOAD_FILE_LIMIT_BYTES", 2 * 1024 * 1024 * 1024);
+const localClientHeaderName = "x-local-stt-client";
+const localClientHeaderValue = "web";
+const safeHttpMethods = new Set(["GET", "HEAD", "OPTIONS"]);
+export const allowedCorsOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+  "tauri://localhost",
+] as const;
 
 type Timer = ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>;
 
 export type CreateAppOptions = {
   cleanLogs?: boolean;
   logger?: boolean;
+  requireLocalClientHeader?: boolean;
   runMigrations?: boolean;
   startPoller?: boolean;
 };
@@ -63,8 +78,9 @@ export async function createApp(options: CreateAppOptions = {}) {
     childLoggerFactory(logger, bindings, opts) {
       return logger.child({ ...bindings, requestId: bindings.reqId }, opts);
     },
-    bodyLimit: maxFileBytes,
+    bodyLimit: maxJsonBodyBytes,
   });
+  const requireLocalClientHeader = options.requireLocalClientHeader ?? true;
 
   if (options.runMigrations ?? true) {
     applyMigrations();
@@ -74,7 +90,28 @@ export async function createApp(options: CreateAppOptions = {}) {
   }
 
   await app.register(cors, {
-    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+    origin: [...allowedCorsOrigins],
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (safeHttpMethods.has(request.method)) {
+      return;
+    }
+
+    const origin = request.headers.origin;
+    const clientHeader = request.headers[localClientHeaderName];
+    const clientHeaderValue = Array.isArray(clientHeader) ? clientHeader[0] : clientHeader;
+    const isAllowedOrigin = !origin || allowedCorsOrigins.includes(origin as (typeof allowedCorsOrigins)[number]);
+    const shouldRequireClientHeader = Boolean(origin) || requireLocalClientHeader;
+
+    if (!isAllowedOrigin || (shouldRequireClientHeader && clientHeaderValue !== localClientHeaderValue)) {
+      return reply.status(403).send({
+        error: {
+          code: "FORBIDDEN_ORIGIN",
+          message: "请求来源未通过本地客户端校验",
+        },
+      });
+    }
   });
 
   await app.register(multipart, {
@@ -97,6 +134,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerLlmProfileRoutes(app);
   await registerSearchRoutes(app);
   await registerAuditRoutes(app);
+  await registerBackupRoutes(app);
   await registerTranscriptionRoutes(app);
   await registerDictionaryRoutes(app);
   await registerErrorCorrectionRoutes(app);
@@ -109,9 +147,13 @@ export async function createApp(options: CreateAppOptions = {}) {
   await registerPromptTemplateRoutes(app);
   await registerRevisionRoutes(app);
 
+  if (options.startPoller ?? true) {
+    reconcileInterruptedRevisions(app.log);
+  }
   const transcriptPollerTimer = (options.startPoller ?? true) ? startTranscriptJobPoller(app.log) : null;
   const trashCleanupTimers = (options.startPoller ?? true) ? startTrashCleanupTimer(app.log) : [];
   const logCleanupTimers = (options.cleanLogs ?? true) ? startLogCleanup(app) : [];
+  const autoBackupTimer = (options.runMigrations ?? true) ? scheduleStartupAutoBackup(app.log) : null;
 
   app.setErrorHandler((error, _request, reply) => {
     app.log.error(error);
@@ -134,10 +176,10 @@ export async function createApp(options: CreateAppOptions = {}) {
       });
     }
 
-    const message = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
-    createErrorReport({
+    const internalMessage = error instanceof Error && error.message ? `服务端处理失败：${error.message}` : "服务端处理失败";
+    const report = createErrorReport({
       source: "api",
-      message,
+      message: internalMessage,
       stack: error instanceof Error ? error.stack : undefined,
       context: {
         method: _request.method,
@@ -148,7 +190,8 @@ export async function createApp(options: CreateAppOptions = {}) {
     return reply.status(500).send({
       error: {
         code: "INTERNAL_SERVER_ERROR",
-        message,
+        message: "服务端处理失败，请稍后重试；如需排查，请在设置页查看错误报告。",
+        reportId: report.id,
       },
     });
   });
@@ -163,11 +206,23 @@ export async function createApp(options: CreateAppOptions = {}) {
     for (const timer of logCleanupTimers) {
       clearTimeout(timer);
     }
+    if (autoBackupTimer) {
+      clearTimeout(autoBackupTimer);
+    }
     closeDatabase();
     logStream?.close();
   });
 
   return app;
+}
+
+function readPositiveIntegerEnv(name: string, fallback: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function createDailyLogStream() {

@@ -3,6 +3,8 @@ import {
   createDictionaryRequestSchema,
   createProjectRequestSchema,
   batchJobSchema,
+  backupRecordSchema,
+  backupsResponseSchema,
   dictEntryListResponseSchema,
   dictEntrySchema,
   dictionarySchema,
@@ -26,6 +28,7 @@ import {
   settingsResponseSchema,
   personalMemorySchema,
   obsidianConfigSchema,
+  pendingReviewActionsResponseSchema,
   promptTemplateSchema,
   upsertPromptTemplateRequestSchema,
   createReferenceMaterialRequestSchema,
@@ -39,6 +42,8 @@ import {
   type CreateDictEntryRequest,
   type CreateDictionaryRequest,
   type BatchJob,
+  type BackupRecord,
+  type BackupsResponse,
   type DictEntry,
   type DictEntryListResponse,
   type Dictionary,
@@ -59,6 +64,7 @@ import {
   type PersonalMemory,
   type ObsidianConfig,
   type ObsidianSyncOptions,
+  type PendingReviewActionsResponse,
   type PromptTemplate,
   type Project,
   type ProjectAsset,
@@ -81,19 +87,26 @@ import {
   type UpsertPromptTemplateRequest,
 } from "@local-stt/shared";
 import { readFriendlyResponseError, readFriendlyXhrError, toUserErrorMessage } from "./error-messages";
+import { apiUrl } from "./api-url";
+
+export { apiUrl } from "./api-url";
+export type { BackupRecord, BackupsResponse };
 
 const maxMediaUploadBytes = 2 * 1024 * 1024 * 1024;
 const maxProjectAssetUploadBytes = 50 * 1024 * 1024;
+const localClientHeaderName = "X-Local-STT-Client";
+const localClientHeaderValue = "web";
+const safeHttpMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
+  const headers = withLocalClientHeader(init);
   if (init?.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(apiUrl(url), {
       ...init,
       headers,
     });
@@ -447,6 +460,16 @@ export async function getMetrics(): Promise<SystemMetrics> {
   return requestJson("/api/metrics");
 }
 
+export async function listBackups(): Promise<BackupsResponse> {
+  const data = await requestJson<unknown>("/api/backups");
+  return backupsResponseSchema.parse(data);
+}
+
+export async function createManualBackup(): Promise<BackupRecord> {
+  const data = await requestJson<unknown>("/api/backups/manual", { method: "POST" });
+  return backupRecordSchema.parse(data);
+}
+
 export async function getMedia(id: string): Promise<MediaFile> {
   const data = await requestJson<unknown>(`/api/media/${id}`);
   return mediaFileSchema.parse(data);
@@ -746,7 +769,8 @@ export function uploadReferenceMaterialFile(referenceId: string, file: File, onP
     };
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
-    xhr.open("POST", `/api/reference-materials/${referenceId}/files`);
+    xhr.open("POST", apiUrl(`/api/reference-materials/${referenceId}/files`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -833,10 +857,16 @@ export async function getJobSegments(
   return transcriptSegmentSchema.array().parse(data);
 }
 
-export async function getFrequentTerms(id: string, threshold = 8): Promise<FrequentTermsResponse> {
+export async function getFrequentTerms(id: string, threshold = 8, options: { aiFilter?: boolean } = {}): Promise<FrequentTermsResponse> {
   const params = new URLSearchParams({ threshold: String(threshold) });
+  params.set("aiFilter", String(options.aiFilter === true));
   const data = await requestJson<unknown>(`/api/jobs/${id}/frequent-terms?${params.toString()}`);
   return frequentTermsResponseSchema.parse(data);
+}
+
+export async function listJobPendingActions(id: string): Promise<PendingReviewActionsResponse> {
+  const data = await requestJson<unknown>(`/api/jobs/${id}/pending-actions`);
+  return pendingReviewActionsResponseSchema.parse(data);
 }
 
 export async function batchReplaceJobTerm(
@@ -936,6 +966,37 @@ export async function recordPendingAction(
   await requestJson(`/api/jobs/${id}/pending-actions`, {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export type ConfirmPendingTermInput = {
+  term: string;
+  dictionaryTerm?: string;
+  replacement?: {
+    from: string;
+    to: string;
+  };
+  segmentId: string;
+  dictionaryId: string;
+  source: "frequent_term" | "doubt";
+};
+
+export type ConfirmPendingTermsResult = {
+  items: ConfirmPendingTermInput[];
+  created: number;
+  updated: number;
+  skipped: number;
+  updatedSegments: TranscriptSegment[];
+  replacementMisses: Array<{ segmentId: string; from: string; to: string }>;
+};
+
+export async function confirmPendingTermsToDictionary(
+  id: string,
+  items: ConfirmPendingTermInput[]
+): Promise<ConfirmPendingTermsResult> {
+  return requestJson(`/api/jobs/${id}/pending-actions/confirm-to-dictionary`, {
+    method: "POST",
+    body: JSON.stringify({ items }),
   });
 }
 
@@ -1067,7 +1128,8 @@ export function uploadMedia(projectId: string, file: File, onProgress: (progress
     };
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
-    xhr.open("POST", `/api/projects/${projectId}/media`);
+    xhr.open("POST", apiUrl(`/api/projects/${projectId}/media`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -1081,6 +1143,8 @@ export async function importMediaFromUrl(input: {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: "standard" | "flash";
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   cookiesSource?: UrlImportCookiesSource;
 }): Promise<MediaFile> {
   const data = await requestJson<unknown>(`/api/projects/${input.projectId}/media/import-url`, {
@@ -1090,6 +1154,8 @@ export async function importMediaFromUrl(input: {
       overwrite: input.overwrite,
       autoTranscribe: input.autoTranscribe,
       transport: input.transport,
+      dictionaryIds: input.dictionaryIds,
+      includeProjectTerms: input.includeProjectTerms,
       cookiesSource: input.cookiesSource,
     }),
   });
@@ -1147,7 +1213,8 @@ export function uploadProjectAsset(projectId: string, file: File, onProgress: (p
     };
 
     xhr.onerror = () => reject(new Error("网络异常，请检查连接后重试"));
-    xhr.open("POST", `/api/projects/${projectId}/assets`);
+    xhr.open("POST", apiUrl(`/api/projects/${projectId}/assets`));
+    xhr.setRequestHeader(localClientHeaderName, localClientHeaderValue);
     xhr.send(formData);
   });
 }
@@ -1162,10 +1229,22 @@ function readXhrError(xhr: XMLHttpRequest) {
 
 async function safeFetch(input: RequestInfo | URL, init?: RequestInit) {
   try {
-    return await fetch(input, init);
+    return await fetch(typeof input === "string" ? apiUrl(input) : input, {
+      ...init,
+      headers: withLocalClientHeader(init),
+    });
   } catch (error) {
     throw new Error(toUserErrorMessage(error));
   }
+}
+
+function withLocalClientHeader(init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (!safeHttpMethods.has(method)) {
+    headers.set(localClientHeaderName, localClientHeaderValue);
+  }
+  return headers;
 }
 
 function readDownloadFilename(contentDisposition: string | null) {
@@ -1199,8 +1278,11 @@ export type EntityType =
   | "project_asset"
   | "project_term"
   | "reference_material"
+  | "backup"
   | "batch_job"
   | "obsidian_config"
+  | "llm_profile"
+  | "prompt_template"
   | "personal_memory"
   | "settings";
 
@@ -1291,6 +1373,9 @@ export async function createBatchJob(input: {
   mediaIds?: string[];
   jobIds?: string[];
   format?: "md" | "txt" | "srt" | "vtt";
+  transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
 }): Promise<BatchJob> {
   const data = await requestJson<unknown>("/api/batch-jobs", {
     method: "POST",

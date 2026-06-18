@@ -27,7 +27,7 @@ export function SimpleConfirmDialog({
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             取消
           </Button>
-          <Button type="button" variant="destructive" onClick={onConfirm} disabled={busy}>
+          <Button type="button" variant="destructive" data-testid="simple-confirm-confirm" onClick={onConfirm} disabled={busy}>
             {busy ? busyLabel : confirmLabel}
           </Button>
         </div>
@@ -69,6 +69,62 @@ export function StrongNumberConfirmDialog({
           </Button>
           <Button type="button" variant="destructive" onClick={onConfirm} disabled={!canConfirm || busy}>
             {busy ? "删除中..." : "确认批量删除"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function StrongTextConfirmDialog({
+  title,
+  description,
+  expectedValue,
+  value,
+  busy,
+  busyLabel = "删除中...",
+  confirmLabel,
+  inputLabel = "确认名称",
+  onValueChange,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  description: string;
+  expectedValue: string;
+  value: string;
+  busy: boolean;
+  busyLabel?: string;
+  confirmLabel: string;
+  inputLabel?: string;
+  onValueChange: (value: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const canConfirm = value.trim() === expectedValue.trim() && expectedValue.trim().length > 0;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 px-4" role="dialog" aria-modal="true">
+      <div className="w-full max-w-md rounded-lg border bg-background p-5 shadow-xl">
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">{description}</p>
+        <p className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-sm font-medium break-all">{expectedValue}</p>
+        <label className="mt-4 block text-sm font-medium" htmlFor="strong-text-confirm-input">
+          {inputLabel}
+        </label>
+        <input
+          id="strong-text-confirm-input"
+          className="mt-2 h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+          value={value}
+          onChange={(event) => onValueChange(event.target.value)}
+          placeholder="输入上方完整名称"
+          autoFocus
+        />
+        <div className="mt-5 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+            取消
+          </Button>
+          <Button type="button" variant="destructive" onClick={onConfirm} disabled={!canConfirm || busy}>
+            {busy ? busyLabel : confirmLabel}
           </Button>
         </div>
       </div>

@@ -6,6 +6,7 @@ import {
   buildLlmCredentials,
   buildLlmCredentialsForActive,
   buildTranscriptCredentials,
+  settingDefinitions,
   validateFlashCredentials,
   validateLlmCredentials,
   validateLlmCredentialsForActive,
@@ -13,6 +14,17 @@ import {
 } from "./settings.js";
 
 describe("settings credential helpers", () => {
+  it("默认关闭转写完成后的自动 AI 总结", () => {
+    expect(settingDefinitions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "workflow.autoSummaryEnabled",
+          defaultValue: "false",
+        }),
+      ])
+    );
+  });
+
   it("从设置表映射转写凭证并填充默认项", () => {
     const creds = buildTranscriptCredentials({
       "volcengine.asr.appKey": "app-key",

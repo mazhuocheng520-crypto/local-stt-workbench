@@ -1,17 +1,18 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspaceRoot } from "../config/paths.js";
+import { packageRoot, workspaceRoot } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { appSettings } from "../db/schema.js";
+import { resolveRuntimeToolBinary, type RuntimeToolName } from "./runtime-tools.js";
 import { buildTranscriptCredentials, readEffectiveSettings } from "./settings.js";
 import { resolveYtDlpBinary } from "./url-import.js";
 
-const appVersion = readAppVersion();
+const appVersion = readAppVersionFromRoots([packageRoot, workspaceRoot]);
 
 export async function buildHealthResponse() {
   const dbStatus = checkDatabase();
-  const ffmpegAvailable = await checkCommandAvailable("ffmpeg", ["-version"]);
+  const ffmpeg = await readRuntimeToolStatus("ffmpeg", ["-version"]);
   const ytDlp = await readYtDlpStatus();
   const settings = readEffectiveSettings();
   const creds = buildTranscriptCredentials(settings);
@@ -25,7 +26,7 @@ export async function buildHealthResponse() {
     timestamp: new Date().toISOString(),
     version: appVersion,
     db: dbStatus,
-    ffmpegAvailable,
+    ffmpegAvailable: ffmpeg.available,
     ytDlpAvailable: ytDlp.available,
     ytDlpVersion: ytDlp.version,
     asrConfigured,
@@ -33,15 +34,23 @@ export async function buildHealthResponse() {
   };
 }
 
-function readAppVersion() {
-  try {
-    const raw = readFileSync(join(workspaceRoot, "package.json"), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed === "object" && parsed !== null && "version" in parsed && typeof parsed.version === "string") {
-      return parsed.version;
+export function readAppVersionFromRoots(roots: string[]) {
+  const seen = new Set<string>();
+  for (const root of roots) {
+    if (seen.has(root)) {
+      continue;
     }
-  } catch {
-    // 健康检查不能因为版本文件读取失败而整体失败。
+    seen.add(root);
+
+    try {
+      const raw = readFileSync(join(root, "package.json"), "utf8");
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed === "object" && parsed !== null && "version" in parsed && typeof parsed.version === "string") {
+        return parsed.version;
+      }
+    } catch {
+      // 版本元数据缺失或损坏时，健康检查仍需返回可用状态。
+    }
   }
   return "unknown";
 }
@@ -55,24 +64,13 @@ function checkDatabase(): "ok" | "error" {
   }
 }
 
-function checkCommandAvailable(command: string, args: string[]) {
-  return new Promise<boolean>((resolve) => {
-    const child = spawn(command, args, { windowsHide: true });
-    const timer = setTimeout(() => {
-      child.kill();
-      resolve(false);
-    }, 1500);
-
-    child.once("error", () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
-
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      resolve(code === 0);
-    });
-  });
+async function readRuntimeToolStatus(tool: RuntimeToolName, args: string[]) {
+  const command = await resolveRuntimeToolBinary(tool);
+  if (!command) {
+    return { available: false, version: null as string | null };
+  }
+  const version = await readCommandOutput(command, args);
+  return { available: Boolean(version), version };
 }
 
 async function readYtDlpStatus() {
@@ -81,29 +79,29 @@ async function readYtDlpStatus() {
     return { available: false, version: null as string | null };
   }
 
-  const version = await readCommandOutput(binary, ["--version"]);
+  const version = await readCommandOutput(binary, ["--version"], 10000);
   return { available: Boolean(version), version };
 }
 
-function readCommandOutput(command: string, args: string[]) {
-  return new Promise<string | null>((resolve) => {
+function readCommandOutput(command: string, args: string[], timeoutMs = 1500) {
+  return new Promise<string | null>((resolveOutput) => {
     const child = spawn(command, args, { windowsHide: true });
     let stdout = "";
     const timer = setTimeout(() => {
       child.kill();
-      resolve(null);
-    }, 1500);
+      resolveOutput(null);
+    }, timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
     });
     child.once("error", () => {
       clearTimeout(timer);
-      resolve(null);
+      resolveOutput(null);
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      resolve(code === 0 ? stdout.trim() || null : null);
+      resolveOutput(code === 0 ? stdout.trim() || null : null);
     });
   });
 }

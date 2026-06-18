@@ -2,6 +2,38 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构记录重要变更。
 
+## [1.0.2] - 2026-06-09
+
+### Added
+
+- 新增 Windows 发布就绪清单、签名说明、第三方运行时声明和本轮发布硬化汇总文档。
+- 新增 `pnpm check:release-draft-artifacts`，用于生成内部 unsigned 草稿包、运行包内校验器并验证 release manifest。
+- 新增 release artifact 生成脚本，输出安装包、运行时元数据、发布清单、内部测试说明和包内 PowerShell 校验器。
+
+### Changed
+
+- `quality-gate` 增加 release/draft artifact 相关步骤，正式发布链路继续阻断未签名安装包。
+- 内部测试包现在必须带 `UNSIGNED_DRAFT_DO_NOT_PUBLISH.txt`、`INTERNAL_TESTER_README.md` 和 `VERIFY_RELEASE_PACKAGE.ps1`。
+- 升级测试链路改为使用独立 fixture 目录，避免旧安装包污染正式 bundle 目录。
+
+### Fixed
+
+- 修复 Windows PowerShell 下中文安装包名导致 verifier 路径乱码的问题。
+- 修复内部草稿包自动门禁在 Windows 下调用 `pnpm`、处理带空格路径和执行 PowerShell verifier 的问题。
+
+### Known Limitations
+
+- `听课记_1.0.2_x64-setup.exe` 当前仍未签名，只允许内部受控测试，不允许公开发布给普通用户。
+
+## [1.0.1] - 2026-06-07
+
+### Changed
+
+- 补丁版本升级：同步 root、API、Web、Desktop、docs-site、shared workspace package 与 Tauri 桌面元数据版本到 `1.0.1`。
+- 升级测试工具链补丁版本：`vitest` / `@vitest/coverage-v8` 到 `4.1.8`，`tsx` 到 `4.22.4`。
+- e2e 版本显示断言改为读取 root `package.json`，避免 mock 健康接口继续测试旧版本号。
+- 本轮发布前自动验证已通过 `pnpm verify`、`pnpm check-integrity` 与 `pnpm audit --audit-level moderate`。
+
 ## [1.0.0] - 2026-05-27
 
 ### Added
@@ -19,6 +51,7 @@
 - 新增 API 覆盖率测试，API 行覆盖率达到 60% 以上。
 - 新增 Playwright 冒烟测试、Docker 本地运行配置、Tauri 桌面壳试水和数据目录迁移脚本。
 - 新增 VitePress 文档站、英文 README、MIT License、贡献指南、行为准则和 GitHub 模板。
+- 新增 README 截图资产和 `pnpm docs:screenshots` 生成脚本，截图使用 mock 演示数据，不触碰本地数据库。
 
 ### Changed
 
@@ -31,6 +64,8 @@
 
 ### Fixed
 
+- 修复 `@volcengine/tos-sdk` 传递旧版 axios 导致 `pnpm audit --audit-level high` 失败的问题。
+- 修复 docs-site / drizzle-kit 开发工具链中的 Vite / esbuild 中危审计告警，`pnpm audit` 已无已知漏洞。
 - 修复多文件上传只能处理单文件的问题。
 - 修复批量导出没有可下载产物的问题。
 - 修复移动端 AI 自检按钮依赖 hover、不可稳定点击的问题。
@@ -43,7 +78,6 @@
 
 - Tauri 目前只验证开发壳和 Rust 编译，尚未发布 Windows/macOS 安装包。
 - 图片参考资料暂不做 OCR 提词。
-- `@volcengine/tos-sdk` 的传递依赖存在安全审计告警，需要后续跟进上游 SDK。
 
 ## [0.1.0] - 2026-05-26
 

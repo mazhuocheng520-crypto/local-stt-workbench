@@ -20,6 +20,7 @@ RUN pnpm build
 
 FROM base AS runtime
 ENV HOST_API=0.0.0.0 \
+  ALLOW_REMOTE_API=true \
   PORT_API=5174 \
   PORT_WEB=5173 \
   DATA_DIR=/app/data

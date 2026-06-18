@@ -75,9 +75,8 @@ export async function registerReferenceMaterialRoutes(app: FastifyInstance) {
     await mkdir(getReferenceMaterialFilesDir(params.id), { recursive: true });
     const fileId = randomUUID();
     const originalPath = join(getReferenceMaterialFilesDir(params.id), buildSafeFileName(fileId, originalName));
-    await pipeline(uploadedFile.file, createWriteStream(originalPath));
-
     try {
+      await pipeline(uploadedFile.file, createWriteStream(originalPath));
       if (uploadedFile.file.truncated) {
         throw badRequest("参考资料不能超过 50MB");
       }

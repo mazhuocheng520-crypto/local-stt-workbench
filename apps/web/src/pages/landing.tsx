@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowRight,
   BookOpenText,
   CheckCircle2,
@@ -22,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { cn } from "@/lib/utils";
 import { getHealth, listProjects, listRecentTranscriptJobs } from "@/lib/api";
+import { buildLandingBackendStatus } from "./landing-backend-status";
 import { appTitle, formatDuration, formatRelativeTime, formatTransportName, useDocumentTitle } from "./_shared";
 
 const navItems = [
@@ -100,13 +102,18 @@ export function LandingPage() {
   useDocumentTitle(appTitle);
   const projectsQuery = useQuery({ queryKey: ["landing-projects"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["landing-recent-jobs"], queryFn: listRecentTranscriptJobs });
-  const healthQuery = useQuery({ queryKey: ["landing-health"], queryFn: getHealth });
+  const healthQuery = useQuery({ queryKey: ["landing-health"], queryFn: getHealth, retry: false });
 
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
   const recentJobs = useMemo(() => recentJobsQuery.data ?? [], [recentJobsQuery.data]);
   const recentCards = useMemo(() => buildRecentCards(projects, recentJobs), [projects, recentJobs]);
   const configuredCount = countConfiguredSystems(healthQuery.data);
   const totalMinutes = Math.round(projects.reduce((total, project) => total + (project.latestDurationSec ?? 0), 0) / 60);
+  const backendStatus = buildLandingBackendStatus({
+    isError: healthQuery.isError,
+    isFetching: healthQuery.isFetching,
+    error: healthQuery.error,
+  });
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#f6f8fb] text-slate-950 dark:bg-zinc-950 dark:text-white">
@@ -180,6 +187,29 @@ export function LandingPage() {
                 </span>
               ))}
             </div>
+            {backendStatus ? (
+              <div
+                role="alert"
+                className="mt-6 max-w-xl rounded-lg border border-amber-300 bg-amber-50/92 p-4 text-sm text-amber-950 shadow-sm backdrop-blur dark:border-amber-400/40 dark:bg-amber-950/35 dark:text-amber-100"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{backendStatus.title}</p>
+                    <p className="mt-1 break-words leading-6">{backendStatus.detail}</p>
+                    <p className="mt-1 leading-6 text-amber-800 dark:text-amber-100/80">{backendStatus.description}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" size="sm" disabled={healthQuery.isFetching} onClick={() => void healthQuery.refetch()}>
+                        {backendStatus.retryLabel}
+                      </Button>
+                      <Button asChild variant="secondary" size="sm">
+                        <Link to="/app/settings">{backendStatus.settingsLabel}</Link>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <aside className="hidden rounded-lg border border-white/70 bg-white/[0.78] p-4 shadow-xl shadow-slate-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.08] lg:block">
@@ -188,7 +218,9 @@ export function LandingPage() {
                 <p className="text-sm font-semibold">今日工作区</p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">项目、任务和配置状态</p>
               </div>
-              <Badge variant="secondary">{healthQuery.isSuccess ? `${configuredCount}/4 就绪` : "检查中"}</Badge>
+              <Badge variant={healthQuery.isError ? "destructive" : "secondary"}>
+                {healthQuery.isError ? "后端不可用" : healthQuery.isSuccess ? `${configuredCount}/4 就绪` : "检查中"}
+              </Badge>
             </div>
             <div className="mt-4 grid grid-cols-3 gap-2">
               <Metric label="项目" value={projectsQuery.isLoading ? "..." : String(projects.length)} />

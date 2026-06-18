@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   AlertCircle,
   CheckCircle2,
@@ -51,6 +51,7 @@ export function ProjectListPage() {
   useDocumentTitle(appTitle);
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const location = useLocation();
   const [projectViewMode, setProjectViewMode] = useState<ProjectViewMode>(
     () => (safeReadStorage("projectList.viewMode") === "card" ? "card" : "list")
   );
@@ -59,7 +60,7 @@ export function ProjectListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [projectDeleteTarget, setProjectDeleteTarget] = useState<ProjectListItem | null>(null);
   const [projectDeleteConfirm, setProjectDeleteConfirm] = useState("");
-  const [onboardingDismissed, setOnboardingDismissed] = useState(() => safeReadStorage("onboarding.completed") === "true");
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   const recentJobsQuery = useQuery({ queryKey: ["recent-transcript-jobs"], queryFn: listRecentTranscriptJobs });
@@ -85,6 +86,7 @@ export function ProjectListPage() {
   const recentJobs = useMemo(() => recentJobsQuery.data ?? [], [recentJobsQuery.data]);
   const latestRecentJob = recentJobs[0] ?? null;
   const visibleRecentJobs = latestRecentJob ? recentJobs.slice(1, 4) : recentJobs.slice(0, 3);
+  const firstProject = projects[0] ?? null;
   const systemItems = buildSystemStatusItems(healthQuery.data);
   const incompleteItems = systemItems.filter((item) => !item.ok);
   const hasIncompleteSettings = healthQuery.isError || incompleteItems.length > 0;
@@ -108,25 +110,44 @@ export function ProjectListPage() {
       },
       {
         title: "上传录音或视频",
-        description: "支持 MP3、WAV、M4A、MP4、MOV、MKV，单文件上限 2GB。",
+        description: "文件先进入本机项目目录；开始转写前会再次提示外部服务、费用和数据流向。",
         done: hasAnyMedia,
+        to: firstProject ? `/app/projects/${firstProject.id}` : undefined,
+        actionLabel: firstProject ? "上传文件" : undefined,
       },
       {
         title: "开始转写并进入工作台",
-        description: "转写任务会出现在右侧最近转写，完成后直接进入校对工作台。",
+        description: "任务会出现在右侧最近转写；完成后进入工作台校对、整理和导出。",
         done: recentJobs.length > 0,
+        to: latestRecentJob ? `/app/jobs/${latestRecentJob.id}` : firstProject ? `/app/projects/${firstProject.id}` : undefined,
+        actionLabel: latestRecentJob ? "进入工作台" : firstProject ? "去项目里开始转写" : undefined,
       },
     ],
-    [configurationReady, hasAnyMedia, projects.length, recentJobs.length]
+    [configurationReady, firstProject, hasAnyMedia, latestRecentJob, projects.length, recentJobs.length]
   );
   const onboardingComplete = onboardingSteps.every((step) => step.done);
 
   useEffect(() => {
-    if (onboardingComplete && !onboardingDismissed) {
+    if (onboardingComplete) {
       safeWriteStorage("onboarding.completed", "true");
-      setOnboardingDismissed(true);
     }
-  }, [onboardingComplete, onboardingDismissed]);
+  }, [onboardingComplete]);
+
+  useEffect(() => {
+    if (location.hash === "#setup") {
+      setOnboardingDismissed(false);
+    }
+  }, [location.hash]);
+
+  useEffect(() => {
+    if (location.hash !== "#setup" || onboardingComplete || onboardingDismissed) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      document.getElementById("setup")?.scrollIntoView({ block: "start" });
+    });
+  }, [location.hash, onboardingComplete, onboardingDismissed, projects.length]);
 
   const filteredProjects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -206,10 +227,9 @@ export function ProjectListPage() {
         }
       />
 
-      {!onboardingDismissed && projects.length > 0 && <OnboardingPanel steps={onboardingSteps} onDismiss={() => {
-        safeWriteStorage("onboarding.completed", "true");
-        setOnboardingDismissed(true);
-      }} />}
+      {!onboardingComplete && !onboardingDismissed && projects.length > 0 && (
+        <OnboardingPanel steps={onboardingSteps} onDismiss={() => setOnboardingDismissed(true)} />
+      )}
 
       <section className="panel p-3">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_180px]">
@@ -269,13 +289,10 @@ export function ProjectListPage() {
             <LoadingSkeleton variant={projectViewMode === "card" ? "card" : "list"} />
           ) : projectsQuery.isError ? (
             <ErrorPanel message="项目加载失败" onRetry={() => projectsQuery.refetch()} />
-          ) : projects.length === 0 && !onboardingDismissed ? (
+          ) : projects.length === 0 && !onboardingComplete && !onboardingDismissed ? (
             <FirstRunGuide
               steps={onboardingSteps}
-              onDismiss={() => {
-                safeWriteStorage("onboarding.completed", "true");
-                setOnboardingDismissed(true);
-              }}
+              onDismiss={() => setOnboardingDismissed(true)}
             />
           ) : projects.length === 0 ? (
             <EmptyState
@@ -395,15 +412,25 @@ export function ProjectListPage() {
   );
 }
 
+function getOnboardingProgress(steps: OnboardingStep[]) {
+  const completed = steps.filter((step) => step.done).length;
+  return { completed, percent: Math.round((completed / steps.length) * 100) };
+}
+
 function FirstRunGuide({ steps, onDismiss }: { steps: OnboardingStep[]; onDismiss: () => void }) {
+  const progress = getOnboardingProgress(steps);
+
   return (
-    <section className="flex min-h-[560px] items-center justify-center rounded-2xl border bg-card p-6 shadow-sm">
+    <section id="setup" className="flex min-h-[560px] items-center justify-center rounded-2xl border bg-card p-6 shadow-sm">
       <div className="w-full max-w-4xl">
-        <p className="text-sm font-medium text-primary">第一次使用</p>
+        <p className="text-sm font-medium text-primary">第一次使用 · {progress.completed}/4</p>
         <h2 className="mt-2 text-3xl font-semibold">欢迎使用听课记</h2>
         <p className="mt-3 max-w-2xl text-base leading-7 text-muted-foreground">
           按下面 4 步走就能完成第一次转写。不会弄坏数据，后面每一步都可以返回重来。
         </p>
+        <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.percent}%` }} />
+        </div>
         <div className="mt-6 grid gap-3 md:grid-cols-2">
           {steps.map((step, index) => (
             <div key={step.title} className="rounded-xl border bg-background p-4">
@@ -419,6 +446,11 @@ function FirstRunGuide({ steps, onDismiss }: { steps: OnboardingStep[]; onDismis
                 <div className="min-w-0">
                   <h3 className="text-base font-semibold">{step.title}</h3>
                   <p className="mt-1 text-sm leading-6 text-muted-foreground">{step.description}</p>
+                  {!step.done && step.to && step.actionLabel && (
+                    <Button asChild size="sm" variant="outline" className="mt-3">
+                      <Link to={step.to}>{step.actionLabel}</Link>
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -432,7 +464,7 @@ function FirstRunGuide({ steps, onDismiss }: { steps: OnboardingStep[]; onDismis
             <Link to="/app/projects/new">先新建项目</Link>
           </Button>
           <Button type="button" size="lg" variant="ghost" onClick={onDismiss}>
-            稍后
+            暂时隐藏
           </Button>
         </div>
       </div>
@@ -441,17 +473,22 @@ function FirstRunGuide({ steps, onDismiss }: { steps: OnboardingStep[]; onDismis
 }
 
 function OnboardingPanel({ steps, onDismiss }: { steps: OnboardingStep[]; onDismiss: () => void }) {
+  const progress = getOnboardingProgress(steps);
+
   return (
-    <section className="rounded-xl border border-primary/20 bg-primary/5 p-5 shadow-sm dark:bg-primary/10">
+    <section id="setup" className="rounded-xl border border-primary/20 bg-primary/5 p-5 shadow-sm dark:bg-primary/10">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-primary">第一次使用</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-primary">第一次使用 · {progress.completed}/4</p>
           <h2 className="mt-1 text-lg font-semibold">按 4 步跑通第一次转写</h2>
-          <p className="mt-1 text-sm text-muted-foreground">每一步完成后会自动打勾，全完成后这张卡会隐藏。</p>
+          <p className="mt-1 text-sm text-muted-foreground">每一步完成后会自动打勾，全完成后这张卡会隐藏；暂时隐藏不会把它标记为完成。</p>
         </div>
         <Button type="button" variant="ghost" size="icon" onClick={onDismiss} aria-label="关闭新手引导">
           <X className="h-4 w-4" />
         </Button>
+      </div>
+      <div className="mt-4 h-2 overflow-hidden rounded-full bg-background">
+        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.percent}%` }} />
       </div>
       <div className="mt-4 grid gap-3 lg:grid-cols-4">
         {steps.map((step, index) => (

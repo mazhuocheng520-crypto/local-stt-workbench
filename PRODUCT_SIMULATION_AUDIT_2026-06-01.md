@@ -1,5 +1,9 @@
 # 产品多视角模拟审计报告（2026-06-01）
 
+> ⚠️ **状态更新（2026-06-11 代码核对）：本报告的 3 个 P0 已全部修复。**
+> P0-1 设置页移动端横向溢出已修（`settings.tsx` 导航 `overflow-x-auto` + `min-w-0`）；P0-2 个人记忆已懒加载（`dictionary-list.tsx` query `enabled: memoryTab === "personal"`）；P0-3 字典页已分页（每页 20 条，后端 `listDictEntries` 分页）。
+> P1 中"任务工作台首屏重构"与 `job.tsx` 拆分仍未完成。当前未决事项的唯一入口见 `KNOWN_ISSUES.md`。
+
 ## 结论
 
 当前产品已经不是原型，核心链路能跑通：项目、上传、转写、AI 整理、字典、热词、导出、Obsidian、设置都有完整入口。自动化验证中，后端健康、30 个页面/视口组合导航、typecheck、lint、test、build 都通过。

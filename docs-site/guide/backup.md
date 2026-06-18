@@ -17,13 +17,22 @@
 pnpm backup
 ```
 
+手动备份会写入 `data/backups/manual/<时间>/`，包含：
+
+- `app.db`：通过 SQLite backup API 生成的一致数据库快照。
+- `projects/`：项目媒体、转换音频和项目资料。
+- `reference-materials/`：记忆中心参考资料文件。
+- `credential-key.bin`：本机凭证加密密钥。
+
+设置页的「数据 / 备份中心」也可以创建同样的手动备份。
+
 ## 手动恢复
 
 ```bash
-pnpm restore
+pnpm restore <备份目录>
 ```
 
-恢复前先停止 `pnpm dev`，避免数据库正在写入。
+恢复前先停止 `pnpm dev`，避免数据库正在写入。恢复会先创建 `data/pre-restore-<时间>/` 安全备份，再替换当前数据。
 
 ## 建议
 

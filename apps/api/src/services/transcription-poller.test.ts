@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  allQueue: [] as unknown[][],
+  allQueue: [] as Array<unknown[] | Error>,
   updates: [] as unknown[],
 }));
 
@@ -11,7 +11,13 @@ vi.mock("../db/client.js", () => {
     for (const method of ["from", "where", "orderBy", "innerJoin", "groupBy", "limit"]) {
       builder[method] = vi.fn(() => builder);
     }
-    builder.all = vi.fn(() => state.allQueue.shift() ?? []);
+    builder.all = vi.fn(() => {
+      const result = state.allQueue.shift();
+      if (result instanceof Error) {
+        throw result;
+      }
+      return result ?? [];
+    });
     builder.get = vi.fn(() => undefined);
     return builder;
   };
@@ -59,5 +65,16 @@ describe("transcription poller", () => {
       status: "failed",
       progressPercent: 100,
     });
+  });
+
+  it("轮询查询异常只记录日志并等待下一轮", () => {
+    const error = new Error("database is busy");
+    state.allQueue.push(error);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+    const timer = startTranscriptJobPoller(logger);
+    clearInterval(timer);
+
+    expect(logger.error).toHaveBeenCalledWith(error, "转写轮询失败");
   });
 });

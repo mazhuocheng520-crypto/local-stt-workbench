@@ -4,7 +4,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createProjectRequestSchema } from "@local-stt/shared";
 import { getProjectRawDir } from "../config/paths.js";
@@ -16,9 +16,13 @@ import {
   transcriptJobs,
   transcriptRevisions,
   transcriptSegments,
+  type MediaFileRow,
   type ProjectRow,
+  type TranscriptJobRow,
+  type TranscriptRevisionRow,
 } from "../db/schema.js";
 import { badRequest, notFound, unsupportedMediaType } from "../http/errors.js";
+import { buildFileCacheHeaders, isETagFresh } from "../http/file-cache.js";
 import { enqueueMediaConversion } from "../services/media-processing.js";
 import { getLatestJobForMedia } from "../services/transcription.js";
 import { softDeleteProject } from "../services/trash.js";
@@ -27,6 +31,11 @@ import { nowIso } from "../utils/time.js";
 
 const idParamsSchema = z.object({
   id: z.string().uuid(),
+});
+
+const projectsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 const mediaTypeWhitelist = new Set([
@@ -68,11 +77,19 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     return reply.code(201).send(project);
   });
 
-  app.get("/api/projects", async () => {
-    const rows = db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(desc(projects.createdAt)).all();
-    return rows
-      .map((project) => buildProjectListItem(project))
-      .sort((a, b) => Date.parse(b.latestJobUpdatedAt ?? b.updatedAt) - Date.parse(a.latestJobUpdatedAt ?? a.updatedAt));
+  app.get("/api/projects", async (request) => {
+    const query = projectsQuerySchema.parse(request.query);
+    const rows = db
+      .select()
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .orderBy(desc(projects.createdAt))
+      .limit(query.limit)
+      .offset(query.offset)
+      .all();
+    return buildProjectListItems(rows).sort(
+      (a, b) => Date.parse(b.latestJobUpdatedAt ?? b.updatedAt) - Date.parse(a.latestJobUpdatedAt ?? a.updatedAt)
+    );
   });
 
   app.get("/api/projects/recent-jobs", async () => {
@@ -281,8 +298,16 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const contentType = mediaFile.audioPath.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
     const fileSize = fileStat.size;
     const range = request.headers.range;
+    const cacheHeaders = buildFileCacheHeaders(fileStat);
 
     reply.header("Accept-Ranges", "bytes");
+    reply.header("Cache-Control", cacheHeaders.cacheControl);
+    reply.header("ETag", cacheHeaders.etag);
+    reply.header("Last-Modified", cacheHeaders.lastModified);
+
+    if (isETagFresh(request.headers["if-none-match"], cacheHeaders.etag)) {
+      return reply.code(304).send();
+    }
 
     if (range) {
       const match = range.match(/^bytes=(\d*)-(\d*)$/);
@@ -334,73 +359,128 @@ function buildSafeFileName(id: string, originalName: string) {
   return `${id}-${safeBase}${extension}`;
 }
 
-function buildProjectListItem(project: ProjectRow) {
-  const projectMediaFiles = db
+function buildProjectListItems(projectRows: ProjectRow[]) {
+  if (projectRows.length === 0) {
+    return [];
+  }
+
+  const projectIds = projectRows.map((project) => project.id);
+  const allMediaFiles = db
     .select()
     .from(mediaFiles)
-    .where(and(eq(mediaFiles.projectId, project.id), isNull(mediaFiles.deletedAt)))
+    .where(and(inArray(mediaFiles.projectId, projectIds), isNull(mediaFiles.deletedAt)))
     .orderBy(desc(mediaFiles.updatedAt))
     .all();
-  const jobsWithMedia = projectMediaFiles.flatMap((mediaFile) =>
-    db
-      .select()
-      .from(transcriptJobs)
-      .where(and(eq(transcriptJobs.mediaFileId, mediaFile.id), isNull(transcriptJobs.deletedAt)))
-      .all()
-      .map((job) => ({ job, mediaFile }))
-  );
-  jobsWithMedia.sort((a, b) => Date.parse(b.job.updatedAt) - Date.parse(a.job.updatedAt));
-  const latest = jobsWithMedia[0] ?? null;
-  const latestMedia = latest?.mediaFile ?? projectMediaFiles[0] ?? null;
-  const segmentCounts = latest ? getSegmentCounts(latest.job.id) : { total: 0, edited: 0 };
-  const revisionCount = jobsWithMedia.reduce(
-    (count, item) =>
-      count +
-      db
-        .select({ id: transcriptRevisions.id })
-        .from(transcriptRevisions)
-        .where(eq(transcriptRevisions.jobId, item.job.id))
-        .all().length,
-    0
-  );
 
-  return {
-    ...project,
-    mediaCount: projectMediaFiles.length,
-    latestMediaId: latestMedia?.id ?? null,
-    latestMediaName: latestMedia?.originalName ?? null,
-    latestMediaStatus: latestMedia?.status ?? null,
-    latestDurationSec: latestMedia?.durationSec ?? null,
-    latestJobId: latest?.job.id ?? null,
-    latestJobStatus: latest?.job.status ?? null,
-    latestJobUpdatedAt: latest?.job.updatedAt ?? latestMedia?.updatedAt ?? project.updatedAt,
-    latestSummaryOverview: latest ? getLatestSummaryOverview(latest.job.id) : null,
-    segmentCount: segmentCounts.total,
-    editedSegmentCount: segmentCounts.edited,
-    transcriptJobCount: jobsWithMedia.length,
-    revisionCount,
-  };
+  const mediaIds = allMediaFiles.map((mediaFile) => mediaFile.id);
+  const allJobs =
+    mediaIds.length > 0
+      ? db
+          .select()
+          .from(transcriptJobs)
+          .where(and(inArray(transcriptJobs.mediaFileId, mediaIds), isNull(transcriptJobs.deletedAt)))
+          .all()
+      : [];
+
+  const jobIds = allJobs.map((job) => job.id);
+  const allRevisions =
+    jobIds.length > 0
+      ? db
+          .select()
+          .from(transcriptRevisions)
+          .where(inArray(transcriptRevisions.jobId, jobIds))
+          .all()
+      : [];
+
+  const jobsByMedia = groupBy(allJobs, (job) => job.mediaFileId);
+  const mediaByProject = groupBy(allMediaFiles, (mediaFile) => mediaFile.projectId);
+  const revisionsByJob = groupBy(allRevisions, (revision) => revision.jobId);
+
+  const latestJobIds = projectRows
+    .map((project) => {
+      const projectMediaFiles = mediaByProject.get(project.id) ?? [];
+      const jobsWithMedia = jobsWithMediaForProject(projectMediaFiles, jobsByMedia);
+      jobsWithMedia.sort((a, b) => Date.parse(b.job.updatedAt) - Date.parse(a.job.updatedAt));
+      return jobsWithMedia[0]?.job.id ?? null;
+    })
+    .filter((id): id is string => Boolean(id));
+
+  const segmentCountsByJob = latestJobIds.length > 0 ? getSegmentCountsForJobs(latestJobIds) : new Map<string, { total: number; edited: number }>();
+
+  return projectRows.map((project) => {
+    const projectMediaFiles = mediaByProject.get(project.id) ?? [];
+    const jobsWithMedia = jobsWithMediaForProject(projectMediaFiles, jobsByMedia);
+    jobsWithMedia.sort((a, b) => Date.parse(b.job.updatedAt) - Date.parse(a.job.updatedAt));
+    const latest = jobsWithMedia[0] ?? null;
+    const latestMedia = latest?.mediaFile ?? projectMediaFiles[0] ?? null;
+    const segmentCounts = latest ? segmentCountsByJob.get(latest.job.id) ?? { total: 0, edited: 0 } : { total: 0, edited: 0 };
+    const revisionCount = jobsWithMedia.reduce((count, item) => count + (revisionsByJob.get(item.job.id)?.length ?? 0), 0);
+
+    return {
+      ...project,
+      mediaCount: projectMediaFiles.length,
+      latestMediaId: latestMedia?.id ?? null,
+      latestMediaName: latestMedia?.originalName ?? null,
+      latestMediaStatus: latestMedia?.status ?? null,
+      latestDurationSec: latestMedia?.durationSec ?? null,
+      latestJobId: latest?.job.id ?? null,
+      latestJobStatus: latest?.job.status ?? null,
+      latestJobUpdatedAt: latest?.job.updatedAt ?? latestMedia?.updatedAt ?? project.updatedAt,
+      latestSummaryOverview: latest ? getLatestSummaryOverviewFromRows(revisionsByJob.get(latest.job.id) ?? []) : null,
+      segmentCount: segmentCounts.total,
+      editedSegmentCount: segmentCounts.edited,
+      transcriptJobCount: jobsWithMedia.length,
+      revisionCount,
+    };
+  });
 }
 
-function getSegmentCounts(jobId: string) {
+function jobsWithMediaForProject(
+  projectMediaFiles: MediaFileRow[],
+  jobsByMedia: Map<string, TranscriptJobRow[]>
+) {
+  return projectMediaFiles.flatMap((mediaFile) =>
+    (jobsByMedia.get(mediaFile.id) ?? []).map((job) => ({ job, mediaFile }))
+  );
+}
+
+function getSegmentCountsForJobs(jobIds: string[]) {
   const rows = db
-    .select({ edited: transcriptSegments.edited })
+    .select({
+      jobId: transcriptSegments.transcriptJobId,
+      total: sql<number>`count(*)`,
+      edited: sql<number>`sum(case when ${transcriptSegments.edited} = 1 then 1 else 0 end)`,
+    })
     .from(transcriptSegments)
-    .where(eq(transcriptSegments.transcriptJobId, jobId))
+    .where(inArray(transcriptSegments.transcriptJobId, jobIds))
+    .groupBy(transcriptSegments.transcriptJobId)
     .all();
-  return {
-    total: rows.length,
-    edited: rows.filter((row) => row.edited).length,
-  };
+
+  return new Map(
+    rows.map((row) => [
+      row.jobId,
+      {
+        total: Number(row.total),
+        edited: Number(row.edited ?? 0),
+      },
+    ])
+  );
 }
 
-function getLatestSummaryOverview(jobId: string) {
-  const revision = db
-    .select()
-    .from(transcriptRevisions)
-    .where(eq(transcriptRevisions.jobId, jobId))
-    .orderBy(desc(transcriptRevisions.createdAt))
-    .all()
+function groupBy<T>(items: T[], keyFn: (item: T) => string) {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyFn(item);
+    const group = map.get(key) ?? [];
+    group.push(item);
+    map.set(key, group);
+  }
+  return map;
+}
+
+function getLatestSummaryOverviewFromRows(revisions: TranscriptRevisionRow[]) {
+  const revision = [...revisions]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .find((row) => row.mode === "summary" && row.status === "succeeded");
   return revision ? parseSummaryOverview(revision.contentJson ?? revision.resultJson) : null;
 }

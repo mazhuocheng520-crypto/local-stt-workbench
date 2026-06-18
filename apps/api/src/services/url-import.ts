@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { basename, extname, join } from "node:path";
 import { and, eq, isNull } from "drizzle-orm";
 import { getProjectRawDir } from "../config/paths.js";
@@ -11,6 +13,7 @@ import { mediaFiles, projects } from "../db/schema.js";
 import { HttpError, badRequest, notFound } from "../http/errors.js";
 import { nowIso } from "../utils/time.js";
 import { convertMediaNow } from "./media-processing.js";
+import { resolveRuntimeToolBinary } from "./runtime-tools.js";
 import { readEffectiveSettings } from "./settings.js";
 import { createTranscriptJob } from "./transcription.js";
 import type { TranscriptTransport } from "./transcript-provider.js";
@@ -26,6 +29,8 @@ export type ImportUrlInput = {
   overwrite?: boolean;
   autoTranscribe?: boolean;
   transport?: TranscriptTransport;
+  dictionaryIds?: string[];
+  includeProjectTerms?: boolean;
   cookiesSource?: UrlImportCookiesSource;
 };
 
@@ -81,13 +86,13 @@ export class UrlImportError extends HttpError {
 export function detectImportUrlPlatform(input: string): ImportUrlPlatform | null {
   const host = parseUrl(input)?.hostname.replace(/^www\./, "").toLowerCase();
   if (!host) return null;
-  if (host.includes("douyin.com") || host.includes("iesdouyin.com") || host.includes("amemv.com")) return "douyin";
-  if (host.includes("bilibili.com") || host === "b23.tv") return "bilibili";
-  if (host.includes("xiaoyuzhoufm.com") || host.includes("xyzcdn.net") || host.includes("xyz.fm")) return "xiaoyuzhou";
-  if (host.includes("ximalaya.com")) return "ximalaya";
-  if (host.includes("zhihu.com") || host === "zhi.hu") return "zhihu";
-  if (host.includes("youtube.com") || host === "youtu.be") return "youtube";
-  return "generic";
+  if (matchesDomain(host, "douyin.com") || matchesDomain(host, "iesdouyin.com") || matchesDomain(host, "amemv.com")) return "douyin";
+  if (matchesDomain(host, "bilibili.com") || host === "b23.tv") return "bilibili";
+  if (matchesDomain(host, "xiaoyuzhoufm.com") || matchesDomain(host, "xyzcdn.net") || matchesDomain(host, "xyz.fm")) return "xiaoyuzhou";
+  if (matchesDomain(host, "ximalaya.com")) return "ximalaya";
+  if (matchesDomain(host, "zhihu.com") || host === "zhi.hu") return "zhihu";
+  if (matchesDomain(host, "youtube.com") || host === "youtu.be") return "youtube";
+  return process.env.URL_IMPORT_ALLOW_GENERIC === "true" ? "generic" : null;
 }
 
 export function normalizeImportUrl(input: string) {
@@ -106,6 +111,7 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
   }
 
   const sourceUrl = normalizeImportUrl(input.url);
+  await assertSafeImportUrl(sourceUrl);
   const platform = detectImportUrlPlatform(sourceUrl);
   if (!platform) {
     throw badRequest("请输入有效链接");
@@ -160,8 +166,7 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
   void runUrlImport(mediaId, {
     url: sourceUrl,
     platform,
-    autoTranscribe: input.autoTranscribe ?? true,
-    transport: input.transport ?? "standard",
+    ...resolveUrlImportTranscriptionOptions(input),
     cookiesSource: input.cookiesSource,
     ytDlpPath,
     logger,
@@ -172,6 +177,7 @@ export async function createMediaFromUrlImport(input: ImportUrlInput, logger?: L
 
 export async function importMediaFromUrl(options: UrlImportOptions): Promise<UrlImportResult> {
   const url = normalizeImportUrl(options.url);
+  await assertSafeImportUrl(url);
   const platform = detectImportUrlPlatform(url);
   if (!platform) {
     throw badRequest("请输入有效链接");
@@ -230,6 +236,7 @@ export async function importMediaFromUrl(options: UrlImportOptions): Promise<Url
 
 export async function readUrlImportInfo(url: string, cookiesSource?: UrlImportCookiesSource) {
   const normalizedUrl = normalizeImportUrl(url);
+  await assertSafeImportUrl(normalizedUrl);
   const ytDlpPath = await resolveYtDlpBinary();
   if (!ytDlpPath) {
     throw new UrlImportError(
@@ -249,6 +256,8 @@ async function runUrlImport(
     platform: ImportUrlPlatform;
     autoTranscribe: boolean;
     transport: TranscriptTransport;
+    dictionaryIds: string[];
+    includeProjectTerms: boolean;
     cookiesSource?: UrlImportCookiesSource;
     ytDlpPath: string;
     logger?: Logger;
@@ -287,7 +296,20 @@ async function runUrlImport(
     }
 
     if (options.autoTranscribe) {
-      await createTranscriptJob(mediaId, options.transport, { logger: options.logger });
+      try {
+        await createTranscriptJob(mediaId, options.transport, {
+          dictionaryIds: options.dictionaryIds,
+          includeProjectTerms: options.includeProjectTerms,
+          logger: options.logger,
+        });
+      } catch (error) {
+        const message = normalizeUrlImportError(error);
+        options.logger?.warn({ mediaId, message, error }, "url import auto transcription skipped");
+        db.update(mediaFiles)
+          .set({ errorMessage: `自动转写未启动：${message}`, updatedAt: nowIso() })
+          .where(eq(mediaFiles.id, mediaId))
+          .run();
+      }
     }
   } catch (error) {
     const message = normalizeUrlImportError(error);
@@ -316,6 +338,7 @@ export function buildYtDlpInfoArgs(input: { url: string; cookiesSource?: UrlImpo
     "--no-playlist",
     "--max-filesize",
     maxYtDlpFileSize,
+    ...buildPlatformHeaderArgs(input.url),
     ...buildCookiesArgs(input.cookiesSource),
     input.url,
   ];
@@ -338,9 +361,17 @@ export function buildYtDlpDownloadArgs(input: { url: string; outDir: string; coo
     maxYtDlpFileSize,
     "--windows-filenames",
     "--restrict-filenames",
+    ...buildPlatformHeaderArgs(input.url),
     ...buildCookiesArgs(input.cookiesSource),
     input.url,
   ];
+}
+
+function buildPlatformHeaderArgs(url: string) {
+  if (detectImportUrlPlatform(url) === "bilibili") {
+    return ["--add-header", "Origin:https://www.bilibili.com"];
+  }
+  return [];
 }
 
 function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
@@ -357,8 +388,23 @@ function buildCookiesArgs(cookiesSource?: UrlImportCookiesSource) {
   return [];
 }
 
+function resolveUrlImportTranscriptionOptions(input: Pick<ImportUrlInput, "autoTranscribe" | "transport" | "dictionaryIds" | "includeProjectTerms">) {
+  return {
+    autoTranscribe: input.autoTranscribe ?? false,
+    transport: input.transport ?? "standard",
+    dictionaryIds: input.dictionaryIds ?? [],
+    includeProjectTerms: input.includeProjectTerms !== false,
+  };
+}
+
 export function classifyYtDlpError(stderr: string) {
   const text = stderr.toLowerCase();
+  if (text.includes("precondition failed") || text.includes("http error 412")) {
+    return {
+      code: "LOGIN_REQUIRED",
+      message: "B站返回 412 风控。请确认 yt-dlp 已更新；仍失败时到设置页配置「URL 导入 · 登录态」后重试",
+    };
+  }
   if (text.includes("login required") || text.includes("private video") || text.includes("403") || text.includes("cookies")) {
     return {
       code: "LOGIN_REQUIRED",
@@ -402,16 +448,7 @@ export function classifyYtDlpError(stderr: string) {
 }
 
 export async function resolveYtDlpBinary() {
-  const configured = process.env.YT_DLP_PATH?.trim();
-  if (configured && existsSync(configured)) {
-    return configured;
-  }
-
-  for (const candidate of ["yt-dlp", "yt-dlp.exe"]) {
-    const found = await findExecutableOnPath(candidate);
-    if (found) return found;
-  }
-  return null;
+  return resolveRuntimeToolBinary("yt-dlp");
 }
 
 function runYtDlp(binary: string, args: string[], opts: { timeoutMs: number }) {
@@ -471,25 +508,6 @@ function runYtDlp(binary: string, args: string[], opts: { timeoutMs: number }) {
   });
 }
 
-function findExecutableOnPath(command: string) {
-  const locator = process.platform === "win32" ? "where.exe" : "which";
-  return new Promise<string | null>((resolve) => {
-    const child = spawn(locator, [command], { windowsHide: true });
-    let stdout = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.once("error", () => resolve(null));
-    child.once("close", (code) => {
-      if (code !== 0) {
-        resolve(null);
-        return;
-      }
-      resolve(stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null);
-    });
-  });
-}
-
 function parseUrl(input: string) {
   try {
     const parsed = new URL(input.trim());
@@ -497,6 +515,102 @@ function parseUrl(input: string) {
   } catch {
     return null;
   }
+}
+
+function matchesDomain(host: string, domain: string) {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+async function assertSafeImportUrl(url: string) {
+  const parsed = parseUrl(url);
+  if (!parsed) {
+    throw badRequest("请输入有效链接");
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  if (isBlockedHostname(host)) {
+    throw badRequest("URL 导入不支持本机或内网地址");
+  }
+
+  if (isIP(host)) {
+    if (isBlockedIp(host)) {
+      throw badRequest("URL 导入不支持本机或内网地址");
+    }
+    return;
+  }
+
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw badRequest("无法解析该链接域名");
+  }
+
+  if (addresses.length === 0) {
+    throw badRequest("URL 导入不支持本机或内网地址");
+  }
+
+  const blockedAddresses = addresses.filter((item) => isBlockedIp(item.address));
+  if (blockedAddresses.length > 0 && !isSupportedPlatformProxyFakeIp(url, addresses)) {
+    throw badRequest("URL 导入不支持本机或内网地址");
+  }
+}
+
+function isBlockedHostname(host: string) {
+  return host === "localhost" || host.endsWith(".localhost") || host === "metadata.google.internal";
+}
+
+function isBlockedIp(value: string) {
+  const version = isIP(value);
+  if (version === 4) {
+    const parts = value.split(".").map((part) => Number.parseInt(part, 10));
+    const [a = 0, b = 0] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
+  }
+  if (version === 6) {
+    const normalized = value.toLowerCase();
+    if (normalized.startsWith("::ffff:")) {
+      return isBlockedIp(normalized.slice("::ffff:".length));
+    }
+    return (
+      normalized === "::1" ||
+      normalized === "::" ||
+      normalized.startsWith("fc") ||
+      normalized.startsWith("fd") ||
+      normalized.startsWith("fe8") ||
+      normalized.startsWith("fe9") ||
+      normalized.startsWith("fea") ||
+      normalized.startsWith("feb")
+    );
+  }
+  return true;
+}
+
+function isSupportedPlatformProxyFakeIp(url: string, addresses: Array<{ address: string }>) {
+  if (readEffectiveSettings()["urlImport.allowProxyFakeIp"] !== "true") {
+    return false;
+  }
+  const platform = detectImportUrlPlatform(url);
+  return Boolean(platform && platform !== "generic" && addresses.every((item) => isProxyFakeIp(item.address)));
+}
+
+function isProxyFakeIp(value: string) {
+  if (isIP(value) !== 4) {
+    return false;
+  }
+  const [a = 0, b = 0] = value.split(".").map((part) => Number.parseInt(part, 10));
+  return a === 198 && (b === 18 || b === 19);
 }
 
 function normalizeCookiesSource(value: string | undefined): UrlImportCookiesSource {
@@ -566,4 +680,6 @@ export const __urlImportTestInternals = {
   runYtDlp,
   normalizeCookiesSource,
   parseDownloadedFilePath,
+  assertSafeImportUrl,
+  resolveUrlImportTranscriptionOptions,
 };

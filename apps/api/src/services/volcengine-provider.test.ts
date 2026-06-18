@@ -44,4 +44,31 @@ describe("volcengine provider retry helpers", () => {
     expect(__volcengineProviderTestInternals.getAsrRetryDelayMs(429, 0)).toBe(10_000);
     expect(__volcengineProviderTestInternals.getAsrRetryDelayMs(429, 1)).toBe(30_000);
   });
+
+  it("TOS SDK can generate a presigned URL without network access", () => {
+    const client = __volcengineProviderTestInternals.buildTosClient({
+      appKey: "",
+      accessKey: "",
+      resourceId: "volc.seedasr.auc",
+      engineType: "bigmodel",
+      flashApiKey: "",
+      tosAccessKey: "test-access-key",
+      tosSecretKey: "test-secret-key",
+      tosRegion: "cn-beijing",
+      tosBucket: "test-bucket",
+      tosEndpoint: "tos-cn-beijing.volces.com",
+    });
+
+    const url = client.getPreSignedUrl({
+      bucket: "test-bucket",
+      key: "asr-temp/test.mp3",
+      method: "GET",
+      expires: 3600,
+    });
+
+    expect(url).toContain("test-bucket.tos-cn-beijing.volces.com");
+    expect(url).toContain("asr-temp/test.mp3");
+    expect(url).toContain("X-Tos-Algorithm=");
+    expect(url).toContain("X-Tos-Signature=");
+  });
 });

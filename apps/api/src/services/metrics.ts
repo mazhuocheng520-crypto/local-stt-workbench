@@ -1,19 +1,21 @@
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { count, eq, isNull } from "drizzle-orm";
+import { isAbsolute, join, relative } from "node:path";
+import { and, count, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { AnySQLiteTable } from "drizzle-orm/sqlite-core";
-import { dataDir } from "../config/paths.js";
+import { dataDir, workspaceRoot } from "../config/paths.js";
 import { db } from "../db/client.js";
 import { dictEntries, dictionaries, mediaFiles, projectAssets, projectTerms, projects, transcriptJobs, transcriptSegments } from "../db/schema.js";
 
+const diskCacheTtlMs = 5_000;
+let diskCache: { expiresAt: number; value: ReturnType<typeof scanDiskUsage> } | null = null;
+
 export async function buildMetrics() {
-  const [disk, jobs] = await Promise.all([
-    scanDiskUsage(dataDir),
-    Promise.resolve(db.select().from(transcriptJobs).where(isNull(transcriptJobs.deletedAt)).all()),
+  const [disk, jobStats, recent7Days] = await Promise.all([
+    getCachedDiskUsage(),
+    Promise.resolve(buildJobStats()),
+    Promise.resolve(buildRecent7Days()),
   ]);
-  const media = db.select().from(mediaFiles).where(isNull(mediaFiles.deletedAt)).all();
-  const mediaById = new Map(media.map((item) => [item.id, item]));
 
   return {
     database: {
@@ -27,22 +29,48 @@ export async function buildMetrics() {
       projectTerms: countRows(projectTerms),
     },
     disk,
-    jobs: {
-      total: jobs.length,
-      pending: jobs.filter((job) => job.status === "pending").length,
-      running: jobs.filter((job) => job.status === "running").length,
-      succeeded: jobs.filter((job) => job.status === "succeeded").length,
-      failed: jobs.filter((job) => job.status === "failed").length,
-    },
-    recent7Days: buildRecent7Days(jobs, mediaById),
+    jobs: jobStats,
+    recent7Days,
     system: {
       nodeVersion: process.version,
       platform: process.platform,
       arch: process.arch,
       uptimeSec: Math.round(process.uptime()),
       memory: process.memoryUsage(),
-      dataDir,
+      dataDir: describeDataDir(),
     },
+  };
+}
+
+function getCachedDiskUsage() {
+  const now = Date.now();
+  if (diskCache && diskCache.expiresAt > now) {
+    return diskCache.value;
+  }
+  const value = scanDiskUsage(dataDir);
+  diskCache = { expiresAt: now + diskCacheTtlMs, value };
+  return value;
+}
+
+function buildJobStats() {
+  const row = db
+    .select({
+      total: count(),
+      pending: sql<number>`coalesce(sum(case when ${transcriptJobs.status} = 'pending' then 1 else 0 end), 0)`,
+      running: sql<number>`coalesce(sum(case when ${transcriptJobs.status} = 'running' then 1 else 0 end), 0)`,
+      succeeded: sql<number>`coalesce(sum(case when ${transcriptJobs.status} = 'succeeded' then 1 else 0 end), 0)`,
+      failed: sql<number>`coalesce(sum(case when ${transcriptJobs.status} = 'failed' then 1 else 0 end), 0)`,
+    })
+    .from(transcriptJobs)
+    .where(isNull(transcriptJobs.deletedAt))
+    .get();
+
+  return {
+    total: Number(row?.total ?? 0),
+    pending: Number(row?.pending ?? 0),
+    running: Number(row?.running ?? 0),
+    succeeded: Number(row?.succeeded ?? 0),
+    failed: Number(row?.failed ?? 0),
   };
 }
 
@@ -85,7 +113,7 @@ async function directorySize(path: string, root: string, byDirectory: Record<str
     try {
       total += (await stat(entryPath)).size;
     } catch {
-      // 文件可能被转写任务移动或删除，统计时忽略即可。
+      // 文件可能被转写任务移动或删除，容量统计可安全跳过该文件。
     }
   }
 
@@ -94,34 +122,68 @@ async function directorySize(path: string, root: string, byDirectory: Record<str
   return total;
 }
 
-function buildRecent7Days(
-  jobs: Array<typeof transcriptJobs.$inferSelect>,
-  mediaById: Map<string, typeof mediaFiles.$inferSelect>
-) {
+function buildRecent7Days() {
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date();
     date.setDate(date.getDate() - (6 - index));
+    date.setHours(0, 0, 0, 0);
     const key = toDateKey(date);
     return { date: key, transcriptionCount: 0, totalDurationSec: 0, totalSegments: 0 };
   });
   const byDate = new Map(days.map((day) => [day.date, day]));
+  const firstDay = days[0]?.date;
+  if (!firstDay) {
+    return days;
+  }
 
-  for (const job of jobs) {
+  const recentJobs = db
+    .select({
+      id: transcriptJobs.id,
+      createdAt: transcriptJobs.createdAt,
+      durationSec: mediaFiles.durationSec,
+    })
+    .from(transcriptJobs)
+    .leftJoin(mediaFiles, eq(transcriptJobs.mediaFileId, mediaFiles.id))
+    .where(and(isNull(transcriptJobs.deletedAt), gte(transcriptJobs.createdAt, `${firstDay}T00:00:00.000Z`)))
+    .all();
+
+  const segmentCountByJob = new Map<string, number>();
+  const jobIds = recentJobs.map((job) => job.id);
+  if (jobIds.length > 0) {
+    const segmentCounts = db
+      .select({ jobId: transcriptSegments.transcriptJobId, total: count() })
+      .from(transcriptSegments)
+      .where(inArray(transcriptSegments.transcriptJobId, jobIds))
+      .groupBy(transcriptSegments.transcriptJobId)
+      .all();
+    for (const item of segmentCounts) {
+      segmentCountByJob.set(item.jobId, item.total);
+    }
+  }
+
+  for (const job of recentJobs) {
     const key = toDateKey(new Date(job.createdAt));
     const row = byDate.get(key);
     if (!row) {
       continue;
     }
     row.transcriptionCount += 1;
-    row.totalDurationSec += mediaById.get(job.mediaFileId)?.durationSec ?? 0;
-    row.totalSegments += db
-      .select({ total: count() })
-      .from(transcriptSegments)
-      .where(eq(transcriptSegments.transcriptJobId, job.id))
-      .get()?.total ?? 0;
+    row.totalDurationSec += job.durationSec ?? 0;
+    row.totalSegments += segmentCountByJob.get(job.id) ?? 0;
   }
 
   return days;
+}
+
+function describeDataDir() {
+  const relativePath = relative(workspaceRoot, dataDir);
+  if (!relativePath) {
+    return ".";
+  }
+  if (!relativePath.startsWith("..") && !isAbsolute(relativePath)) {
+    return relativePath;
+  }
+  return "custom DATA_DIR";
 }
 
 function toDateKey(date: Date) {

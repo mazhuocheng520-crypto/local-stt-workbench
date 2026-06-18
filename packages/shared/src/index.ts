@@ -39,6 +39,8 @@ export const hotwordSourceSchema = z.enum(["common_dictionary", "selected_dictio
 export const errorCorrectionStatusSchema = z.enum(["pending", "ignored", "added"]);
 export const batchJobTypeSchema = z.enum(["upload", "transcribe", "export", "delete"]);
 export const batchJobStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
+export const pendingActionSchema = z.enum(["add_to_dictionary", "ignore"]);
+export const pendingActionSourceSchema = z.enum(["frequent_term", "doubt"]);
 
 export const hotwordSnapshotItemSchema = z.object({
   word: z.string(),
@@ -176,6 +178,8 @@ export const transcriptRevisionDiffItemSchema = z.object({
   segmentId: z.string().uuid(),
   originalText: z.string(),
   revisedText: z.string(),
+  term: z.string().nullable().optional(),
+  suggestedTerm: z.string().nullable().optional(),
   accepted: z.boolean().nullable(),
   kind: z.enum(["revision", "question"]).optional(),
   note: z.string().nullable().optional(),
@@ -275,6 +279,23 @@ export const batchJobSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const backupRecordSchema = z.object({
+  id: z.string(),
+  type: z.enum(["manual", "auto", "legacy"]),
+  name: z.string(),
+  path: z.string(),
+  createdAt: z.string().nullable(),
+  copied: z.array(z.string()),
+  manifestOk: z.boolean(),
+  databaseIncluded: z.boolean(),
+});
+
+export const backupsResponseSchema = z.object({
+  backupRoot: z.string(),
+  dataDir: z.string(),
+  backups: z.array(backupRecordSchema),
+});
+
 export const obsidianSyncOptionsSchema = z.object({
   includeOriginal: z.boolean().default(true),
   includeAiDraft: z.boolean().default(true),
@@ -333,6 +354,11 @@ export const revisionEstimateSchema = z.object({
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
   estimatedCost: z.number().nonnegative(),
+  estimatedCostLow: z.number().nonnegative().optional().default(0),
+  estimatedCostHigh: z.number().nonnegative().optional().default(0),
+  estimatedCostCurrency: z.enum(["CNY", "USD"]).optional().default("CNY"),
+  pricingSource: z.enum(["model", "provider-default", "fallback"]).optional().default("fallback"),
+  pricingNote: z.string().optional().default(""),
   segmentCount: z.number().int().nonnegative(),
 });
 
@@ -535,6 +561,22 @@ export const frequentTermsResponseSchema = z.object({
   filteredCount: z.number().int().nonnegative().optional().default(0),
 });
 
+export const pendingReviewActionSchema = z.object({
+  id: z.string().uuid(),
+  jobId: z.string().uuid(),
+  action: pendingActionSchema,
+  source: pendingActionSourceSchema,
+  term: z.string(),
+  segmentId: z.string().uuid(),
+  dictionaryId: z.string().uuid().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const pendingReviewActionsResponseSchema = z.object({
+  items: z.array(pendingReviewActionSchema),
+});
+
 export const batchReplaceRequestSchema = z.object({
   from: z.string().min(1),
   to: z.string(),
@@ -642,6 +684,8 @@ export type MediaStatus = z.infer<typeof mediaStatusSchema>;
 export type TranscriptTransport = z.infer<typeof transcriptTransportSchema>;
 export type FrequentTerm = z.infer<typeof frequentTermSchema>;
 export type FrequentTermsResponse = z.infer<typeof frequentTermsResponseSchema>;
+export type PendingReviewAction = z.infer<typeof pendingReviewActionSchema>;
+export type PendingReviewActionsResponse = z.infer<typeof pendingReviewActionsResponseSchema>;
 export type TranscriptJobStatus = z.infer<typeof transcriptJobStatusSchema>;
 export type TranscriptChapter = z.infer<typeof transcriptChapterSchema>;
 export type TranscriptJob = z.infer<typeof transcriptJobSchema>;
@@ -668,6 +712,8 @@ export type HallucinationSegment = z.infer<typeof hallucinationSegmentSchema>;
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
 export type TranscriptRevisionBatch = z.infer<typeof transcriptRevisionBatchSchema>;
 export type BatchJob = z.infer<typeof batchJobSchema>;
+export type BackupRecord = z.infer<typeof backupRecordSchema>;
+export type BackupsResponse = z.infer<typeof backupsResponseSchema>;
 export type ObsidianSyncOptions = z.infer<typeof obsidianSyncOptionsSchema>;
 export type ObsidianConfig = z.infer<typeof obsidianConfigSchema>;
 export type RecentTranscriptJob = z.infer<typeof recentTranscriptJobSchema>;

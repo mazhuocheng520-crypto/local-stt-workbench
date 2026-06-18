@@ -1,14 +1,18 @@
 import { EventEmitter } from "node:events";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   getQueue: [] as unknown[],
   updates: [] as unknown[],
-  spawnQueue: [] as Array<{ stdout?: string; stderr?: string; code?: number; error?: Error }>,
+  spawnQueue: [] as Array<{ stdout?: string; stderr?: string; code?: number; error?: Error; hang?: boolean }>,
 }));
 
 vi.mock("../config/paths.js", () => ({
   getProjectAudioDir: (projectId: string) => `C:/tmp/audio/${projectId}`,
+}));
+
+vi.mock("./runtime-tools.js", () => ({
+  resolveRuntimeToolBinary: vi.fn((tool: string) => Promise.resolve(tool)),
 }));
 
 vi.mock("../db/client.js", () => {
@@ -47,9 +51,16 @@ vi.mock("node:fs/promises", () => ({
 vi.mock("node:child_process", () => ({
   spawn: vi.fn(() => {
     const behavior = state.spawnQueue.shift() ?? { code: 0 };
-    const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter };
+    const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: ReturnType<typeof vi.fn> };
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
+    child.kill = vi.fn(() => {
+      child.emit("close", null);
+      return true;
+    });
+    if (behavior.hang) {
+      return child;
+    }
     setImmediate(() => {
       if (behavior.stdout) {
         child.stdout.emit("data", Buffer.from(behavior.stdout));
@@ -71,6 +82,7 @@ const {
   abortMediaConversion,
   buildFfmpegArgs,
   buildFfprobeArgs,
+  calculateFfmpegTimeoutMs,
   convertMediaNow,
   enqueueMediaConversion,
   lastLines,
@@ -81,6 +93,10 @@ describe("media-processing helpers", () => {
     state.getQueue = [];
     state.updates = [];
     state.spawnQueue = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("构造 ffprobe 时长读取参数", () => {
@@ -111,6 +127,12 @@ describe("media-processing helpers", () => {
       "-y",
       "audio.mp3",
     ]);
+  });
+
+  it("按媒体时长计算 ffmpeg 看门狗超时", () => {
+    expect(calculateFfmpegTimeoutMs(undefined)).toBe(30 * 60 * 1000);
+    expect(calculateFfmpegTimeoutMs(60)).toBe(10 * 60 * 1000);
+    expect(calculateFfmpegTimeoutMs(40 * 60)).toBe(80 * 60 * 1000);
   });
 
   it("只保留进程错误输出的最后几行", () => {
@@ -155,6 +177,19 @@ describe("media-processing helpers", () => {
     await convertMediaNow("media-1");
 
     expect(state.updates.at(-1)).toMatchObject({ status: "failed", errorMessage: "a\nb\nc" });
+  });
+
+  it("ffmpeg 超时后 kill 子进程并标记媒体转换失败", async () => {
+    vi.useFakeTimers();
+    state.getQueue.push({ id: "media-1", projectId: "project-1", originalPath: "raw.mov", deletedAt: null }, { id: "media-1", status: "failed" });
+    state.spawnQueue.push({ stdout: "8\n", code: 0 }, { hang: true });
+
+    const result = convertMediaNow("media-1");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    await result;
+
+    expect(state.updates.at(-1)).toMatchObject({ status: "failed", errorMessage: "转码超时，可重试" });
   });
 
   it("队列重复入队会被忽略，取消时不写失败状态", async () => {

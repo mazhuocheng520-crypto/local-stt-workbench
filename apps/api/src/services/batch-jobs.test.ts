@@ -34,12 +34,66 @@ describe("batch job helpers", () => {
   });
 
   it("解析 payload 并按任务类型取条目", () => {
-    const payload = __batchJobTestInternals.parsePayload('{"mediaIds":["m1"],"jobIds":["j1","j2"],"format":"txt"}');
+    const payload = __batchJobTestInternals.parsePayload(
+      '{"mediaIds":["m1"],"jobIds":["j1","j2"],"format":"txt","transport":"standard","dictionaryIds":["d1"],"includeProjectTerms":true}'
+    );
 
     expect(payload.format).toBe("txt");
+    expect(payload.transport).toBe("standard");
+    expect(payload.dictionaryIds).toEqual(["d1"]);
+    expect(payload.includeProjectTerms).toBe(true);
     expect(__batchJobTestInternals.listPayloadItems("export", payload)).toEqual(["j1", "j2"]);
     expect(__batchJobTestInternals.listPayloadItems("delete", payload)).toEqual(["m1"]);
     expect(__batchJobTestInternals.parsePayload("{bad json")).toEqual({});
+  });
+
+  it("拒绝创建空批处理任务", () => {
+    expect(() => __batchJobTestInternals.requirePayloadItems("export", { jobIds: [] })).toThrow("批量导出至少需要一个已完成的转写任务");
+    expect(() => __batchJobTestInternals.requirePayloadItems("transcribe", { mediaIds: [] })).toThrow("批量转写至少需要一个媒体文件");
+    expect(__batchJobTestInternals.requirePayloadItems("delete", { mediaIds: ["m1"] })).toEqual(["m1"]);
+  });
+
+  it("重试失败批次时只保留失败项", () => {
+    expect(
+      __batchJobTestInternals.buildRetryPayload("transcribe", {
+        mediaIds: ["m1", "m2", "m3"],
+        transport: "standard",
+        dictionaryIds: ["d1"],
+        includeProjectTerms: true,
+        failures: [{ itemId: "m2", message: "provider timeout" }],
+      })
+    ).toEqual({
+      mediaIds: ["m2"],
+      transport: "standard",
+      dictionaryIds: ["d1"],
+      includeProjectTerms: true,
+    });
+
+    expect(
+      __batchJobTestInternals.buildRetryPayload("export", {
+        jobIds: ["j1", "j2", "j3"],
+        format: "md",
+        failures: [
+          { itemId: "j1", message: "missing segment" },
+          { itemId: "j3", message: "missing segment" },
+        ],
+      })
+    ).toEqual({
+      jobIds: ["j1", "j3"],
+      format: "md",
+    });
+  });
+
+  it("重试旧批次缺少失败详情时保留原始条目", () => {
+    expect(
+      __batchJobTestInternals.buildRetryPayload("transcribe", {
+        mediaIds: ["m1", "m2"],
+        transport: "flash",
+      })
+    ).toEqual({
+      mediaIds: ["m1", "m2"],
+      transport: "flash",
+    });
   });
 
   it("生成安全且不重复的 zip 文件名", () => {

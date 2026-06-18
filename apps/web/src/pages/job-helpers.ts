@@ -1,27 +1,250 @@
 import type {
+  FrequentTerm,
   TranscriptChapter,
   TranscriptJobStatus,
   TranscriptRevisionArticle,
+  TranscriptRevisionDiffItem,
   TranscriptRevisionMode,
   TranscriptRevisionStatus,
   TranscriptSegment,
   TranscriptSummaryResult,
 } from "@local-stt/shared";
+import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
+import { getVisibleDoubtItems, segmentText, type PendingTermInput } from "./job/shared";
 
 export const OVERVIEW_VISIBLE_THRESHOLD = 4;
 export const OVERVIEW_INITIAL_LIMIT = 2;
 export const SUMMARY_CHAPTER_DEFAULT_OPEN_LIMIT = 20;
 export const SUMMARY_CHAPTER_INITIAL_LIMIT = 8;
+export const PENDING_TERM_CONFIRM_CHUNK_SIZE = 200;
 
-export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision";
+export type WorkbenchProgressStepId = "transcription" | "precheck" | "revision" | "export";
 export type WorkbenchProgressStepStatus = "done" | "current" | "pending";
 
 export type WorkbenchProgressStep = {
   id: WorkbenchProgressStepId;
   label: string;
   status: WorkbenchProgressStepStatus;
-  action: "none" | "run_precheck" | "open_pending" | "start_revision";
+  action: "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
 };
+
+export type WorkbenchStageId = "proofread" | "precheck" | "revision" | "summary" | "export";
+export type WorkbenchStageAction = "none" | "run_precheck" | "open_pending" | "start_revision" | "export";
+
+export type WorkbenchStageProgressItem = {
+  id: WorkbenchStageId;
+  status: WorkbenchProgressStepStatus;
+  count: number;
+  action: WorkbenchStageAction;
+  blockedReason: string | null;
+};
+
+export type WorkbenchPrecheckQueueInput = {
+  frequentTerms: FrequentTerm[];
+  doubtItems: TranscriptRevisionDiffItem[];
+  persistedPendingKeys: string[];
+  ignoredPendingKeys: string[];
+};
+
+export type ManualCorrectionPair = {
+  from: string;
+  to: string;
+};
+
+export type CorrectionLearningStat = {
+  count: number;
+  prompted: boolean;
+};
+
+export function buildWorkbenchPrecheckQueue(input: WorkbenchPrecheckQueueInput) {
+  const processedPendingKeySet = new Set([...input.persistedPendingKeys, ...input.ignoredPendingKeys]);
+  const processedPendingKeys = Array.from(processedPendingKeySet);
+  const visiblePrecheckTerms = input.frequentTerms.filter(
+    (term) => term.category !== "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  );
+  const autoConfirmableFrequentTerms = input.frequentTerms.filter(
+    (term) => term.category === "proper_noun" && !processedPendingKeySet.has(`frequent_term:${term.term}:${term.firstSegmentId}`)
+  );
+  const visiblePrecheckDoubts = getVisibleDoubtItems(
+    input.doubtItems.filter((item) => item.kind === "question"),
+    processedPendingKeySet
+  );
+
+  return {
+    processedPendingKeySet,
+    processedPendingKeys,
+    visiblePrecheckTerms,
+    autoConfirmableFrequentTerms,
+    visiblePrecheckDoubts,
+    pendingPrecheckCount: visiblePrecheckTerms.length + visiblePrecheckDoubts.length,
+  };
+}
+
+export function inferManualCorrectionPair(beforeText: string, afterText: string): ManualCorrectionPair | null {
+  if (beforeText === afterText) {
+    return null;
+  }
+
+  const beforeChars = Array.from(beforeText);
+  const afterChars = Array.from(afterText);
+  let prefixLength = 0;
+  while (
+    prefixLength < beforeChars.length &&
+    prefixLength < afterChars.length &&
+    beforeChars[prefixLength] === afterChars[prefixLength]
+  ) {
+    prefixLength += 1;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < beforeChars.length - prefixLength &&
+    suffixLength < afterChars.length - prefixLength &&
+    beforeChars[beforeChars.length - 1 - suffixLength] === afterChars[afterChars.length - 1 - suffixLength]
+  ) {
+    suffixLength += 1;
+  }
+
+  const from = beforeChars.slice(prefixLength, beforeChars.length - suffixLength).join("");
+  const to = afterChars.slice(prefixLength, afterChars.length - suffixLength).join("");
+  if (from.trim() !== from || to.trim() !== to || !isLearnableCorrectionTerm(from) || !isLearnableCorrectionTerm(to)) {
+    return null;
+  }
+
+  return { from, to };
+}
+
+export function isLearnableCorrectionTerm(value: string) {
+  const length = Array.from(value).length;
+  return length >= 1 && length <= 10 && !/[\r\n]/.test(value) && !/^[\p{P}\p{S}\s]+$/u.test(value);
+}
+
+export function correctionPairKey(pair: ManualCorrectionPair) {
+  return JSON.stringify([pair.from, pair.to]);
+}
+
+export function correctionStatsStorageKey(jobId: string) {
+  return `workbench.correctionStats.${jobId}`;
+}
+
+export function readCorrectionStats(jobId: string) {
+  const raw = safeReadStorage(correctionStatsStorageKey(jobId));
+  if (!raw) {
+    return new Map<string, CorrectionLearningStat>();
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return new Map<string, CorrectionLearningStat>();
+    }
+
+    const stats = new Map<string, CorrectionLearningStat>();
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        continue;
+      }
+      const stat = value as Partial<CorrectionLearningStat>;
+      const count = Number(stat.count);
+      if (!Number.isFinite(count) || count < 0) {
+        continue;
+      }
+      stats.set(key, { count: Math.floor(count), prompted: stat.prompted === true });
+    }
+    return stats;
+  } catch {
+    return new Map<string, CorrectionLearningStat>();
+  }
+}
+
+export function writeCorrectionStats(jobId: string, stats: Map<string, CorrectionLearningStat>) {
+  const value: Record<string, CorrectionLearningStat> = {};
+  for (const [key, stat] of stats) {
+    value[key] = { count: stat.count, prompted: stat.prompted };
+  }
+  safeWriteStorage(correctionStatsStorageKey(jobId), JSON.stringify(value));
+}
+
+export function getRemainingCorrectionOccurrences(segments: TranscriptSegment[], from: string, excludeSegmentId: string) {
+  let remainingCount = 0;
+  let sampleSegmentId: string | null = null;
+
+  for (const segment of segments) {
+    if (segment.id === excludeSegmentId) {
+      continue;
+    }
+    const count = countOccurrences(segmentText(segment), from);
+    if (count === 0) {
+      continue;
+    }
+    remainingCount += count;
+    sampleSegmentId ??= segment.id;
+  }
+
+  return { remainingCount, sampleSegmentId };
+}
+
+export function sanitizeFilename(value: string) {
+  return value.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "AI整理稿";
+}
+
+function countOccurrences(text: string, term: string) {
+  if (!term) {
+    return 0;
+  }
+
+  let count = 0;
+  let index = text.indexOf(term);
+  while (index >= 0) {
+    count += 1;
+    index = text.indexOf(term, index + term.length);
+  }
+  return count;
+}
+
+export type WorkbenchExportAvailabilityInput = {
+  formatCount: number;
+  segmentCount: number;
+  markedCount: number;
+  hasSummary: boolean;
+  hasAiDraft: boolean;
+  includeSummary: boolean;
+  includeAiDraft: boolean;
+  includeOriginalSegments: boolean;
+  includeHighlights: boolean;
+  highlightsOnly: boolean;
+};
+
+export function getWorkbenchExportAvailability(input: WorkbenchExportAvailabilityInput) {
+  if (input.formatCount === 0) {
+    return { canExport: false, reason: "请至少选择一种导出格式。" };
+  }
+
+  if (input.segmentCount === 0) {
+    return { canExport: false, reason: "当前任务还没有可导出的转写分段。" };
+  }
+
+  if (input.highlightsOnly) {
+    return input.markedCount > 0
+      ? { canExport: true, reason: null }
+      : { canExport: false, reason: "没有精华段落，不能只导出精华。" };
+  }
+
+  const hasSelectedContent =
+    (input.includeOriginalSegments && input.segmentCount > 0) ||
+    (input.includeSummary && input.hasSummary) ||
+    (input.includeAiDraft && input.hasAiDraft) ||
+    (input.includeHighlights && input.markedCount > 0);
+
+  if (!hasSelectedContent) {
+    return {
+      canExport: false,
+      reason: "当前导出偏好没有选中任何已有内容，请勾选原始分段、总结、AI 整理稿或精华。",
+    };
+  }
+
+  return { canExport: true, reason: null };
+}
 
 export function deriveWorkbenchProgress(input: {
   jobStatus: TranscriptJobStatus;
@@ -36,6 +259,11 @@ export function deriveWorkbenchProgress(input: {
   const precheckCompleted = input.precheckStatus === "succeeded" || input.precheckStatus === "partial_failure";
   const precheckDone = Boolean(precheckCompleted && pendingPrecheckCount === 0);
   const revisionDone = input.hasSucceededRevision;
+  const transcriptionStatus: WorkbenchProgressStepStatus = transcriptionDone ? "done" : "current";
+  const precheckStatus: WorkbenchProgressStepStatus = precheckDone ? "done" : transcriptionDone ? "current" : "pending";
+  const revisionStatus: WorkbenchProgressStepStatus = revisionDone ? "done" : precheckDone ? "current" : "pending";
+  const hasEarlierCurrentStep = transcriptionStatus === "current" || precheckStatus === "current" || revisionStatus === "current";
+  const exportStatus: WorkbenchProgressStepStatus = revisionDone && !hasEarlierCurrentStep ? "current" : "pending";
 
   const precheckAction =
     input.precheckBusy || !precheckCompleted
@@ -51,22 +279,102 @@ export function deriveWorkbenchProgress(input: {
       {
         id: "transcription",
         label: "转写完成",
-        status: transcriptionDone ? "done" : "current",
+        status: transcriptionStatus,
         action: "none",
       },
       {
         id: "precheck",
-        label: "名词核对",
-        status: precheckDone ? "done" : transcriptionDone ? "current" : "pending",
+        label: "词组核对",
+        status: precheckStatus,
         action: precheckDone ? "none" : precheckAction,
       },
       {
         id: "revision",
         label: "整理改写",
-        status: revisionDone ? "done" : precheckDone ? "current" : "pending",
+        status: revisionStatus,
         action: revisionDone ? "none" : precheckDone ? "start_revision" : "none",
       },
+      {
+        id: "export",
+        label: "导出笔记",
+        status: exportStatus,
+        action: revisionDone ? "export" : "none",
+      },
     ] satisfies WorkbenchProgressStep[],
+  };
+}
+
+export function deriveWorkbenchStageProgress(input: {
+  jobStatus: TranscriptJobStatus;
+  precheckStatus: TranscriptRevisionStatus | null;
+  precheckBusy: boolean;
+  pendingDoubtCount: number;
+  pendingFrequentCount: number;
+  hasSucceededRevision: boolean;
+  hasSummary: boolean;
+  segmentCount: number;
+  revisionCount: number;
+  markedCount: number;
+  exportAvailable: boolean;
+}) {
+  const legacyProgress = deriveWorkbenchProgress(input);
+  const legacyStepById = new Map(legacyProgress.steps.map((step) => [step.id, step]));
+  const pendingPrecheckCount = input.pendingDoubtCount + input.pendingFrequentCount;
+  const revisionDone = input.hasSucceededRevision;
+  const summaryStatus: WorkbenchProgressStepStatus = input.hasSummary ? "done" : revisionDone ? "current" : "pending";
+  const exportStatus: WorkbenchProgressStepStatus =
+    revisionDone && legacyStepById.get("export")?.status === "current" ? "current" : "pending";
+
+  const stages: WorkbenchStageProgressItem[] = [
+    {
+      id: "proofread",
+      status: legacyStepById.get("transcription")?.status ?? "pending",
+      count: input.segmentCount,
+      action: "none",
+      blockedReason: input.jobStatus === "succeeded" ? null : "转写完成后才能校对正文。",
+    },
+    {
+      id: "precheck",
+      status: legacyStepById.get("precheck")?.status ?? "pending",
+      count: pendingPrecheckCount,
+      action: legacyStepById.get("precheck")?.action === "run_precheck" ? "run_precheck" : legacyStepById.get("precheck")?.action === "open_pending" ? "open_pending" : "none",
+      blockedReason: input.jobStatus === "succeeded" ? null : "转写完成后才能核对词组。",
+    },
+    {
+      id: "revision",
+      status: legacyStepById.get("revision")?.status ?? "pending",
+      count: input.revisionCount,
+      action: legacyStepById.get("revision")?.action === "start_revision" ? "start_revision" : "none",
+      blockedReason: legacyStepById.get("revision")?.status === "pending" ? "先完成词组核对，再开始 AI 整理。" : null,
+    },
+    {
+      id: "summary",
+      status: summaryStatus,
+      count: input.hasSummary ? 1 : 0,
+      action: "none",
+      blockedReason: revisionDone ? null : "先生成整理稿，再查看成品总结。",
+    },
+    {
+      id: "export",
+      status: exportStatus,
+      count: input.markedCount,
+      action: exportStatus === "current" && input.exportAvailable ? "export" : "none",
+      blockedReason: revisionDone ? (input.exportAvailable ? null : "当前导出偏好没有可导出的内容。") : "先完成 AI 整理，再导出成品。",
+    },
+  ];
+
+  const primaryAction =
+    stages.find((stage) => stage.action === "run_precheck")?.action ??
+    stages.find((stage) => stage.action === "open_pending")?.action ??
+    stages.find((stage) => stage.action === "start_revision")?.action ??
+    stages.find((stage) => stage.action === "export")?.action ??
+    "none";
+
+  return {
+    visible: legacyProgress.visible,
+    pendingPrecheckCount,
+    primaryAction,
+    stages,
   };
 }
 
@@ -121,6 +429,42 @@ export type PrecheckGuidance = {
   primaryAction: "start_precheck" | "open_pending";
 };
 
+export type PendingTermConfirmResult = {
+  items: PendingTermInput[];
+  created: number;
+  updated: number;
+  skipped: number;
+  updatedSegments?: TranscriptSegment[];
+  replacementMisses?: Array<{ segmentId: string; from: string; to: string }>;
+};
+
+export function chunkPendingTermInputs(items: PendingTermInput[], size = PENDING_TERM_CONFIRM_CHUNK_SIZE) {
+  const safeSize = Math.max(1, size);
+  const chunks: PendingTermInput[][] = [];
+  for (let index = 0; index < items.length; index += safeSize) {
+    chunks.push(items.slice(index, index + safeSize));
+  }
+  return chunks;
+}
+
+export function emptyPendingTermConfirmResult(items: PendingTermInput[] = []): PendingTermConfirmResult {
+  return { items, created: 0, updated: 0, skipped: 0, updatedSegments: [], replacementMisses: [] };
+}
+
+export function mergePendingTermConfirmResults(items: PendingTermInput[], results: PendingTermConfirmResult[]): PendingTermConfirmResult {
+  return results.reduce<PendingTermConfirmResult>(
+    (merged, result) => ({
+      items: merged.items,
+      created: merged.created + result.created,
+      updated: merged.updated + result.updated,
+      skipped: merged.skipped + result.skipped,
+      updatedSegments: [...(merged.updatedSegments ?? []), ...(result.updatedSegments ?? [])],
+      replacementMisses: [...(merged.replacementMisses ?? []), ...(result.replacementMisses ?? [])],
+    }),
+    emptyPendingTermConfirmResult(items)
+  );
+}
+
 export function getWorkbenchSummarySections(result: TranscriptSummaryResult | null): WorkbenchSummarySection[] {
   const overviewCount = result?.overview ? formatOverviewParagraphs(result.overview).length : 0;
   const chapterCount = result?.chapters.length ?? 0;
@@ -166,24 +510,24 @@ export function getWorkbenchSummarySections(result: TranscriptSummaryResult | nu
 export function buildPrecheckGuidance(precheckSucceeded: boolean, pendingPrecheckCount: number): PrecheckGuidance {
   if (!precheckSucceeded) {
     return {
-      title: "名词核对还没完成",
-      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名等。预计 30-60 秒。",
-      primaryLabel: "先核对名词",
+      title: "词组核对还没完成",
+      description: "为保证整理质量，建议先让 AI 核对一遍人名、品牌、产品名、固定术语等。预计 30-60 秒。",
+      primaryLabel: "先核对词组",
       primaryAction: "start_precheck",
     };
   }
 
   if (pendingPrecheckCount > 0) {
     return {
-      title: "名词核对还没完成",
-      description: `还有 ${pendingPrecheckCount} 个待确认项没处理，建议先「加入词库」或「忽略」，再开始整理。`,
+      title: "词组核对还没完成",
+      description: `还有 ${pendingPrecheckCount} 个待确认项没处理，建议先「确认入库」「替换」或「忽略」，再开始整理。`,
       primaryLabel: "去处理疑点",
       primaryAction: "open_pending",
     };
   }
 
   return {
-    title: "名词核对已完成",
+    title: "词组核对已完成",
     description: "当前没有待确认项，可以开始整理。",
     primaryLabel: "查看待确认",
     primaryAction: "open_pending",

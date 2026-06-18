@@ -34,12 +34,12 @@ describe("api routes", () => {
     const dbModule = await import("../src/db/client.js");
     schema = await import("../src/db/schema.js");
     db = dbModule.db;
-    app = await appModule.createApp({ cleanLogs: false, logger: false, startPoller: false });
+    app = await appModule.createApp({ cleanLogs: false, logger: false, requireLocalClientHeader: false, startPoller: false });
     await app.ready();
   });
 
   afterAll(async () => {
-    await app.close();
+    await app?.close();
     delete process.env.DATA_DIR;
     await removeTempDataDir();
   });
@@ -48,6 +48,27 @@ describe("api routes", () => {
     const health = await app.inject({ method: "GET", url: "/api/health" });
     expect(health.statusCode).toBe(200);
     expect(health.json()).toMatchObject({ ok: true, service: "api", db: "ok" });
+
+    const tauriHealth = await app.inject({
+      method: "GET",
+      url: "/api/health",
+      headers: { origin: "http://tauri.localhost" },
+    });
+    expect(tauriHealth.statusCode).toBe(200);
+    expect(tauriHealth.headers["access-control-allow-origin"]).toBe("http://tauri.localhost");
+
+    const rejectedCrossSiteWrite = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { origin: "http://127.0.0.1:5173" },
+      payload: {
+        name: "should be blocked",
+        description: "missing local client header",
+        projectType: "test",
+        speaker: "test",
+      },
+    });
+    expect(rejectedCrossSiteWrite.statusCode).toBe(403);
 
     const createProject = await app.inject({
       method: "POST",
@@ -69,6 +90,10 @@ describe("api routes", () => {
       expect.arrayContaining([expect.objectContaining({ id: ids.projectId })])
     );
 
+    const pagedProjects = await app.inject({ method: "GET", url: "/api/projects?limit=1&offset=0" });
+    expect(pagedProjects.statusCode).toBe(200);
+    expect(pagedProjects.json<Array<{ id: string }>>()).toHaveLength(1);
+
     const getProject = await app.inject({ method: "GET", url: `/api/projects/${ids.projectId}` });
     expect(getProject.statusCode).toBe(200);
     expect(getProject.json()).toMatchObject({ id: ids.projectId, name: "集成测试项目" });
@@ -87,7 +112,7 @@ describe("api routes", () => {
       payload: { settings: { activeTranscriptProvider: "volcengine" } },
     });
     expect(updateSettings.statusCode).toBe(200);
-    expect(updateSettings.json()).toHaveProperty("settings");
+    expect(updateSettings.json()).toMatchObject({ settings: { "provider.active": "volcengine" } });
   });
 
   it("returns route validation errors consistently", async () => {
@@ -98,8 +123,28 @@ describe("api routes", () => {
     const missingProject = await app.inject({ method: "GET", url: `/api/projects/${randomUUID()}` });
     expect(missingProject.statusCode).toBe(404);
 
+    const invalidProjectsQuery = await app.inject({ method: "GET", url: "/api/projects?limit=501" });
+    expect(invalidProjectsQuery.statusCode).toBe(400);
+    expect(invalidProjectsQuery.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+
     const invalidSettings = await app.inject({ method: "PUT", url: "/api/settings", payload: {} });
     expect(invalidSettings.statusCode).toBe(400);
+
+    const unknownSetting = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { settings: { "unknown.setting": "value" } },
+    });
+    expect(unknownSetting.statusCode).toBe(400);
+    expect(unknownSetting.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
+
+    const unsupportedTranscriptProvider = await app.inject({
+      method: "PUT",
+      url: "/api/settings",
+      payload: { settings: { "provider.active": "xunfei" } },
+    });
+    expect(unsupportedTranscriptProvider.statusCode).toBe(400);
+    expect(unsupportedTranscriptProvider.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
   });
 
   it("covers llm profile CRUD, default protection and connection test route", async () => {
@@ -242,9 +287,28 @@ describe("api routes", () => {
     expect(dryRun.statusCode).toBe(200);
     expect(dryRun.json()).toMatchObject({ total: 1, conflictCount: 1 });
 
+    const formulaTerm = "=SUM(1,1)";
+    const now = new Date().toISOString();
+    db.insert(schema.dictEntries)
+      .values({
+        id: randomUUID(),
+        dictId: ids.dictionaryId,
+        pattern: formulaTerm,
+        replacement: formulaTerm,
+        matchType: "exact",
+        caseSensitive: true,
+        priority: 99,
+        enabled: true,
+        note: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
     const exportCsv = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/export` });
     expect(exportCsv.statusCode).toBe(200);
     expect(exportCsv.headers["content-type"]).toContain("text/csv");
+    expect(exportCsv.body).toContain(`"'${formulaTerm}"`);
 
     const duplicateDictionary = await app.inject({
       method: "POST",
@@ -333,6 +397,110 @@ describe("api routes", () => {
     expect(frequentTerms.statusCode).toBe(200);
     expect(frequentTerms.json()).toMatchObject({ classifiedBy: "fallback" });
     expect(Array.isArray(frequentTerms.json<{ items: unknown[] }>().items)).toBe(true);
+
+    const emptyPendingActions = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/pending-actions` });
+    expect(emptyPendingActions.statusCode).toBe(200);
+    expect(emptyPendingActions.json()).toEqual({ items: [] });
+
+    const invalidPendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "ignore", source: "frequent_term", term: "invalid", segmentId: "missing-segment" },
+    });
+    expect(invalidPendingAction.statusCode).toBe(400);
+
+    const ignorePendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "ignore", source: "frequent_term", term: "新品种", segmentId: ids.segmentId },
+    });
+    expect(ignorePendingAction.statusCode).toBe(200);
+
+    const confirmPendingAction = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions`,
+      payload: { action: "add_to_dictionary", source: "frequent_term", term: "新品种", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId },
+    });
+    expect(confirmPendingAction.statusCode).toBe(200);
+
+    const confirmPendingToDictionary = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [{ source: "doubt", term: "入库词", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId }],
+      },
+    });
+    expect(confirmPendingToDictionary.statusCode).toBe(200);
+    expect(confirmPendingToDictionary.json()).toMatchObject({ created: 1, skipped: 0 });
+
+    const confirmPendingToDictionaryAgain = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [{ source: "doubt", term: "入库词", segmentId: ids.segmentId, dictionaryId: ids.dictionaryId }],
+      },
+    });
+    expect(confirmPendingToDictionaryAgain.statusCode).toBe(200);
+    expect(confirmPendingToDictionaryAgain.json()).toMatchObject({ created: 0, skipped: 1 });
+
+    const confirmPendingWithReplacement = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [
+          {
+            source: "doubt",
+            term: "玉米",
+            dictionaryTerm: "甜玉米",
+            segmentId: ids.segmentId,
+            dictionaryId: ids.dictionaryId,
+            replacement: { from: "玉米", to: "甜玉米" },
+          },
+        ],
+      },
+    });
+    expect(confirmPendingWithReplacement.statusCode).toBe(200);
+    expect(confirmPendingWithReplacement.json()).toMatchObject({
+      created: 1,
+      skipped: 0,
+      updatedSegments: [expect.objectContaining({ id: ids.segmentId, editedText: "甜玉米新品种介绍" })],
+    });
+
+    const confirmPendingWithMissingReplacement = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${ids.jobId}/pending-actions/confirm-to-dictionary`,
+      payload: {
+        items: [
+          {
+            source: "doubt",
+            term: "熟手运营",
+            dictionaryTerm: "资深运营",
+            segmentId: ids.segmentId,
+            dictionaryId: ids.dictionaryId,
+            replacement: { from: "熟手运营", to: "资深运营" },
+          },
+        ],
+      },
+    });
+    expect(confirmPendingWithMissingReplacement.statusCode).toBe(200);
+    expect(confirmPendingWithMissingReplacement.json()).toMatchObject({
+      items: [],
+      created: 0,
+      skipped: 0,
+      updatedSegments: [],
+      replacementMisses: [{ segmentId: ids.segmentId, from: "熟手运营", to: "资深运营" }],
+    });
+
+    const confirmedDictionaryEntry = await app.inject({ method: "GET", url: `/api/dictionaries/${ids.dictionaryId}/entries?q=入库词` });
+    expect(confirmedDictionaryEntry.statusCode).toBe(200);
+    expect(confirmedDictionaryEntry.json()).toMatchObject({ total: 1 });
+
+    const pendingActions = await app.inject({ method: "GET", url: `/api/jobs/${ids.jobId}/pending-actions` });
+    expect(pendingActions.statusCode).toBe(200);
+    expect(pendingActions.json<{ items: Array<{ action: string; term: string }> }>().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "add_to_dictionary", term: "新品种" }),
+      expect.objectContaining({ action: "add_to_dictionary", term: "入库词" }),
+    ]));
 
     const batchReplace = await app.inject({
       method: "POST",
@@ -435,9 +603,18 @@ describe("api routes", () => {
 
     const corrections = await app.inject({ method: "GET", url: "/api/error-corrections?status=pending" });
     expect(corrections.statusCode).toBe(200);
+    expect(corrections.json()).toMatchObject({ limit: 100, offset: 0 });
     const correctionItems = corrections.json<{ items: Array<{ id: string }> }>().items;
     expect(correctionItems.length).toBeGreaterThan(0);
     ids.correctionId = correctionItems[0]!.id;
+
+    const pagedCorrections = await app.inject({ method: "GET", url: "/api/error-corrections?status=pending&limit=1&offset=0" });
+    expect(pagedCorrections.statusCode).toBe(200);
+    expect(pagedCorrections.json<{ items: Array<{ id: string }>; limit: number; offset: number; total: number }>()).toMatchObject({
+      limit: 1,
+      offset: 0,
+    });
+    expect(pagedCorrections.json<{ items: Array<{ id: string }> }>().items.length).toBeLessThanOrEqual(1);
 
     const addCorrectionToDictionary = await app.inject({
       method: "POST",
@@ -505,6 +682,10 @@ describe("api routes", () => {
     const cancelRetry = await app.inject({ method: "POST", url: `/api/batch-jobs/${retryBatchId}/cancel` });
     expect(cancelRetry.statusCode).toBe(200);
 
+    const syncWithoutVault = await app.inject({ method: "POST", url: `/api/jobs/${ids.jobId}/obsidian-sync` });
+    expect(syncWithoutVault.statusCode).toBe(400);
+    expect(syncWithoutVault.body).toContain("还没有配置 Obsidian Vault 路径");
+
     const vaultPath = join(tempDataDir, "obsidian-vault");
     await mkdir(vaultPath, { recursive: true });
     const obsidianConfig = await app.inject({
@@ -532,6 +713,20 @@ describe("api routes", () => {
     const deleteProject = await app.inject({ method: "DELETE", url: `/api/projects/${ids.projectId}` });
     expect(deleteProject.statusCode).toBe(204);
 
+    const updateDeletedSegment = await app.inject({
+      method: "PATCH",
+      url: `/api/segments/${ids.segmentId}`,
+      payload: { editedText: "不应该写入已删除项目" },
+    });
+    expect(updateDeletedSegment.statusCode).toBe(404);
+
+    const markDeletedSegment = await app.inject({
+      method: "PATCH",
+      url: `/api/segments/${ids.segmentId}/mark`,
+      payload: { isMarked: true },
+    });
+    expect(markDeletedSegment.statusCode).toBe(404);
+
     const trash = await app.inject({ method: "GET", url: "/api/trash" });
     expect(trash.statusCode).toBe(200);
     expect(trash.json<{ total: number }>().total).toBeGreaterThanOrEqual(1);
@@ -556,11 +751,35 @@ describe("api routes", () => {
       entityName: "审计测试",
       changes: { name: "审计测试" },
     });
+    await auditModule.createAuditLog({
+      action: "update",
+      entityType: "transcript",
+      entityId: randomUUID(),
+      entityName: "=danger",
+      changes: { name: "=danger" },
+    });
+    const corruptAuditLogId = randomUUID();
+    db.insert(schema.auditLogs)
+      .values({
+        id: corruptAuditLogId,
+        userId: "local",
+        action: "update",
+        entityType: "transcript",
+        entityId: randomUUID(),
+        entityName: "损坏审计记录",
+        changes: "{bad json",
+        ip: null,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
 
     const logs = await app.inject({ method: "GET", url: "/api/audit-logs?limit=20" });
     expect(logs.statusCode).toBe(200);
     expect(logs.json<{ logs: unknown[]; total: number }>()).toMatchObject({ limit: 20, offset: 0 });
     expect(logs.json<{ logs: unknown[]; total: number }>().total).toBeGreaterThan(0);
+    expect(logs.json<{ logs: unknown[] }>().logs).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: corruptAuditLogId, changes: null })])
+    );
 
     const stats = await app.inject({ method: "GET", url: "/api/audit-logs/stats" });
     expect(stats.statusCode).toBe(200);
@@ -570,10 +789,15 @@ describe("api routes", () => {
     expect(filteredLogs.statusCode).toBe(200);
     expect(filteredLogs.json()).toMatchObject({ limit: 10, offset: 0 });
 
+    const llmProfileLogs = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=llm_profile&limit=10" });
+    expect(llmProfileLogs.statusCode).toBe(200);
+    expect(llmProfileLogs.json()).toMatchObject({ limit: 10, offset: 0 });
+
     const exportCsv = await app.inject({ method: "GET", url: "/api/audit-logs/export?action=update" });
     expect(exportCsv.statusCode).toBe(200);
     expect(exportCsv.headers["content-type"]).toContain("text/csv");
     expect(exportCsv.body).toContain("动作");
+    expect(exportCsv.body).toContain("\"'=danger\"");
 
     const invalidAuditFilter = await app.inject({ method: "GET", url: "/api/audit-logs?entityType=bad" });
     expect(invalidAuditFilter.statusCode).toBe(400);
@@ -585,20 +809,34 @@ describe("api routes", () => {
       url: "/api/error-reports",
       payload: {
         source: "web",
-        message: "测试错误",
-        stack: "Error: 测试错误",
-        context: { path: "/app/settings" },
-        userAction: "unit-test",
+        message: "测试错误 Authorization: Bearer message-secret-123456",
+        stack: "Error: 测试错误\nCookie: session=stack-secret-123456; path=/",
+        context: {
+          path: "/app/settings?token=url-token-123456",
+          nested: { apiKey: "context-secret-123456" },
+        },
+        userAction: "unit-test sk-actionsecret123456",
       },
     });
     expect(createReport.statusCode).toBe(201);
-    expect(createReport.json()).toMatchObject({ source: "web", message: "测试错误", userAction: "unit-test" });
+    const createdReportText = JSON.stringify(createReport.json());
+    expect(createReport.json()).toMatchObject({ source: "web" });
+    expect(createdReportText).toContain("[REDACTED]");
+    expect(createdReportText).not.toContain("message-secret-123456");
+    expect(createdReportText).not.toContain("stack-secret-123456");
+    expect(createdReportText).not.toContain("url-token-123456");
+    expect(createdReportText).not.toContain("context-secret-123456");
+    expect(createdReportText).not.toContain("sk-actionsecret123456");
 
     const listReports = await app.inject({ method: "GET", url: "/api/error-reports?limit=20" });
     expect(listReports.statusCode).toBe(200);
-    expect(listReports.json<{ items: Array<{ message: string }> }>().items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ message: "测试错误" })])
-    );
+    const listedReportText = JSON.stringify(listReports.json());
+    expect(listReports.json<{ items: Array<{ message: string }> }>().items[0]?.message).toContain("[REDACTED]");
+    expect(listedReportText).not.toContain("message-secret-123456");
+    expect(listedReportText).not.toContain("stack-secret-123456");
+    expect(listedReportText).not.toContain("url-token-123456");
+    expect(listedReportText).not.toContain("context-secret-123456");
+    expect(listedReportText).not.toContain("sk-actionsecret123456");
 
     const clearReports = await app.inject({ method: "DELETE", url: "/api/error-reports" });
     expect(clearReports.statusCode).toBe(200);
@@ -614,6 +852,7 @@ describe("api routes", () => {
       disk: expect.objectContaining({ totalBytes: expect.any(Number) }),
       system: expect.objectContaining({ nodeVersion: expect.stringMatching(/^v20\./) }),
     });
+    expect(metrics.json<{ system: { dataDir: string } }>().system.dataDir).toBe("custom DATA_DIR");
   });
 });
 

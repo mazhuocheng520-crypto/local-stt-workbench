@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { toUserErrorMessage } from "@/lib/error-messages";
 
 export const appTitle = "录音转写工作台";
+export const appVersion = "1.0.2";
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {
@@ -63,6 +64,19 @@ export function formatDuration(value: number) {
     return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
   }
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
+export function formatBytes(value: number) {
+  if (value < 1024) {
+    return `${value} B`;
+  }
+  if (value < 1024 * 1024) {
+    return `${(value / 1024).toFixed(1)} KB`;
+  }
+  if (value < 1024 * 1024 * 1024) {
+    return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  }
+  return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 export function formatJobStatusName(status: string) {

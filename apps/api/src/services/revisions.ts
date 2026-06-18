@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { mediaFiles, transcriptJobs, transcriptRevisionBatches, transcriptRevisions, transcriptSegments } from "../db/schema.js";
 import { badRequest, notFound } from "../http/errors.js";
@@ -35,6 +35,8 @@ export type RevisionDiffItem = {
   segmentId: string;
   originalText: string;
   revisedText: string;
+  term?: string | null;
+  suggestedTerm?: string | null;
   accepted: boolean | null;
   kind?: "revision" | "question";
   note?: string | null;
@@ -121,6 +123,7 @@ export function estimateJobRevision(
   const outputFormat: RevisionOutputFormat = mode === "verbatim" || mode === "polished" ? "article" : "segments";
   const inputTokens = estimateInputTokens(segments, hotwords, memory, mode, activeLlm.kind, null, outputFormat);
   const outputTokens = estimateOutputTokens(segments, mode);
+  const cost = estimateRevisionCostRange(activeLlm.kind, activeLlm.creds.model, inputTokens, outputTokens, mode);
 
   return {
     model: activeLlm.creds.model,
@@ -131,7 +134,12 @@ export function estimateJobRevision(
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
-    estimatedCost: estimateCost(activeLlm.creds.model, inputTokens, outputTokens),
+    estimatedCost: cost.high,
+    estimatedCostLow: cost.low,
+    estimatedCostHigh: cost.high,
+    estimatedCostCurrency: cost.currency,
+    pricingSource: cost.source,
+    pricingNote: cost.note,
     segmentCount: segments.length,
   };
 }
@@ -247,6 +255,7 @@ export function createSegmentRevision(
     inputTokens: estimateInputTokens([revisionSegment], hotwords, memory, mode, activeLlm.kind, null, "segments"),
     outputTokens: estimateOutputTokens([revisionSegment], mode),
   };
+  const cost = estimateRevisionCostRange(activeLlm.kind, activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens, mode);
   const revisionId = randomUUID();
   const timestamp = nowIso();
 
@@ -266,7 +275,7 @@ export function createSegmentRevision(
       contentJson: null,
       resultJson: null,
       tokensUsed: null,
-      estimatedCost: estimateCost(activeLlm.creds.model, estimate.inputTokens, estimate.outputTokens),
+      estimatedCost: cost.high,
       finalCost: null,
       errorMessage: null,
       progressPercent: 0,
@@ -333,41 +342,113 @@ export function retryFailedRevisionBatches(revisionId: string, logger?: Revision
   if (failedBatches.length === 0) {
     throw badRequest("没有可重试的失败批次");
   }
-  for (const batch of failedBatches) {
-    db.update(transcriptRevisionBatches)
+  db.transaction((tx) => {
+    for (const batch of failedBatches) {
+      tx.update(transcriptRevisionBatches)
+        .set({
+          status: "pending",
+          partialContent: null,
+          errorMessage: null,
+          errorCode: null,
+          errorCategory: null,
+          httpStatus: null,
+          startedAt: null,
+          finishedAt: null,
+          retryCount: 0,
+        })
+        .where(eq(transcriptRevisionBatches.id, batch.id))
+        .run();
+    }
+    tx.update(transcriptRevisions)
       .set({
         status: "pending",
-        partialContent: null,
         errorMessage: null,
-        errorCode: null,
-        errorCategory: null,
-        httpStatus: null,
-        startedAt: null,
+        progressStep: "等待重试失败批次",
+        progressPercent: Math.max(0, Math.min(99, revision.progressPercent ?? 0)),
+        progressDetail: JSON.stringify({ currentStep: "等待重试失败批次", retryingFailedBatches: failedBatches.length }),
+        estimatedRemainingSeconds: null,
+        partialFailureCount: 0,
         finishedAt: null,
-        retryCount: 0,
       })
-      .where(eq(transcriptRevisionBatches.id, batch.id))
+      .where(eq(transcriptRevisions.id, revisionId))
       .run();
-  }
-  db.update(transcriptRevisions)
-    .set({
-      status: "pending",
-      errorMessage: null,
-      progressStep: "等待重试失败批次",
-      progressPercent: Math.max(0, Math.min(99, revision.progressPercent ?? 0)),
-      progressDetail: JSON.stringify({ currentStep: "等待重试失败批次", retryingFailedBatches: failedBatches.length }),
-      estimatedRemainingSeconds: null,
-      partialFailureCount: 0,
-      finishedAt: null,
-    })
-    .where(eq(transcriptRevisions.id, revisionId))
-    .run();
+  });
 
   setImmediate(() => {
     void runRevision(revisionId, null, logger);
   });
 
   return getRevision(revisionId);
+}
+
+export function reconcileInterruptedRevisions(logger?: RevisionRetryLogger) {
+  const interrupted = db
+    .select()
+    .from(transcriptRevisions)
+    .where(inArray(transcriptRevisions.status, ["pending", "running"]))
+    .all();
+
+  if (interrupted.length === 0) {
+    return { revisions: 0, batches: 0 };
+  }
+
+  const timestamp = nowIso();
+  let interruptedBatchCount = 0;
+
+  for (const revision of interrupted) {
+    const storedBatches = listStoredRevisionBatches(revision.id);
+    const unfinishedBatches = storedBatches.filter((batch) => batch.status === "pending" || batch.status === "running");
+    const succeededBatchCount = storedBatches.filter((batch) => batch.status === "succeeded").length;
+    const nextStatus = unfinishedBatches.length > 0 && succeededBatchCount > 0 ? "partial_failure" : "failed";
+    const nextMessage =
+      unfinishedBatches.length > 0
+        ? `上次运行中断，${unfinishedBatches.length} 批未完成，可点击“重试失败批次”继续`
+        : "上次运行中断，任务未完成，请重新生成";
+    interruptedBatchCount += unfinishedBatches.length;
+
+    db.transaction((tx) => {
+      for (const batch of unfinishedBatches) {
+        tx.update(transcriptRevisionBatches)
+          .set({
+            status: "failed",
+            partialContent: batch.partialContent,
+            errorMessage: "上次运行中断，批次未完成",
+            errorCode: "revision_interrupted",
+            errorCategory: "unknown",
+            httpStatus: null,
+            finishedAt: timestamp,
+          })
+          .where(eq(transcriptRevisionBatches.id, batch.id))
+          .run();
+      }
+
+      tx.update(transcriptRevisions)
+        .set({
+          status: nextStatus,
+          progressPercent: 100,
+          progressStep: "上次运行中断",
+          progressDetail: JSON.stringify({
+            currentStep: "上次运行中断",
+            interruptedBatches: unfinishedBatches.length,
+            succeededBatches: succeededBatchCount,
+            totalBatches: storedBatches.length,
+            recoveredAt: timestamp,
+          }),
+          estimatedRemainingSeconds: 0,
+          partialFailureCount: unfinishedBatches.length,
+          errorMessage: nextMessage,
+          finishedAt: timestamp,
+        })
+        .where(eq(transcriptRevisions.id, revision.id))
+        .run();
+    });
+  }
+
+  logger?.warn(
+    { revisions: interrupted.length, batches: interruptedBatchCount },
+    "已清理上次进程中断的 AI 整理任务"
+  );
+  return { revisions: interrupted.length, batches: interruptedBatchCount };
 }
 
 export function updateRevisionDiff(
@@ -401,16 +482,18 @@ export function applyRevision(revisionId: string) {
   const acceptedItems = parseDiff(revision.diff).filter((item) => item.accepted === true);
   const timestamp = nowIso();
 
-  for (const item of acceptedItems) {
-    db.update(transcriptSegments)
-      .set({
-        editedText: item.revisedText,
-        edited: true,
-        updatedAt: timestamp,
-      })
-      .where(eq(transcriptSegments.id, item.segmentId))
-      .run();
-  }
+  db.transaction((tx) => {
+    for (const item of acceptedItems) {
+      tx.update(transcriptSegments)
+        .set({
+          editedText: item.revisedText,
+          edited: true,
+          updatedAt: timestamp,
+        })
+        .where(eq(transcriptSegments.id, item.segmentId))
+        .run();
+    }
+  });
 
   return { applied: acceptedItems.length };
 }
@@ -592,11 +675,12 @@ async function runTextRevision(
 
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens, activeLlm.kind)
       : estimateCost(
           activeLlm.creds.model,
           estimateInputTokens(sourceSegments, hotwords, memory, mode, activeLlm.kind, customPrompt, outputFormat),
-          estimateOutputTokens(sourceSegments, mode)
+          estimateOutputTokens(sourceSegments, mode),
+          activeLlm.kind
         );
   const finalDiff: RevisionDiffPayload =
     outputFormat === "article" ? mergeArticleRevisionResults(articleResults, sourceSegments) : diffItems;
@@ -756,11 +840,12 @@ async function runSummaryRevision(
   }
   const finalCost =
     promptTokens > 0 || completionTokens > 0
-      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens)
+      ? estimateCost(activeLlm.creds.model, promptTokens, completionTokens, activeLlm.kind)
       : estimateCost(
           activeLlm.creds.model,
           estimateInputTokens(sourceSegments, hotwords, memory, "summary", activeLlm.kind, customPrompt, "segments"),
-          estimateOutputTokens(sourceSegments, "summary")
+          estimateOutputTokens(sourceSegments, "summary"),
+          activeLlm.kind
         );
 
   db.update(transcriptRevisions)
@@ -1543,7 +1628,9 @@ function parseTextRevisionResponse(content: string, input: ReviseBatchInput): Re
       diff.push({
         segmentId: segment.id,
         originalText: segment.text,
-        revisedText: item.revisedText || segment.text,
+        revisedText: item.revisedText || item.term || segment.text,
+        term: item.term ?? null,
+        suggestedTerm: item.suggestedTerm ?? null,
         accepted: null,
         kind: "question",
         note: item.note ?? "AI 标记此处需要人工确认",
@@ -1839,37 +1926,39 @@ function ensureRevisionBatchRows(revisionId: string, batches: RevisionSegment[][
   }
 
   const timestamp = nowIso();
-  for (let index = 0; index < batches.length; index += 1) {
-    const batchSegments = batches[index] ?? [];
-    const first = batchSegments[0];
-    const last = batchSegments[batchSegments.length - 1] ?? first;
-    if (!first || !last) {
-      continue;
+  db.transaction((tx) => {
+    for (let index = 0; index < batches.length; index += 1) {
+      const batchSegments = batches[index] ?? [];
+      const first = batchSegments[0];
+      const last = batchSegments[batchSegments.length - 1] ?? first;
+      if (!first || !last) {
+        continue;
+      }
+      tx.insert(transcriptRevisionBatches)
+        .values({
+          id: randomUUID(),
+          revisionId,
+          batchIndex: index + 1,
+          segmentStartId: first.id,
+          segmentEndId: last.id,
+          status: "pending",
+          resultDiffJson: null,
+          partialContent: null,
+          tokensUsed: null,
+          promptTokens: null,
+          completionTokens: null,
+          startedAt: null,
+          finishedAt: null,
+          errorMessage: null,
+          errorCode: null,
+          errorCategory: null,
+          httpStatus: null,
+          retryCount: 0,
+          createdAt: timestamp,
+        })
+        .run();
     }
-    db.insert(transcriptRevisionBatches)
-      .values({
-        id: randomUUID(),
-        revisionId,
-        batchIndex: index + 1,
-        segmentStartId: first.id,
-        segmentEndId: last.id,
-        status: "pending",
-        resultDiffJson: null,
-        partialContent: null,
-        tokensUsed: null,
-        promptTokens: null,
-        completionTokens: null,
-        startedAt: null,
-        finishedAt: null,
-        errorMessage: null,
-        errorCode: null,
-        errorCategory: null,
-        httpStatus: null,
-        retryCount: 0,
-        createdAt: timestamp,
-      })
-      .run();
-  }
+  });
   return listStoredRevisionBatches(revisionId);
 }
 
@@ -1951,14 +2040,21 @@ function markRevisionBatchFailed(batchId: string, classification: RevisionErrorC
 }
 
 function markRevisionBatchesCancelled(revisionId: string) {
-  for (const batch of listStoredRevisionBatches(revisionId)) {
-    if (batch.status === "pending" || batch.status === "running") {
-      db.update(transcriptRevisionBatches)
-        .set({ status: "cancelled", finishedAt: nowIso() })
+  const cancellableBatches = listStoredRevisionBatches(revisionId).filter(
+    (batch) => batch.status === "pending" || batch.status === "running"
+  );
+  if (cancellableBatches.length === 0) {
+    return;
+  }
+  const timestamp = nowIso();
+  db.transaction((tx) => {
+    for (const batch of cancellableBatches) {
+      tx.update(transcriptRevisionBatches)
+        .set({ status: "cancelled", finishedAt: timestamp })
         .where(eq(transcriptRevisionBatches.id, batch.id))
         .run();
     }
-  }
+  });
 }
 
 function updateRevisionBatchPartial(batchId: string, content: string) {
@@ -2252,12 +2348,144 @@ export function estimateTokenCount(text: string) {
   return Math.max(1, Math.ceil(total));
 }
 
-export function estimateCost(model: string, inputTokens: number, outputTokens: number) {
-  const tier = selectPriceTier(inputTokens);
-  return roundMoney((inputTokens / 1_000_000) * tier.input + (outputTokens / 1_000_000) * tier.output);
+type CostCurrency = "CNY" | "USD";
+type PricingSource = "model" | "provider-default" | "fallback";
+
+type TokenPrice = {
+  input: number;
+  output: number;
+  currency: CostCurrency;
+  source: PricingSource;
+};
+
+type CostRange = {
+  low: number;
+  high: number;
+  currency: CostCurrency;
+  source: PricingSource;
+  note: string;
+};
+
+export function estimateCost(model: string, inputTokens: number, outputTokens: number, providerKind?: LlmProviderKind) {
+  const price = resolveTokenPrice(providerKind ?? inferProviderKindFromModel(model), model, inputTokens);
+  return calculateTokenCost(inputTokens, outputTokens, price);
 }
 
-function selectPriceTier(inputTokens: number) {
+export function estimateRevisionCostRange(
+  providerKind: LlmProviderKind,
+  model: string,
+  inputTokens: number,
+  outputTokens: number,
+  mode: RevisionMode
+): CostRange {
+  const price = resolveTokenPrice(providerKind, model, inputTokens);
+  const low = calculateTokenCost(inputTokens, outputTokens, price);
+  const multiplier = selectConservativeCostMultiplier(mode);
+  const high = roundMoney(low * multiplier);
+  return {
+    low,
+    high: Math.max(low, high),
+    currency: price.currency,
+    source: price.source,
+    note: buildPricingNote(price, multiplier),
+  };
+}
+
+function calculateTokenCost(inputTokens: number, outputTokens: number, price: TokenPrice) {
+  return roundMoney((inputTokens / 1_000_000) * price.input + (outputTokens / 1_000_000) * price.output);
+}
+
+function resolveTokenPrice(providerKind: LlmProviderKind, model: string, inputTokens: number): TokenPrice {
+  const normalizedModel = model.trim().toLowerCase();
+  if (providerKind === "volcengine" || normalizedModel.includes("doubao")) {
+    return { ...selectVolcenginePriceTier(inputTokens), currency: "CNY", source: providerKind === "volcengine" ? "model" : "provider-default" };
+  }
+
+  if (providerKind === "deepseek" || normalizedModel.includes("deepseek")) {
+    if (normalizedModel.includes("pro") || normalizedModel.includes("reasoner")) {
+      return { input: 0.435, output: 0.87, currency: "USD", source: "model" };
+    }
+    return { input: 0.14, output: 0.28, currency: "USD", source: "model" };
+  }
+
+  if (providerKind === "kimi" || normalizedModel.includes("moonshot") || normalizedModel.includes("kimi")) {
+    if (normalizedModel.includes("128k") || normalizedModel.includes("latest")) {
+      return { input: 2, output: 5, currency: "USD", source: "model" };
+    }
+    if (normalizedModel.includes("32k")) {
+      return { input: 1, output: 3, currency: "USD", source: "model" };
+    }
+    if (normalizedModel.includes("8k")) {
+      return { input: 0.2, output: 2, currency: "USD", source: "model" };
+    }
+    return { input: 2, output: 5, currency: "USD", source: "provider-default" };
+  }
+
+  if (providerKind === "openai" || providerKind === "codex-oauth" || normalizedModel.includes("gpt")) {
+    return resolveOpenAiTokenPrice(normalizedModel);
+  }
+
+  return { input: 5, output: 30, currency: "USD", source: "fallback" };
+}
+
+function resolveOpenAiTokenPrice(model: string): TokenPrice {
+  if (model.includes("gpt-4o-mini")) {
+    return { input: 0.15, output: 0.6, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.5-pro")) {
+    return { input: 30, output: 180, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.5")) {
+    return { input: 5, output: 30, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5.4-mini")) {
+    return { input: 0.75, output: 4.5, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5-mini")) {
+    return { input: 0.25, output: 2, currency: "USD", source: "model" };
+  }
+  if (model.includes("gpt-5")) {
+    return { input: 1.25, output: 10, currency: "USD", source: "model" };
+  }
+  return { input: 5, output: 30, currency: "USD", source: "provider-default" };
+}
+
+function inferProviderKindFromModel(model: string): LlmProviderKind {
+  const normalizedModel = model.trim().toLowerCase();
+  if (normalizedModel.includes("doubao")) {
+    return "volcengine";
+  }
+  if (normalizedModel.includes("deepseek")) {
+    return "deepseek";
+  }
+  if (normalizedModel.includes("moonshot") || normalizedModel.includes("kimi")) {
+    return "kimi";
+  }
+  if (normalizedModel.includes("gpt")) {
+    return "openai";
+  }
+  return "custom";
+}
+
+function selectConservativeCostMultiplier(mode: RevisionMode) {
+  if (mode === "summary" || mode === "doubts") {
+    return 2.5;
+  }
+  return 3.5;
+}
+
+function buildPricingNote(price: TokenPrice, multiplier: number) {
+  const currencyLabel = price.currency === "USD" ? "美元" : "人民币";
+  const sourceLabel =
+    price.source === "model"
+      ? "当前模型公开单价"
+      : price.source === "provider-default"
+        ? "服务商默认高档位单价"
+        : "OpenAI 兼容高档位兜底单价";
+  return `按${sourceLabel}估算，单位为${currencyLabel}；上界已乘以 ${multiplier} 倍，覆盖分批提示词、重试和自检等额外消耗。`;
+}
+
+function selectVolcenginePriceTier(inputTokens: number) {
   if (inputTokens <= 32_000) {
     return { input: 0.8, output: 8 };
   }
@@ -2533,13 +2761,18 @@ const revisionPromptTemplates = {
   polish_fluent: polishedPrompt,
   summary_outline: summaryPrompt,
   mark_doubts: [
-    "你是专业的录音转写名词核对助手。在处理改写或总结之前，请先主动核对以下内容，并以列表形式让用户确认。",
+    "你是专业的录音转写术语/固定词组核对助手。在处理改写或总结之前，请先主动核对以下内容，并以列表形式让用户确认。",
     "- 地址：街道、城市、邮编、门店、地块、区域名称",
     "- 人名：中文、英文或其他语言姓名、老师/学员称呼",
     "- 产品名称 / 品牌名称 / 公司名称 / 型号 / 作物品种",
-    "- 无法确认含义的词汇或缩写",
+    "- 无法确认含义的词汇、固定词组或缩写",
     "- 你认为可能有误、听错或表达奇怪的词组",
-    "不要直接修改原稿，不要自行假设正确写法；只输出需要人工确认的原词、上下文和原因。",
+    "每条只核对一个最小术语或固定词组：term 只能放 2-10 个字的原词/词组，不要把整句放进 term。",
+    "suggestedTerm 只能放建议改成的词组；如果没有明确建议改成什么词，就不要输出这一条。",
+    "已经明显是正确专名、品牌、产品名或固定术语的，不要作为待核对项输出；它们会由系统自动入库。",
+    "不是术语/固定词组的口语片段、半句话、普通动词短语、普通表达，不要输出。",
+    "revisedText 只放包含该 term 的原文短句或上下文，方便用户回看；不要直接修改原稿，suggestedTerm 只是给用户确认的建议。",
+    "如果只能定位到整句、无法拆出具体术语/词组，不要输出这一条。",
     "没有疑点时 items 输出空数组。",
   ].join("\n"),
 } as const;
@@ -2645,7 +2878,7 @@ function buildSystemPrompt(
       "模式：疑点标注。",
       revisionPromptTemplates.mark_doubts,
       "不要直接修改原稿。没有疑点时 items 输出空数组。",
-      "输出格式：输出严格的 JSON object：{\"items\":[{\"segmentId\":\"原 segmentId\",\"revisedText\":\"原文或建议文本\",\"note\":\"为什么需要人工确认\"}],\"metadata\":{\"completeCheck\":true,\"uncoveredReason\":null}}。",
+      "输出格式：输出严格的 JSON object：{\"items\":[{\"segmentId\":\"原 segmentId\",\"term\":\"原词或原词组\",\"suggestedTerm\":\"建议改成的词组\",\"revisedText\":\"包含原词组的原文短句\",\"note\":\"为什么建议这样改\"}],\"metadata\":{\"completeCheck\":true,\"uncoveredReason\":null}}。",
       "metadata.completeCheck 表示本批是否已完整核对；如果某些段落信息太短、格式破碎或无法判断，completeCheck=false，并在 uncoveredReason 里说明未覆盖原因。",
       absoluteForbiddenBlock,
     ].filter(Boolean).join("\n\n");
@@ -2728,10 +2961,12 @@ function revisionJsonSchema(mode: Exclude<RevisionMode, "summary">, outputFormat
               additionalProperties: false,
               properties: {
                 segmentId: { type: "string" },
+                term: { type: "string" },
+                suggestedTerm: { type: "string" },
                 revisedText: { type: "string" },
                 note: { type: "string" },
               },
-              required: ["segmentId", "revisedText", "note"],
+              required: ["segmentId", "term", "suggestedTerm", "revisedText", "note"],
             },
           },
           metadata: {
@@ -2850,6 +3085,8 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       }
       const record = item as Record<string, unknown>;
       const segmentId = record.segmentId;
+      const term = record.term;
+      const suggestedTerm = record.suggestedTerm;
       const revisedText = record.revisedText;
       const note = record.note;
       if (typeof segmentId !== "string" || typeof revisedText !== "string") {
@@ -2858,12 +3095,14 @@ function parseRevisionResponse(content: string, mode: Exclude<RevisionMode, "sum
       return {
         segmentId,
         revisedText,
+        term: typeof term === "string" ? term : null,
+        suggestedTerm: typeof suggestedTerm === "string" ? suggestedTerm : null,
         kind: mode === "doubts" ? ("question" as const) : ("revision" as const),
         note: typeof note === "string" ? note : null,
       };
     })
     .filter(
-      (item): item is { segmentId: string; revisedText: string; kind: "revision" | "question"; note: string | null } =>
+      (item): item is { segmentId: string; revisedText: string; term: string | null; suggestedTerm: string | null; kind: "revision" | "question"; note: string | null } =>
         Boolean(item)
     );
 }

@@ -5,6 +5,11 @@ export default defineConfig({
   description: "本地录课转写、校对、整理和导出工作台",
   lang: "zh-CN",
   cleanUrls: true,
+  vite: {
+    build: {
+      target: "es2022",
+    },
+  },
   themeConfig: {
     logo: "/logo.svg",
     nav: [

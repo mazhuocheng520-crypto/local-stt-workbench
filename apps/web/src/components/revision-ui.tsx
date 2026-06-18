@@ -9,6 +9,7 @@ import type {
 } from "@local-stt/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ExternalServiceDisclosure } from "@/components/external-service-disclosure";
 import { cn } from "@/lib/utils";
 
 function isRevisionArticleDiff(diff: TranscriptRevision["diff"]): diff is TranscriptRevisionArticle {
@@ -114,7 +115,7 @@ function DiffResultView({
         left={
           <>
             {formatRevisionModeName(revision.mode)}：共 {diff.length} 段，变化 {changedItems.length} 段，已接受 {acceptedCount} 段
-            {revision.finalCost !== null && <span className="ml-2">实际费用约 ¥{formatMoney(revision.finalCost)}</span>}
+            {revision.finalCost !== null && <span className="ml-2">实际费用约 {formatRevisionCost(revision)}</span>}
           </>
         }
       >
@@ -225,7 +226,7 @@ function QuestionResultView({
         left={
           <>
             疑点标注：发现 {questions.length} 处需要确认
-            {revision.finalCost !== null && <span className="ml-2">实际费用约 ¥{formatMoney(revision.finalCost)}</span>}
+            {revision.finalCost !== null && <span className="ml-2">实际费用约 {formatRevisionCost(revision)}</span>}
           </>
         }
       >
@@ -286,7 +287,7 @@ function SummaryResultView({ revision, onJumpToMs }: { revision: TranscriptRevis
               <h2 className="mt-1 text-xl font-semibold">全文概要</h2>
             </div>
             <div className="flex flex-wrap gap-2">
-              {revision.finalCost !== null && <Badge variant="outline">实际费用约 ¥{formatMoney(revision.finalCost)}</Badge>}
+              {revision.finalCost !== null && <Badge variant="outline">实际费用约 {formatRevisionCost(revision)}</Badge>}
               <Button
                 type="button"
                 size="sm"
@@ -493,14 +494,17 @@ export function RevisionEstimateDialog({
           <p>分段数量：{estimate.segmentCount}</p>
           <p>预估输入 token：{formatTokenCount(estimate.inputTokens)}</p>
           <p>预估总 token：{formatTokenCount(estimate.totalTokens)}</p>
-          <p className="font-medium">预计花费：¥{formatMoney(estimate.estimatedCost)}</p>
+          <p className="font-medium">预计花费：{formatEstimateCostRange(estimate)}</p>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">费用按当前模型和 token 档位保守估算，实际费用以最终消耗为准，可能与估算略有偏差。</p>
+        <p className="mt-3 text-xs text-muted-foreground">
+          {estimate.pricingNote || "费用按当前模型和 token 档位估算，实际费用以最终消耗为准。"}
+        </p>
+        <ExternalServiceDisclosure kind="ai-estimate" compact className="mt-3" />
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
             取消
           </Button>
-          <Button type="button" onClick={onConfirm} disabled={busy}>
+          <Button type="button" data-testid="revision-estimate-confirm" onClick={onConfirm} disabled={busy}>
             {busy ? "正在创建..." : "确认并生成"}
           </Button>
         </div>
@@ -544,4 +548,27 @@ function formatTokenCount(value: number) {
 
 function formatMoney(value: number) {
   return value.toFixed(4).replace(/0+$/, "").replace(/\.$/, ".00");
+}
+
+function formatEstimateCostRange(estimate: RevisionEstimate) {
+  const currency = estimate.estimatedCostCurrency ?? inferCostCurrency(estimate.provider, estimate.model);
+  const low = estimate.estimatedCostLow && estimate.estimatedCostLow > 0 ? estimate.estimatedCostLow : estimate.estimatedCost;
+  const high = estimate.estimatedCostHigh && estimate.estimatedCostHigh > 0 ? estimate.estimatedCostHigh : estimate.estimatedCost;
+  const lowText = formatCostValue(low, currency);
+  const highText = formatCostValue(high, currency);
+  return lowText === highText ? highText : `${lowText} - ${highText}`;
+}
+
+function formatRevisionCost(revision: TranscriptRevision) {
+  return formatCostValue(revision.finalCost ?? 0, inferCostCurrency(revision.provider, revision.model));
+}
+
+function formatCostValue(value: number, currency: "CNY" | "USD") {
+  return `${currency === "USD" ? "$" : "¥"}${formatMoney(value)}`;
+}
+
+function inferCostCurrency(provider: string, model: string): "CNY" | "USD" {
+  const normalizedProvider = provider.toLowerCase();
+  const normalizedModel = model.toLowerCase();
+  return normalizedProvider === "volcengine" || normalizedModel.includes("doubao") ? "CNY" : "USD";
 }

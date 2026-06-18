@@ -47,6 +47,7 @@ export const settingDefinitions: SettingDefinition[] = [
   },
   { key: "volcengine.llm.thinkingEnabled", env: "VOLCENGINE_LLM_THINKING_ENABLED", defaultValue: "false" },
   { key: "personalMemory.enabled", env: "PERSONAL_MEMORY_ENABLED", defaultValue: "true" },
+  { key: "workflow.autoSummaryEnabled", env: "WORKFLOW_AUTO_SUMMARY_ENABLED", defaultValue: "false" },
   { key: "deepseek.apiKey", env: "DEEPSEEK_API_KEY", sensitive: true },
   { key: "deepseek.endpoint", env: "DEEPSEEK_ENDPOINT", defaultValue: PROVIDER_PRESETS.deepseek.defaultEndpoint },
   { key: "deepseek.model", env: "DEEPSEEK_MODEL", defaultValue: PROVIDER_PRESETS.deepseek.defaultModel },
@@ -63,6 +64,7 @@ export const settingDefinitions: SettingDefinition[] = [
   { key: "custom.model", env: "CUSTOM_LLM_MODEL", defaultValue: PROVIDER_PRESETS.custom.defaultModel },
   { key: "urlImport.cookiesSource", env: "URL_IMPORT_COOKIES_SOURCE", defaultValue: "none" },
   { key: "urlImport.cookiesFile", env: "URL_IMPORT_COOKIES_FILE", sensitive: true },
+  { key: "urlImport.allowProxyFakeIp", env: "URL_IMPORT_ALLOW_PROXY_FAKE_IP", defaultValue: "false" },
 ];
 
 const definitionByKey = new Map(settingDefinitions.map((definition) => [definition.key, definition]));

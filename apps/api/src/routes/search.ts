@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull, like, or } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
 import {
@@ -15,6 +15,7 @@ import {
   transcriptRevisions,
   transcriptSegments,
 } from "../db/schema.js";
+import { likeContains } from "../utils/sql.js";
 
 const searchQuerySchema = z.object({
   q: z.string().trim().min(1),
@@ -37,7 +38,7 @@ type SearchItem = {
 export async function registerSearchRoutes(app: FastifyInstance) {
   app.get("/api/search", async (request, reply) => {
     const query = searchQuerySchema.parse(request.query);
-    const searchPattern = `%${query.q}%`;
+    const matches = (column: Parameters<typeof likeContains>[0]) => likeContains(column, query.q);
 
     const results: Record<string, SearchItem[]> = {
       projects: [],
@@ -56,7 +57,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
           description: projects.description,
         })
         .from(projects)
-        .where(and(isNull(projects.deletedAt), or(like(projects.name, searchPattern), like(projects.description, searchPattern))))
+        .where(and(isNull(projects.deletedAt), or(matches(projects.name), matches(projects.description))))
         .limit(query.limit)
         .all();
 
@@ -89,7 +90,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
             isNull(transcriptJobs.deletedAt),
             isNull(mediaFiles.deletedAt),
             isNull(projects.deletedAt),
-            or(like(transcriptSegments.originalText, searchPattern), like(transcriptSegments.editedText, searchPattern))
+            or(matches(transcriptSegments.originalText), matches(transcriptSegments.editedText))
           )
         )
         .limit(query.limit)
@@ -128,9 +129,9 @@ export async function registerSearchRoutes(app: FastifyInstance) {
             isNull(mediaFiles.deletedAt),
             isNull(projects.deletedAt),
             or(
-              like(transcriptRevisions.contentJson, searchPattern),
-              like(transcriptRevisions.resultJson, searchPattern),
-              like(transcriptRevisions.diff, searchPattern)
+              matches(transcriptRevisions.contentJson),
+              matches(transcriptRevisions.resultJson),
+              matches(transcriptRevisions.diff)
             )
           )
         )
@@ -156,7 +157,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
           scope: dictionaries.scope,
         })
         .from(dictionaries)
-        .where(or(like(dictionaries.name, searchPattern), like(dictionaries.description, searchPattern)))
+        .where(or(matches(dictionaries.name), matches(dictionaries.description)))
         .limit(query.limit)
         .all();
 
@@ -171,7 +172,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         })
         .from(dictEntries)
         .innerJoin(dictionaries, eq(dictEntries.dictId, dictionaries.id))
-        .where(or(like(dictEntries.pattern, searchPattern), like(dictEntries.replacement, searchPattern), like(dictEntries.note, searchPattern)))
+        .where(or(matches(dictEntries.pattern), matches(dictEntries.replacement), matches(dictEntries.note)))
         .limit(query.limit)
         .all();
 
@@ -201,7 +202,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
           description: referenceMaterials.description,
         })
         .from(referenceMaterials)
-        .where(or(like(referenceMaterials.name, searchPattern), like(referenceMaterials.description, searchPattern)))
+        .where(or(matches(referenceMaterials.name), matches(referenceMaterials.description)))
         .limit(query.limit)
         .all();
 
@@ -215,7 +216,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         })
         .from(referenceMaterialTerms)
         .innerJoin(referenceMaterials, eq(referenceMaterialTerms.referenceId, referenceMaterials.id))
-        .where(like(referenceMaterialTerms.term, searchPattern))
+        .where(matches(referenceMaterialTerms.term))
         .limit(query.limit)
         .all();
 
@@ -229,7 +230,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         })
         .from(referenceMaterialFiles)
         .innerJoin(referenceMaterials, eq(referenceMaterialFiles.referenceId, referenceMaterials.id))
-        .where(or(like(referenceMaterialFiles.originalName, searchPattern), like(referenceMaterialFiles.extractedText, searchPattern)))
+        .where(or(matches(referenceMaterialFiles.originalName), matches(referenceMaterialFiles.extractedText)))
         .limit(query.limit)
         .all();
 
@@ -258,7 +259,8 @@ export async function registerSearchRoutes(app: FastifyInstance) {
       ]).slice(0, query.limit);
     }
 
-    if (query.type === "all" || query.type === "memories") {
+    // 个人记忆是敏感内容，只在显式选择 memories 时返回，不混入默认全局搜索
+    if (query.type === "memories") {
       const rows = db
         .select({
           id: personalMemories.id,
@@ -270,10 +272,10 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         .from(personalMemories)
         .where(
           or(
-            like(personalMemories.content, searchPattern),
-            like(personalMemories.identity, searchPattern),
-            like(personalMemories.terminology, searchPattern),
-            like(personalMemories.styleGuide, searchPattern)
+            matches(personalMemories.content),
+            matches(personalMemories.identity),
+            matches(personalMemories.terminology),
+            matches(personalMemories.styleGuide)
           )
         )
         .limit(query.limit)

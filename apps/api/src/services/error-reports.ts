@@ -13,16 +13,19 @@ export type ErrorReportInput = {
 };
 
 const maxErrorReports = 100;
+const redactedMarker = "[REDACTED]";
+const maxRedactionDepth = 6;
 
 export function createErrorReport(input: ErrorReportInput) {
+  const redactedContext = redactSensitiveValue(input.context);
   const row = {
     id: randomUUID(),
     occurredAt: nowIso(),
     source: input.source,
-    message: input.message.slice(0, 2000),
-    stack: input.stack?.slice(0, 8000) ?? null,
-    contextJson: safeStringify(input.context),
-    userAction: input.userAction?.slice(0, 500) ?? null,
+    message: redactSensitiveText(input.message).slice(0, 2000),
+    stack: input.stack ? redactSensitiveText(input.stack).slice(0, 8000) : null,
+    contextJson: safeStringify(redactedContext),
+    userAction: input.userAction ? redactSensitiveText(input.userAction).slice(0, 500) : null,
   };
 
   db.insert(errorReports).values(row).run();
@@ -85,6 +88,47 @@ function safeStringify(value: unknown) {
   } catch {
     return JSON.stringify({ serializationError: true });
   }
+}
+
+export function redactSensitiveText(value: string) {
+  return value
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, `Bearer ${redactedMarker}`)
+    .replace(/\b(?:Cookie|Set-Cookie)\s*:\s*[^\n\r]+/gi, (match) => `${match.split(":")[0]}: ${redactedMarker}`)
+    .replace(/([?&](?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|secret|token|password|cookie|session)=)[^&#\s]+/gi, `$1${redactedMarker}`)
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,})\b/g, redactedMarker)
+    .replace(
+      /\b((?:api[_-]?key|access[_-]?key|secret[_-]?key|secret|token|password|cookie|session|authorization)\s*[:=]\s*)([^\s,;&"']{4,})/gi,
+      `$1${redactedMarker}`
+    );
+}
+
+function redactSensitiveValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return redactSensitiveText(value);
+  }
+  if (typeof value !== "object") {
+    return value;
+  }
+  if (depth >= maxRedactionDepth) {
+    return "[Max depth omitted]";
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveValue(item, depth + 1));
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [
+      key,
+      isSensitiveKey(key) ? redactedMarker : redactSensitiveValue(nestedValue, depth + 1),
+    ])
+  );
+}
+
+function isSensitiveKey(key: string) {
+  return /api[_-]?key|access[_-]?key|secret|token|password|cookie|session|authorization/i.test(key);
 }
 
 function parseContext(value: string | null) {

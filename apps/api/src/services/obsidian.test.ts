@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,6 +138,27 @@ describe("obsidian service", () => {
     expect(content).toContain("source: local-stt-workbench");
     expect(content).toContain("[[火山引擎]]");
     expect(content).toContain("## 重点");
+  });
+
+  it("重复同步同一任务时复用已有笔记并避免 Daily Note 重复追加", async () => {
+    await mkdir(join(vaultDir, "Daily Notes"), { recursive: true });
+    const dailyPath = join(vaultDir, "Daily Notes", `${new Date().toISOString().slice(0, 10)}.md`);
+    await writeFile(dailyPath, "# today", "utf8");
+    dbState.getQueue.push(
+      configRow({ syncOptionsJson: JSON.stringify({ ...JSON.parse(configRow().syncOptionsJson), appendDailyNote: true }) }),
+      { id: "media-1", projectId: "project-1", deletedAt: null },
+      configRow({ syncOptionsJson: JSON.stringify({ ...JSON.parse(configRow().syncOptionsJson), appendDailyNote: true }) }),
+      { id: "media-1", projectId: "project-1", deletedAt: null }
+    );
+
+    const first = syncJobToObsidian("job-1");
+    const second = syncJobToObsidian("job-1");
+
+    expect(second.path).toBe(first.path);
+    const syncedFiles = readdirSync(join(vaultDir, "听课记")).filter((file) => file.endsWith(".md"));
+    expect(syncedFiles).toHaveLength(1);
+    const dailyContent = readFileSync(dailyPath, "utf8");
+    expect(dailyContent.match(/\[\[课堂_项目-第一节课\.mp3\]\]/g)).toHaveLength(1);
   });
 
   it("同步时不会写出本地笔记文件夹外", () => {

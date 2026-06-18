@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
+import { apiUrl, cancelBatchJob, listBatchJobs, retryBatchJob } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { useDocumentTitle } from "./_shared";
+import { formatBytes, useDocumentTitle } from "./_shared";
 
 type BatchStatusFilter = "all" | "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
@@ -104,6 +104,9 @@ export function BatchJobsPage() {
                         已生成 {payload.result.exportedFiles} 个文件的 zip：{payload.result.filename}（{formatBytes(payload.result.sizeBytes)}）
                       </p>
                     )}
+                    {job.type === "export" && job.status === "succeeded" && !payload.result && (
+                      <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">这个旧导出任务没有下载结果，请回项目里重新导出。</p>
+                    )}
                     {payload.failures && payload.failures.length > 0 && (
                       <details className="mt-2 rounded-md border bg-background p-3 text-sm">
                         <summary className="cursor-pointer font-medium">查看失败详情（{payload.failures.length} 条）</summary>
@@ -123,7 +126,7 @@ export function BatchJobsPage() {
                   <div className="flex flex-wrap justify-start gap-2 md:justify-end">
                     {job.type === "export" && payload.result && (
                       <Button asChild type="button" size="sm">
-                        <a href={`/api/batch-jobs/${job.id}/download`} download>
+                        <a href={apiUrl(`/api/batch-jobs/${job.id}/download`)} download>
                           下载 zip
                         </a>
                       </Button>
@@ -207,16 +210,6 @@ function parseBatchPayload(payloadJson: string): BatchPayloadView {
   } catch {
     return {};
   }
-}
-
-function formatBytes(bytes: number) {
-  if (bytes <= 0) {
-    return "0 B";
-  }
-  const units = ["B", "KB", "MB", "GB"];
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** exponent;
-  return `${value.toFixed(value >= 10 || exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 }
 
 function formatElapsed(seconds: number) {

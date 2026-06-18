@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Bell, CheckCircle2, Database, Eye, EyeOff, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, ClipboardList, Database, Eye, EyeOff, FileDown, Globe2, KeyRound, Mic2, Pencil, Plus, ServerCog, Settings2, ShieldCheck, Sparkles, Star, Trash2, Upload, XCircle } from "lucide-react";
 import type { LlmProfile, LlmProviderKind, PromptTemplate } from "@local-stt/shared";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/help-hint";
@@ -14,7 +14,7 @@ import { useToast } from "@/lib/toast";
 import { IfMode } from "@/lib/display-mode";
 import { useDisplayMode, type DisplayMode } from "@/lib/display-mode-core";
 import { useFontScalePreference, useHighContrastPreference, type FontScaleOption } from "@/lib/display-preferences";
-import { useUnsavedChangesPrompt } from "@/lib/use-unsaved-changes";
+import { useUnsavedChangesPrompt, type UnsavedChangesPromptState } from "@/lib/use-unsaved-changes";
 import {
   ensureNotificationPermission,
   getNotificationPermissionState,
@@ -23,18 +23,22 @@ import {
   type BrowserNotificationPermission,
   type RevisionNotificationPreference,
 } from "@/lib/notification";
+import { triggerBrowserDownload } from "@/lib/download";
 import {
   clearErrorReports,
   authorizeOpenAIOAuth,
+  createManualBackup,
   createLlmProfile,
   createPromptTemplate,
   deleteLlmProfile,
   deletePromptTemplate,
   disconnectOpenAIOAuth,
   duplicatePromptTemplate,
+  getHealth,
   getMetrics,
   getOpenAIOAuthStatus,
   getSettings,
+  listBackups,
   listLlmProfiles,
   listErrorReports,
   listPromptTemplates,
@@ -49,12 +53,14 @@ import {
   updatePromptTemplate,
   updateLlmProfile,
   uploadUrlImportCookies,
+  type BackupsResponse,
   type UpsertLlmProfileRequest,
   type UrlImportCookiesSource,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
-import { appTitle, useDocumentTitle } from "./_shared";
+import { buildSettingsDiagnosticFilename, buildSettingsDiagnosticText } from "./settings-diagnostics";
+import { appTitle, appVersion, formatBytes, useDocumentTitle } from "./_shared";
 
 type SettingField = {
   key: string;
@@ -298,6 +304,23 @@ type LlmProfileEditorState =
   | { mode: "create"; values: LlmProfileFormValues }
   | { mode: "edit"; profile: LlmProfile; values: LlmProfileFormValues };
 
+function UnsavedChangesDialog({ prompt, title }: { prompt: UnsavedChangesPromptState; title: string }) {
+  if (!prompt.pendingHref) {
+    return null;
+  }
+
+  return (
+    <SimpleConfirmDialog
+      title={title}
+      description={prompt.message}
+      busy={false}
+      confirmLabel="离开"
+      onCancel={prompt.cancelNavigation}
+      onConfirm={prompt.confirmNavigation}
+    />
+  );
+}
+
 export function SettingsPage() {
   useDocumentTitle(`设置 · ${appTitle}`);
   const { t } = useTranslation();
@@ -305,10 +328,12 @@ export function SettingsPage() {
   const { toast } = useToast();
   const displayMode = useDisplayMode();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const healthQuery = useQuery({ queryKey: ["health"], queryFn: getHealth });
   const llmProfilesQuery = useQuery({ queryKey: ["llm-profiles"], queryFn: listLlmProfiles });
   const promptTemplatesQuery = useQuery({ queryKey: ["prompt-templates"], queryFn: listPromptTemplates });
   const errorReportsQuery = useQuery({ queryKey: ["error-reports"], queryFn: () => listErrorReports(20) });
   const metricsQuery = useQuery({ queryKey: ["metrics"], queryFn: getMetrics });
+  const backupsQuery = useQuery({ queryKey: ["backups"], queryFn: listBackups });
   const [form, setForm] = useState<Record<string, string>>({});
   const [testMessage, setTestMessage] = useState("");
   const [profileEditor, setProfileEditor] = useState<LlmProfileEditorState | null>(null);
@@ -342,6 +367,34 @@ export function SettingsPage() {
     }
   }, [settingsQuery.data]);
 
+  useEffect(() => {
+    if (!settingsQuery.isSuccess) {
+      return;
+    }
+
+    const scrollToCurrentHash = () => {
+      const rawHash = window.location.hash.slice(1);
+      if (!rawHash) {
+        return;
+      }
+
+      let targetId = rawHash;
+      try {
+        targetId = decodeURIComponent(rawHash);
+      } catch {
+        targetId = rawHash;
+      }
+
+      window.requestAnimationFrame(() => {
+        document.getElementById(targetId)?.scrollIntoView({ block: "start" });
+      });
+    };
+
+    scrollToCurrentHash();
+    window.addEventListener("hashchange", scrollToCurrentHash);
+    return () => window.removeEventListener("hashchange", scrollToCurrentHash);
+  }, [settingsQuery.isSuccess]);
+
   const saveMutation = useMutation({
     mutationFn: () => saveSettings(form),
     onSuccess: async (data) => {
@@ -353,7 +406,7 @@ export function SettingsPage() {
     onError: (error) => toast(toErrorToast(error, "设置保存失败，请稍后重试")),
   });
 
-  useUnsavedChangesPrompt(settingsDirty && !saveMutation.isPending);
+  const unsavedChangesPrompt = useUnsavedChangesPrompt(settingsDirty && !saveMutation.isPending);
 
   const asrTestMutation = useMutation({
     mutationFn: testAsrSettings,
@@ -495,6 +548,81 @@ export function SettingsPage() {
     onError: (error) => toast(toErrorToast(error, "清空最近错误失败")),
   });
 
+  const createBackupMutation = useMutation({
+    mutationFn: createManualBackup,
+    onSuccess: async (backup) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["backups"] }),
+        queryClient.invalidateQueries({ queryKey: ["metrics"] }),
+      ]);
+      toast({ tone: "success", message: `手动备份已创建：${backup.name}` });
+    },
+    onError: (error) => toast(toErrorToast(error, "创建备份失败")),
+  });
+
+  const buildDiagnostics = async () => {
+    const [healthResult, metricsResult, settingsResult, errorReportsResult, profilesResult] = await Promise.allSettled([
+      healthQuery.refetch(),
+      metricsQuery.refetch(),
+      settingsQuery.refetch(),
+      errorReportsQuery.refetch(),
+      llmProfilesQuery.refetch(),
+    ]);
+    const generatedAt = new Date().toISOString();
+    const diagnostic = buildSettingsDiagnosticText({
+      appVersion,
+      generatedAt,
+      url: window.location.href,
+      userAgent: navigator.userAgent,
+      health: queryData(healthResult, healthQuery.data),
+      healthError: queryError(healthResult, healthQuery.error),
+      metrics: queryData(metricsResult, metricsQuery.data),
+      metricsError: queryError(metricsResult, metricsQuery.error),
+      settings: queryData(settingsResult, settingsQuery.data)?.settings ?? settingsQuery.data?.settings ?? null,
+      settingsError: queryError(settingsResult, settingsQuery.error),
+      errorReports: queryData(errorReportsResult, errorReportsQuery.data),
+      errorReportsError: queryError(errorReportsResult, errorReportsQuery.error),
+      llmProfiles: queryData(profilesResult, llmProfilesQuery.data),
+      llmProfilesError: queryError(profilesResult, llmProfilesQuery.error),
+    });
+    return { diagnostic, generatedAt };
+  };
+
+  const copyDiagnostics = async () => {
+    const { diagnostic } = await buildDiagnostics();
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("当前浏览器不支持复制到剪贴板");
+      }
+      await navigator.clipboard.writeText(diagnostic);
+      toast({ tone: "success", message: "已复制诊断信息，敏感密钥已脱敏" });
+    } catch {
+      toast({ tone: "error", message: "复制诊断失败，请在浏览器允许剪贴板权限后重试" });
+    }
+  };
+
+  const downloadDiagnostics = async () => {
+    try {
+      const { diagnostic, generatedAt } = await buildDiagnostics();
+      triggerBrowserDownload(new Blob([diagnostic], { type: "text/plain;charset=utf-8" }), buildSettingsDiagnosticFilename(generatedAt));
+      toast({ tone: "success", message: "已下载诊断包，敏感密钥已脱敏" });
+    } catch {
+      toast({ tone: "error", message: "下载诊断包失败，请稍后重试" });
+    }
+  };
+
+  const copyPath = async (path: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("当前浏览器不支持复制到剪贴板");
+      }
+      await navigator.clipboard.writeText(path);
+      toast({ tone: "success", message: "路径已复制" });
+    } catch {
+      toast({ tone: "error", message: "复制路径失败，请手动选择路径" });
+    }
+  };
+
   return (
     <div className="min-w-0 space-y-6 overflow-x-hidden animate-fade-in">
       <PageHeader
@@ -502,9 +630,19 @@ export function SettingsPage() {
         title="设置"
         description="连接你的语音识别、火山云盘和 AI 服务。敏感字段只保存在本机数据库里。"
         actions={
-          <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? "正在保存..." : "保存设置"}
-          </Button>
+          <>
+            <Button type="button" variant="outline" onClick={() => void downloadDiagnostics()}>
+              <FileDown className="h-4 w-4" />
+              下载诊断包
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void copyDiagnostics()}>
+              <ClipboardList className="h-4 w-4" />
+              复制诊断
+            </Button>
+            <Button type="button" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "正在保存..." : "保存设置"}
+            </Button>
+          </>
         }
       />
 
@@ -565,6 +703,24 @@ export function SettingsPage() {
                       <span className="block text-sm font-medium">个人记忆参与 AI 整理</span>
                       <span className="mt-1 block text-sm leading-6 text-muted-foreground">
                         关闭后，记忆中心里的个人背景仍会保存在本机，但不会拼进 AI 校对、整理和改写提示词。
+                      </span>
+                    </span>
+                  </label>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/20 p-4">
+                  <label className="flex min-w-0 items-start gap-3">
+                    <input
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-input text-primary focus:ring-primary/40"
+                      type="checkbox"
+                      checked={form["workflow.autoSummaryEnabled"] === "true"}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, "workflow.autoSummaryEnabled": event.target.checked ? "true" : "false" }))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">转写完成后自动生成全文总结</span>
+                      <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                        开启后，每次转写成功都会自动调用 AI 整理；默认关闭，手动整理入口不受影响。
                       </span>
                     </span>
                   </label>
@@ -635,6 +791,13 @@ export function SettingsPage() {
                 <Button type="button" variant="outline" className="mt-4" onClick={() => window.dispatchEvent(new CustomEvent("open-history"))}>
                   查看操作历史
                 </Button>
+                <BackupCenter
+                  response={backupsQuery.data ?? null}
+                  loading={backupsQuery.isLoading}
+                  creating={createBackupMutation.isPending}
+                  onCreate={() => createBackupMutation.mutate()}
+                  onCopyPath={copyPath}
+                />
               </SettingsSection>
 
               <SettingsSection
@@ -678,7 +841,7 @@ export function SettingsPage() {
               <SettingsSection id="about" title="关于" description="当前本地版本信息。" icon={<ShieldCheck className="h-5 w-5" />}>
                 <div className="grid gap-3 text-sm md:grid-cols-2">
                   <InfoCard label="项目" value="local-stt-workbench" />
-                  <InfoCard label="版本" value="0.1.0" />
+                  <InfoCard label="版本" value={appVersion} />
                   <InfoCard label="运行方式" value="本机 Vite + Fastify + SQLite" />
                   <InfoCard label="开源协议" value="MIT" />
                 </div>
@@ -689,6 +852,7 @@ export function SettingsPage() {
           {testMessage && (
             <p className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">{testMessage}</p>
           )}
+          <UnsavedChangesDialog prompt={unsavedChangesPrompt} title="离开设置页？" />
           {confirmClearErrors && (
             <SimpleConfirmDialog
               title="确认清空最近错误？"
@@ -956,7 +1120,7 @@ function PromptTemplatesPanel({
     onError: (error) => toast(toErrorToast(error, "模板保存失败")),
   });
 
-  useUnsavedChangesPrompt(draftDirty && !saveMutation.isPending, "模板还没保存，确定离开吗？");
+  const unsavedChangesPrompt = useUnsavedChangesPrompt(draftDirty && !saveMutation.isPending, "模板还没保存，确定离开吗？");
 
   const duplicateMutation = useMutation({
     mutationFn: duplicatePromptTemplate,
@@ -978,6 +1142,7 @@ function PromptTemplatesPanel({
 
   return (
     <>
+      <UnsavedChangesDialog prompt={unsavedChangesPrompt} title="离开模板编辑？" />
       <SettingsSection
         id="prompt-templates"
         title="AI 整理模板"
@@ -1181,6 +1346,14 @@ function OpenAIOAuthSection() {
       )}
     </>
   );
+}
+
+function queryData<T>(result: PromiseSettledResult<{ data: T | undefined }>, current: T | undefined): T | undefined {
+  return result.status === "fulfilled" ? result.value.data ?? current : current;
+}
+
+function queryError(result: PromiseSettledResult<{ error: unknown }>, current: unknown): unknown {
+  return result.status === "fulfilled" ? result.value.error ?? current : result.reason;
 }
 
 function LlmSettingsSection({
@@ -1646,6 +1819,23 @@ function UrlImportSettingsSection({
           Windows 安全提示：如果选 Chrome / Edge，请先关闭所有浏览器窗口，yt-dlp 才能读取 cookies 文件；Firefox 通常不需要关闭。
         </div>
 
+        <label className="block max-w-3xl rounded-lg border bg-background p-4">
+          <span className="flex items-start gap-3">
+            <input
+              className="mt-1 h-5 w-5 rounded border-input text-primary focus:ring-primary/40"
+              type="checkbox"
+              checked={(form["urlImport.allowProxyFakeIp"] || "false") === "true"}
+              onChange={(event) => onFieldChange("urlImport.allowProxyFakeIp", event.target.checked ? "true" : "false")}
+            />
+            <span>
+              <span className="block text-base font-medium">允许代理 fake-ip 段(198.18.0.0/15)</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                仅当你用 Clash/Surge 等代理的 fake-ip 模式导入视频时开启;这会放宽对该网段的 SSRF 拦截,请仅在信任本机网络环境时使用。
+              </span>
+            </span>
+          </span>
+        </label>
+
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <label className="block">
             <span className="text-base font-medium">测试链接</span>
@@ -1823,6 +2013,104 @@ function SecretInput({
   );
 }
 
+function BackupCenter({
+  response,
+  loading,
+  creating,
+  onCreate,
+  onCopyPath,
+}: {
+  response: BackupsResponse | null;
+  loading: boolean;
+  creating: boolean;
+  onCreate: () => void;
+  onCopyPath: (path: string) => void;
+}) {
+  const backups = response?.backups ?? [];
+  const recentBackups = backups.slice(0, 6);
+  return (
+    <div className="mt-5 rounded-xl border border-border bg-muted/20 p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="text-base font-semibold">备份中心</h3>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            这里只创建和查看备份，不提供恢复或删除。恢复请先停止服务，再人工执行 `pnpm restore &lt;备份目录&gt;`。
+          </p>
+        </div>
+        <Button type="button" onClick={onCreate} disabled={creating}>
+          <Database className="h-4 w-4" />
+          {creating ? "正在备份..." : "创建手动备份"}
+        </Button>
+      </div>
+      <div className="mt-4 grid gap-3 text-sm md:grid-cols-2">
+        <div>
+          <p className="text-muted-foreground">备份目录</p>
+          <p className="mt-1 break-all font-mono text-foreground">{response?.backupRoot ?? "读取中..."}</p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">最近备份</p>
+          <p className="mt-1 text-foreground">{backups[0] ? formatBackupCreatedAt(backups[0].createdAt) : "暂无"}</p>
+        </div>
+      </div>
+      <div className="mt-4 space-y-2">
+        {loading ? (
+          <p className="text-sm text-muted-foreground">正在读取备份列表...</p>
+        ) : recentBackups.length === 0 ? (
+          <p className="text-sm text-muted-foreground">还没有备份。</p>
+        ) : (
+          recentBackups.map((backup) => (
+            <div key={backup.id} className="rounded-lg border border-border bg-background px-3 py-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{formatBackupType(backup.type)}</span>
+                    <span className="text-sm text-muted-foreground">{formatBackupCreatedAt(backup.createdAt)}</span>
+                    {!backup.manifestOk && <span className="text-sm text-amber-700 dark:text-amber-300">manifest 缺失</span>}
+                    {!backup.databaseIncluded && <span className="text-sm text-destructive">未包含 app.db</span>}
+                  </div>
+                  <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{backup.path}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">包含：{formatBackupTargets(backup.copied)}</p>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => onCopyPath(backup.path)}>
+                  <ClipboardList className="h-4 w-4" />
+                  复制路径
+                </Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatBackupType(type: "manual" | "auto" | "legacy") {
+  if (type === "manual") return "手动备份";
+  if (type === "auto") return "自动备份";
+  return "旧版备份";
+}
+
+function formatBackupCreatedAt(value: string | null) {
+  return value ? new Date(value).toLocaleString() : "时间未知";
+}
+
+function formatBackupTargets(targets: string[]) {
+  if (targets.length === 0) {
+    return "manifest 未记录";
+  }
+  return targets.map(formatBackupTarget).join("、");
+}
+
+function formatBackupTarget(target: string) {
+  const labels: Record<string, string> = {
+    "app.db": "数据库",
+    projects: "项目文件",
+    "reference-materials": "参考资料",
+    "credential-key.bin": "凭证加密 key",
+  };
+  return labels[target] ?? target;
+}
+
 function InfoCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-muted/30 p-4">
@@ -1854,19 +2142,6 @@ function isTemplateDraftDirty(
     draft.description !== (editing.description ?? "") ||
     draft.content !== editing.content
   );
-}
-
-function formatBytes(value: number) {
-  if (value < 1024) {
-    return `${value} B`;
-  }
-  if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KB`;
-  }
-  if (value < 1024 * 1024 * 1024) {
-    return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  }
-  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
 function formatUptime(value: number) {
