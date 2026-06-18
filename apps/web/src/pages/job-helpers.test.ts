@@ -1,19 +1,28 @@
-import { describe, expect, it } from "vitest";
+import type { TranscriptSegment } from "@local-stt/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildPrecheckGuidance,
   buildWorkbenchPrecheckQueue,
   chunkPendingTermInputs,
   cleanChapterTitle,
+  correctionPairKey,
+  correctionStatsStorageKey,
   deriveWorkbenchProgress,
   deriveWorkbenchStageProgress,
   findArticleChapterForSummaryChapter,
   formatOverviewParagraphs,
+  getRemainingCorrectionOccurrences,
   getWorkbenchExportAvailability,
   getOverviewVisibleSlice,
   getWorkbenchSummarySections,
+  inferManualCorrectionPair,
+  isLearnableCorrectionTerm,
   mergePendingTermConfirmResults,
   normalizeEditableText,
+  readCorrectionStats,
+  sanitizeFilename,
   shouldScrollToRevisionResult,
+  writeCorrectionStats,
 } from "./job-helpers";
 import type { PendingTermInput } from "./job/shared";
 
@@ -37,6 +46,40 @@ function makeDoubtItem(segmentId: string, term: string) {
     accepted: null,
   } as const;
 }
+
+function makeSegment(id: string, originalText: string, editedText: string | null = null): TranscriptSegment {
+  return {
+    id,
+    transcriptJobId: "99999999-9999-4999-8999-999999999999",
+    idx: 0,
+    startMs: 0,
+    endMs: 1000,
+    originalText,
+    editedText,
+    edited: editedText !== null,
+    isMarked: false,
+    reviewerNote: null,
+    speakerId: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function installStorage(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: vi.fn((key: string) => store.get(key) ?? null),
+      setItem: vi.fn((key: string, value: string) => {
+        store.set(key, value);
+      }),
+    },
+  });
+  return store;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("job page helpers", () => {
   it("removes markdown heading markers from chapter titles", () => {
@@ -240,6 +283,62 @@ describe("job page helpers", () => {
     expect(queue.autoConfirmableFrequentTerms.map((term) => term.term)).toEqual(["产品名"]);
     expect(queue.visiblePrecheckDoubts.map((item) => item.revisedText)).toEqual(["疑点词"]);
     expect(queue.pendingPrecheckCount).toBe(2);
+  });
+
+  it("infers and filters learnable manual correction pairs", () => {
+    expect(inferManualCorrectionPair("alpha bad omega", "alpha fine omega")).toEqual({ from: "bad", to: "fine" });
+    expect(inferManualCorrectionPair("alpha bad omega", "alpha bad omega")).toBeNull();
+    expect(inferManualCorrectionPair("alpha bad omega", "alpha  good omega")).toBeNull();
+
+    expect(isLearnableCorrectionTerm("bad")).toBe(true);
+    expect(isLearnableCorrectionTerm("abcdefghijk")).toBe(false);
+    expect(isLearnableCorrectionTerm("bad\nterm")).toBe(false);
+    expect(isLearnableCorrectionTerm("!!!")).toBe(false);
+  });
+
+  it("stores correction learning stats under the shared workbench key", () => {
+    const store = installStorage();
+    const key = correctionPairKey({ from: "bad", to: "good" });
+
+    writeCorrectionStats("job-1", new Map([[key, { count: 2, prompted: true }]]));
+
+    expect(store.get(correctionStatsStorageKey("job-1"))).toBe(JSON.stringify({ [key]: { count: 2, prompted: true } }));
+    expect(readCorrectionStats("job-1").get(key)).toEqual({ count: 2, prompted: true });
+  });
+
+  it("ignores malformed correction learning stats", () => {
+    const validKey = correctionPairKey({ from: "old", to: "new" });
+    installStorage({
+      [correctionStatsStorageKey("job-1")]: JSON.stringify({
+        [validKey]: { count: 2.8, prompted: false },
+        negative: { count: -1, prompted: true },
+        invalid: { count: "x", prompted: true },
+      }),
+      [correctionStatsStorageKey("job-2")]: "{",
+    });
+
+    expect(readCorrectionStats("job-1")).toEqual(new Map([[validKey, { count: 2, prompted: false }]]));
+    expect(readCorrectionStats("job-2").size).toBe(0);
+  });
+
+  it("counts remaining correction occurrences outside the edited segment", () => {
+    expect(
+      getRemainingCorrectionOccurrences(
+        [
+          makeSegment("s1", "bad bad"),
+          makeSegment("s2", "clean original", "bad clean"),
+          makeSegment("s3", "bad"),
+        ],
+        "bad",
+        "s1"
+      )
+    ).toEqual({ remainingCount: 2, sampleSegmentId: "s2" });
+  });
+
+  it("sanitizes individual revision export filenames", () => {
+    expect(sanitizeFilename('bad/name?.md')).toBe("bad_name_.md");
+    expect(sanitizeFilename("")).toBe("AI整理稿");
+    expect(sanitizeFilename("a".repeat(90))).toHaveLength(80);
   });
 
   it("derives staged workbench progress without making summary a required step", () => {

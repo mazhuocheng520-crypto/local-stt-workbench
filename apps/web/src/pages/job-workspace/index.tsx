@@ -59,17 +59,23 @@ import {
 } from "@/lib/api";
 import { triggerBrowserDownload } from "@/lib/download";
 import { toErrorToast, toUserErrorMessage } from "@/lib/error-messages";
-import { safeReadStorage, safeWriteStorage } from "@/lib/safe-storage";
 import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { appTitle, formatRelativeTime, formatTransportName, useDocumentTitle } from "../_shared";
 import {
   buildWorkbenchPrecheckQueue,
   chunkPendingTermInputs,
+  correctionPairKey,
   deriveWorkbenchStageProgress,
   emptyPendingTermConfirmResult,
+  getRemainingCorrectionOccurrences,
   getWorkbenchExportAvailability,
+  inferManualCorrectionPair,
   mergePendingTermConfirmResults,
+  readCorrectionStats,
+  sanitizeFilename,
+  writeCorrectionStats,
+  type CorrectionLearningStat,
   type PendingTermConfirmResult,
 } from "../job-helpers";
 import { ContinuousRevisionArticle } from "../job/article-view";
@@ -144,11 +150,6 @@ type CorrectionLearningPrompt = {
   to: string;
   remainingCount: number;
   sampleSegmentId: string;
-};
-
-type CorrectionLearningStat = {
-  count: number;
-  prompted: boolean;
 };
 
 type StageFailure = {
@@ -1949,130 +1950,8 @@ function resolveReplacementRange(current: string, term: string, start: number, e
   return { start: relocatedStart, end: relocatedStart + term.length };
 }
 
-function inferManualCorrectionPair(beforeText: string, afterText: string) {
-  if (beforeText === afterText) {
-    return null;
-  }
-
-  const beforeChars = Array.from(beforeText);
-  const afterChars = Array.from(afterText);
-  let prefixLength = 0;
-  while (
-    prefixLength < beforeChars.length &&
-    prefixLength < afterChars.length &&
-    beforeChars[prefixLength] === afterChars[prefixLength]
-  ) {
-    prefixLength += 1;
-  }
-
-  let suffixLength = 0;
-  while (
-    suffixLength < beforeChars.length - prefixLength &&
-    suffixLength < afterChars.length - prefixLength &&
-    beforeChars[beforeChars.length - 1 - suffixLength] === afterChars[afterChars.length - 1 - suffixLength]
-  ) {
-    suffixLength += 1;
-  }
-
-  const from = beforeChars.slice(prefixLength, beforeChars.length - suffixLength).join("");
-  const to = afterChars.slice(prefixLength, afterChars.length - suffixLength).join("");
-  if (from.trim() !== from || to.trim() !== to || !isLearnableCorrectionTerm(from) || !isLearnableCorrectionTerm(to)) {
-    return null;
-  }
-
-  return { from, to };
-}
-
-function isLearnableCorrectionTerm(value: string) {
-  const length = Array.from(value).length;
-  return length >= 1 && length <= 10 && !/[\r\n]/.test(value) && !/^[\p{P}\p{S}\s]+$/u.test(value);
-}
-
-function correctionPairKey(pair: { from: string; to: string }) {
-  return JSON.stringify([pair.from, pair.to]);
-}
-
-function correctionStatsStorageKey(jobId: string) {
-  return `workbench.correctionStats.${jobId}`;
-}
-
-function readCorrectionStats(jobId: string) {
-  const raw = safeReadStorage(correctionStatsStorageKey(jobId));
-  if (!raw) {
-    return new Map<string, CorrectionLearningStat>();
-  }
-
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return new Map<string, CorrectionLearningStat>();
-    }
-
-    const stats = new Map<string, CorrectionLearningStat>();
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
-        continue;
-      }
-      const stat = value as Partial<CorrectionLearningStat>;
-      const count = Number(stat.count);
-      if (!Number.isFinite(count) || count < 0) {
-        continue;
-      }
-      stats.set(key, { count: Math.floor(count), prompted: stat.prompted === true });
-    }
-    return stats;
-  } catch {
-    return new Map<string, CorrectionLearningStat>();
-  }
-}
-
-function writeCorrectionStats(jobId: string, stats: Map<string, CorrectionLearningStat>) {
-  const value: Record<string, CorrectionLearningStat> = {};
-  for (const [key, stat] of stats) {
-    value[key] = { count: stat.count, prompted: stat.prompted };
-  }
-  safeWriteStorage(correctionStatsStorageKey(jobId), JSON.stringify(value));
-}
-
-function getRemainingCorrectionOccurrences(segments: TranscriptSegment[], from: string, excludeSegmentId: string) {
-  let remainingCount = 0;
-  let sampleSegmentId: string | null = null;
-
-  for (const segment of segments) {
-    if (segment.id === excludeSegmentId) {
-      continue;
-    }
-    const count = countOccurrences(segmentText(segment), from);
-    if (count === 0) {
-      continue;
-    }
-    remainingCount += count;
-    sampleSegmentId ??= segment.id;
-  }
-
-  return { remainingCount, sampleSegmentId };
-}
-
-function countOccurrences(text: string, term: string) {
-  if (!term) {
-    return 0;
-  }
-
-  let count = 0;
-  let index = text.indexOf(term);
-  while (index >= 0) {
-    count += 1;
-    index = text.indexOf(term, index + term.length);
-  }
-  return count;
-}
-
 function mergeById<T extends { id: string }>(items: T[]) {
   return Array.from(new Map(items.map((item) => [item.id, item])).values());
-}
-
-function sanitizeFilename(value: string) {
-  return value.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "AI整理稿";
 }
 
 function formatStageName(stage: WorkspaceStageId) {
