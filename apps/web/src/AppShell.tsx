@@ -13,7 +13,6 @@ const DictionaryListPage = lazy(() => import("./pages/dictionary-list").then((mo
 const NewDictionaryPage = lazy(() => import("./pages/new-dictionary").then((module) => ({ default: module.NewDictionaryPage })));
 const DictionaryDetailPage = lazy(() => import("./pages/dictionary-detail").then((module) => ({ default: module.DictionaryDetailPage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((module) => ({ default: module.SettingsPage })));
-const JobPage = lazy(() => import("./pages/job").then((module) => ({ default: module.JobPage })));
 const JobWorkspacePage = lazy(() => import("./pages/job-workspace").then((module) => ({ default: module.JobWorkspacePage })));
 const HighlightsPage = lazy(() => import("./pages/highlights").then((module) => ({ default: module.HighlightsPage })));
 const BatchJobsPage = lazy(() => import("./pages/batch-jobs").then((module) => ({ default: module.BatchJobsPage })));
@@ -93,7 +92,6 @@ export default function AppShell() {
             <Route path="jobs/:id" element={<Outlet />}>
               <Route index element={<JobWorkspacePage />} />
               <Route path="v2" element={<JobWorkspacePage />} />
-              <Route path="legacy" element={<JobPage />} />
               <Route path="highlights" element={<HighlightsPage />} />
             </Route>
             <Route path="batch-jobs" element={<BatchJobsPage />} />

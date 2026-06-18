@@ -504,7 +504,7 @@ test("smoke 6: 工作台在 AI 整理入口展示发送内容和费用披露", a
   await page.goto(`/app/jobs/${disclosureJobId}`);
 
   await expect(page.getByTestId("workbench-stage-revision")).toBeVisible();
-  await expect(page.locator(`a[href="/app/jobs/${disclosureJobId}/legacy"]`)).toBeVisible();
+  await expect(page.locator('a[href$="/legacy"]')).toHaveCount(0);
   await page.getByTestId("workbench-stage-revision").click();
   await expect(page.getByTestId("revision-start")).toBeEnabled();
   await page.getByTestId("revision-start").click();
